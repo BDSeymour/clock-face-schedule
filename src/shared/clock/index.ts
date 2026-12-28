@@ -1,4 +1,15 @@
 export {
+  clearsTangentWindow,
+  planAgendaLeaders,
+  segmentIntersectsRect,
+  type AgendaLeaderAssignment,
+  type AgendaLeaderCandidate,
+  type AgendaLeaderLayoutResult,
+  type AgendaLeaderPlan,
+  type PlanAgendaLeadersParams,
+  type Point
+} from './agenda-leaders';
+export {
   AGENDA_SIDES,
   AGENDA_SIDE_HYSTERESIS,
   agendaUpcomingMidpointAngles,

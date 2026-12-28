@@ -6,6 +6,8 @@ import {
   type ClockBox,
   type ClockEventInput,
   type DialScaleId,
+  type Point,
+  type ResolvedAgendaSide,
   adrBandClearingCircle,
   angleForTime,
   assignRings,
@@ -22,18 +24,22 @@ import {
   formatEventDuration,
   hasEventInProgress,
   labelVerticalBand,
-  labelsDischargedByPanel,
-  panelNamedKey,
+  planAgendaLeaders,
   planOptionalLines,
+  polarToCartesian,
   roundCoord,
   sectorTarget,
   sideCardAngles,
 } from "../../shared/clock";
 import { svg } from "../svg";
+import type { AgendaCardAnchor } from "./agenda-panel";
 import { clockFace } from "./clock-face";
 import { arcEdgeStrokeWidth, eventArc } from "./event-arc";
+import { cardStrokeWidth } from "./event-card";
 import {
   type FloatingLabelParams,
+  CONNECTOR_OPACITY,
+  connectorColor,
   floatingLabel,
   floatingLabelGeometry,
   maxLabelCardHeight,
@@ -140,6 +146,17 @@ export const LABEL_RADIUS_RATIO = 0.02;
  */
 const LABEL_FONT_SIZE_RATIO = 0.06;
 
+/**
+ * Deterministic key for visible agenda card anchors so `setTime` detects both membership changes
+ * and card-position shifts (e.g. an earlier card dropping out of the column).
+ */
+function panelAnchorsKey(anchors: ReadonlyMap<string, AgendaCardAnchor> | null): string {
+  if (!anchors || anchors.size === 0) return "";
+  return [...anchors.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([id, box]) => `${id}:${box.x},${box.y},${box.width},${box.height}`)
+    .join("\n");
+}
 /** Which calendar minute `time` falls in — the arcs' rebuild granularity now the window rolls. */
 function minuteKey(time: Date): number {
   return Math.floor(time.getTime() / 60_000);
@@ -194,17 +211,19 @@ export interface AnalogClockParams {
    */
   showDurations?: boolean;
   /**
-   * The event ids some other surface is already naming — in practice the agenda panel's column
-   * (#172). Read at render time rather than captured, because the panel's card set changes on its
-   * own schedule.
-   *
-   * A floating label whose event is in here **and** whose card is in collision is dropped: the name
-   * is on the panel at 21.2576 units on a plain ground, where the card would have carried it at
-   * 17.52 on the band. Omitted, or returning an empty set, suppresses nothing — which is what a
-   * board too narrow for the panel (#171) and a page without one must both get, since there the card
-   * is the only thing naming that arc.
+   * Visible agenda cards keyed by event id (#172, Decision #4 Wave 2). Read at render time so
+   * leaders stay synced with the panel's column. Returning `null` (or an empty map) indicates no
+   * visible panel, keeping every overflowing arc on its own floating label.
    */
-  namedElsewhere?: () => ReadonlySet<string>;
+  panelAnchors?: () => ReadonlyMap<string, AgendaCardAnchor> | null;
+  /** Which side of the dial the agenda panel occupies (`'right'` or `'left'`). Defaults to `'right'`. */
+  agendaSide?: ResolvedAgendaSide;
+  /**
+   * Clock-facing panel edge X in `#dial` viewBox coordinates (`panelBox.left` for `'right'`,
+   * `panelBox.right` for `'left'`), or `null` when the panel is hidden. Omitting it (`undefined`)
+   * in unmeasurable unit tests falls back to `side === 'right' ? size + labelMargin : -labelMargin`.
+   */
+  panelEdgeX?: number | null;
   /**
    * Where a floating label's card is allowed to sit — #138's two side sectors by default, or the
    * legacy ring when requested via `?labels=ring` for comparison/fallback.
@@ -271,6 +290,11 @@ export interface AnalogClockHandle {
    * rebuilding the arcs for a resize that did not move the board's edges.
    */
   setLabelMargin(margin: number | null): void;
+  /**
+   * Update the active agenda panel side and clock-facing edge X coordinate (#172).
+   * No-op when neither has changed.
+   */
+  setAgendaLayout(side: ResolvedAgendaSide, panelEdgeX: number | null): void;
 }
 
 export function analogClock({
@@ -282,7 +306,9 @@ export function analogClock({
   scale: scaleId = "12h",
   labelMargin = null,
   showDurations = true,
-  namedElsewhere,
+  panelAnchors,
+  agendaSide = "right",
+  panelEdgeX,
   labelPlacement = "sides",
   labelLocus = labelPlacement === "sides" ? "clear" : null,
 }: AnalogClockParams): AnalogClockHandle {
@@ -338,6 +364,17 @@ export function analogClock({
 
   /** Units past the viewBox a card may reach; re-granted on resize, so read at render time. */
   let grantedMargin = labelMargin;
+  let currentAgendaSide: ResolvedAgendaSide = agendaSide;
+  let currentPanelEdgeX: number | null | undefined = panelEdgeX;
+
+  function effectivePanelEdgeX(): number | null {
+    if (currentPanelEdgeX === null) return null;
+    if (typeof currentPanelEdgeX === "number") {
+      return Number.isFinite(currentPanelEdgeX) ? currentPanelEdgeX : null;
+    }
+    if (grantedMargin === null) return null;
+    return currentAgendaSide === "right" ? size + grantedMargin : -grantedMargin;
+  }
 
   /**
    * Rebuilt per render rather than captured, so `setLabelMargin` has one thing to change and the
@@ -367,11 +404,12 @@ export function analogClock({
   });
 
   const arcsLayer = svg("g", { "data-testid": "event-arcs-layer" });
+  const leadersLayer = svg("g", { "data-testid": "agenda-leaders-layer" });
   const labelsLayer = svg("g", { "data-testid": "floating-labels-layer" });
   let face = clockFace({ faceRadius, cx, cy, time, showSeconds, scale: scaleId });
 
-  // Face last, so the hands paint over any label bleeding toward the centre.
-  element.append(arcsLayer, labelsLayer, face.element);
+  // Leaders sit behind floating labels and face; face paints last so hands cover any bleed.
+  element.append(arcsLayer, leadersLayer, labelsLayer, face.element);
 
   let currentTime = time;
   let currentEvents = events;
@@ -381,17 +419,13 @@ export function analogClock({
   /** The rolling window moves continuously, so the change detector is the calendar minute. */
   let renderedMinute = minuteKey(time);
   /**
-   * The panel's card set as of the last render, and the dial's fourth rebuild trigger (#172).
+   * The panel's visible card anchors as of the last render (#172).
    *
-   * The panel rebuilds when its column changes, which is a trigger none of the dial's three cover:
-   * the column holds only what fits, so an event entering the top of it can push the last one out
-   * with nothing on the band changing at all. Without this, a label suppressed because the panel
-   * named its event would stay suppressed after the panel dropped the row — and the event would be
-   * named **nowhere**, which is #146's defect arriving as a race rather than as a policy.
+   * The panel rebuilds when its column changes, which is a trigger none of the dial's other three
+   * cover: an event entering or leaving the column shifts or drops anchors with nothing on the band
+   * changing. Keying on the anchor map keeps leaders and fallback labels synchronized on every tick.
    */
-  let renderedNamesKey = "";
-  /** Read once per render, so the suppression pass and the rebuild key cannot disagree (#152). */
-  let renderedNames: ReadonlySet<string> = new Set<string>();
+  let renderedAnchorsKey = "";
 
   function describe(): void {
     const plural = renderedCount === 1 ? "event" : "events";
@@ -403,14 +437,12 @@ export function analogClock({
 
   function renderEvents(): void {
     arcsLayer.textContent = "";
+    leadersLayer.textContent = "";
     labelsLayer.textContent = "";
 
-    // One read per render, feeding both the suppression pass and the rebuild key. Two reads is
-    // #152's bug in a new place: the panel could change between them, and the dial would then
-    // suppress against one set while recording that it had rendered another — leaving it convinced
-    // it was up to date.
-    renderedNames = namedElsewhere?.() ?? new Set<string>();
-    renderedNamesKey = panelNamedKey(renderedNames);
+    // One read per render, feeding both leader planning and the rebuild key (#152).
+    const anchors = panelAnchors?.() ?? null;
+    renderedAnchorsKey = panelAnchorsKey(anchors);
 
     const clockBox = layoutBox();
     const locus = currentLocus();
@@ -563,85 +595,112 @@ export function analogClock({
     // Clockwise, so labels stack down the page in the order a reader scans the dial.
     overflowing.sort((a, b) => a.startAngle - b.startAngle);
 
-    // #138 side placement (default). Top and bottom stop being label positions: every card is
-    // pulled into one of two side sectors and its connector is left pointing back at the arc.
-    // Applied here, before any of the three passes below, because all of them measure rects — a
-    // card moved afterwards would be suppressed, sized and displaced against a position it is not
-    // drawn at, which is #134's ordering bug in a new place.
-    //
-    // The angular room each card needs comes from the card laid out at its *own* bearing, one pass.
-    // Height depends on bearing depends on height, and `displaceVertically` below stays in place as
-    // a rare-path safety net for overfull sectors, so iterating it would buy precision the rule
-    // does not need. The height is taken with the duration line offered, which the planner below
-    // may then decline — so the demand is over-stated rather than under-stated, which is the safe
-    // direction for a separation.
-    if (labelPlacement === "sides") {
-      const cardAngles = sideCardAngles(
-        overflowing.map(({ params }) => ({
-          anchorAngle: params.anchorAngle,
-          anchorRadius: params.anchorRadius,
-          cardHeight: floatingLabelGeometry({
-            ...params,
-            cardAngle: sectorTarget(params.anchorAngle, params.anchorRadius, locus),
-          }).rect.height,
-        })),
-        locus
-      );
-      overflowing.forEach((entry, index) => {
-        entry.params.cardAngle = cardAngles[index];
-      });
+    // Decision #4 Wave 2 (#172 + #217): partition overflowing arcs via deterministic fixed-point
+    // planning into clean agenda leaders (tangent-clearing AND corridor-clear against every
+    // remaining floating label's final rect) vs kept floating labels (side placement + optional
+    // durations + vertical displacement). Every overflowing arc gets either a leader or its own
+    // floating label — zero orphan suppressions.
+    const edgeX = effectivePanelEdgeX();
+    const leaderTarget = (id: string): Point | null => {
+      if (edgeX === null || !anchors) return null;
+      const card = anchors.get(id);
+      if (!card) return null;
+      return {
+        x: currentAgendaSide === "right" ? edgeX + card.x : edgeX - card.x,
+        y: card.y + card.height / 2,
+      };
+    };
+
+    interface KeptLabelLayout {
+      placedParams: FloatingLabelParams[];
+      titleOnly: FloatingLabelParams[];
+      accepted: boolean[];
+      nudges: number[];
     }
 
-    // #35's duration line makes a card 40% taller, and two cards that land on each other hide a
-    // title that is on a card *because* it did not fit its arc. So the duration is treated as what
-    // it is — optional — and the two things that decide a card's shape and its place are settled
-    // together (#136): a line is offered, the whole dial is re-displaced (#30 item 2), and the
-    // offer stands only if it left no pair of cards burying more of each other, and no card
-    // further outside the clamp band, than before it was made.
-    //
-    // Deciding them in sequence was what #136 measured: the duration pass compared against
-    // *un-displaced* rects, so three of five cards at `?now=11:00&freeze=1` gave up their line to
-    // avoid a collision displacement then resolved anyway — the dial spending event information for
-    // nothing. `planOptionalLines` owns the loop; the two sizes it chooses between are laid out here
-    // because only this function knows the text.
-    const titleOnly: FloatingLabelParams[] = overflowing.map(({ params }) => ({
-      ...params,
-      duration: undefined,
-    }));
-    const baseRects = titleOnly.map((params) => floatingLabelGeometry(params).rect);
-
-    // #172, and it runs *before* the resolver below rather than after it. Measured after the
-    // resolver only 2 of 251 cards still overlap, because it has already paid for the rest in
-    // declined duration lines and displacement — so suppressing first is what makes this relief free
-    // instead of retrospective. Every card the panel has already named and that is landing on
-    // another card goes, and the ones sitting clear keep their position, which is the only channel
-    // saying *which arc* the name belongs to.
-    const dropped = labelsDischargedByPanel(
-      overflowing.map(({ params }, index) => ({ id: params.id, rect: baseRects[index] })),
-      renderedNames
-    );
-    const kept = overflowing
-      .map((_entry, index) => index)
-      .filter((index) => !dropped.has(index));
-
-    const { accepted, nudges } = planOptionalLines(
-      kept.map((index) => ({
-        base: baseRects[index],
-        grown:
-          overflowing[index].params.duration === undefined
-            ? null
-            : floatingLabelGeometry(overflowing[index].params).rect,
+    const verticalBand = labelVerticalBand(clockBox);
+    const { leaders, keptIndices, layout } = planAgendaLeaders<KeptLabelLayout>({
+      candidates: overflowing.map(({ params }) => ({
+        id: params.id,
+        anchor: polarToCartesian(cx, cy, params.anchorRadius, params.anchorAngle),
+        target: leaderTarget(params.id),
       })),
-      cy,
-      labelVerticalBand(clockBox)
+      center: { x: cx, y: cy },
+      layoutKept: (indices) => {
+        const placedParams = indices.map((index) => ({ ...overflowing[index].params }));
+
+        if (labelPlacement === "sides" && placedParams.length > 0) {
+          const cardAngles = sideCardAngles(
+            placedParams.map((params) => ({
+              anchorAngle: params.anchorAngle,
+              anchorRadius: params.anchorRadius,
+              cardHeight: floatingLabelGeometry({
+                ...params,
+                cardAngle: sectorTarget(params.anchorAngle, params.anchorRadius, locus),
+              }).rect.height,
+            })),
+            locus
+          );
+          placedParams.forEach((params, position) => {
+            params.cardAngle = cardAngles[position];
+          });
+        }
+
+        const titleOnly: FloatingLabelParams[] = placedParams.map((params) => ({
+          ...params,
+          duration: undefined,
+        }));
+        const baseGeoms = titleOnly.map((params) => floatingLabelGeometry(params));
+        const grownGeoms = placedParams.map((params) =>
+          params.duration === undefined ? null : floatingLabelGeometry(params)
+        );
+
+        const { accepted, nudges } = planOptionalLines(
+          placedParams.map((_params, position) => ({
+            base: baseGeoms[position].rect,
+            grown: grownGeoms[position]?.rect ?? null,
+          })),
+          cy,
+          verticalBand
+        );
+
+        const rects = placedParams.map((_params, position) => {
+          const rect = accepted[position]
+            ? (grownGeoms[position] ?? baseGeoms[position]).rect
+            : baseGeoms[position].rect;
+          const dy = nudges[position];
+          return dy === 0 ? rect : { ...rect, y: rect.y + dy };
+        });
+
+        return {
+          rects,
+          layout: { placedParams, titleOnly, accepted, nudges },
+        };
+      },
+    });
+
+    leadersLayer.append(
+      ...leaders.map((leader) =>
+        svg("line", {
+          "data-testid": `agenda-leader-${leader.id}`,
+          x1: roundCoord(leader.anchor.x),
+          y1: roundCoord(leader.anchor.y),
+          x2: roundCoord(leader.target.x),
+          y2: roundCoord(leader.target.y),
+          stroke: connectorColor(overflowing[leader.index].params.color),
+          "stroke-opacity": CONNECTOR_OPACITY,
+          "stroke-width": cardStrokeWidth(labelFontSize),
+        })
+      )
     );
 
     labelsLayer.append(
-      ...kept.map((index, position) => {
-        const chosen = accepted[position] ? overflowing[index].params : titleOnly[index];
-        return floatingLabel(
-          nudges[position] === 0 ? chosen : { ...chosen, verticalNudge: nudges[position] }
-        );
+      ...keptIndices.map((_origIndex, position) => {
+        const chosen = layout.accepted[position]
+          ? layout.placedParams[position]
+          : layout.titleOnly[position];
+        const dy = layout.nudges[position];
+        return floatingLabel(dy === 0 ? chosen : { ...chosen, verticalNudge: dy });
       })
     );
 
@@ -671,11 +730,11 @@ export function analogClock({
       // suppressed because the panel named its event has to come back the moment it stops.
       const minuteChanged = minuteKey(next) !== renderedMinute;
       const elapsedChanged = elapsedEventIds(currentEvents, next).size !== elapsedCount;
-      const namesChanged = panelNamedKey(namedElsewhere?.() ?? new Set<string>()) !== renderedNamesKey;
+      const anchorsChanged = panelAnchorsKey(panelAnchors?.() ?? null) !== renderedAnchorsKey;
       if (
         minuteChanged ||
         elapsedChanged ||
-        namesChanged ||
+        anchorsChanged ||
         hasEventInProgress(currentEvents, next)
       ) {
         renderEvents();
@@ -717,6 +776,15 @@ export function analogClock({
     setLabelMargin(margin: number | null): void {
       if (margin === grantedMargin) return;
       grantedMargin = margin;
+      renderEvents();
+      describe();
+    },
+
+    setAgendaLayout(side: ResolvedAgendaSide, edgeX: number | null): void {
+      const normalizedEdge = edgeX !== null && Number.isFinite(edgeX) ? edgeX : null;
+      if (side === currentAgendaSide && normalizedEdge === currentPanelEdgeX) return;
+      currentAgendaSide = side;
+      currentPanelEdgeX = normalizedEdge;
       renderEvents();
       describe();
     },

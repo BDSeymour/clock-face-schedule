@@ -44,7 +44,7 @@ import {
   readDeploymentPreferenceWire,
   readPreferenceWire
 } from "./preferences";
-import { type AgendaPanelHandle, agendaPanel } from "./render/agenda-panel";
+import { type AgendaCardAnchor, type AgendaPanelHandle, agendaPanel } from "./render/agenda-panel";
 import {
   type AnalogClockHandle,
   type LabelLocus,
@@ -388,6 +388,24 @@ function resolvePanelLayout(
     : null;
 }
 
+function measurePanelEdgeX(
+  mount: Element,
+  panelHost: Element | null,
+  side: ResolvedAgendaSide
+): number | null {
+  if (!panelHost || panelHost.hasAttribute("hidden")) return null;
+  const dialBox = mount.getBoundingClientRect();
+  const panelBox = panelHost.getBoundingClientRect();
+  const dialPx = Math.min(dialBox.width, dialBox.height);
+  if (!(dialPx > 0) || !(panelBox.width > 0) || !(panelBox.height > 0)) return null;
+
+  const pxPerUnit = dialPx / DIAL_VIEWBOX_SIZE;
+  const dialOriginX = dialBox.left + (dialBox.width - dialPx) / 2;
+  return side === "right"
+    ? (panelBox.left - dialOriginX) / pxPerUnit
+    : (panelBox.right - dialOriginX) / pxPerUnit;
+}
+
 /**
  * Grant the labels' margin and settle the panel's column, now and again whenever the row the two
  * sit in changes size.
@@ -496,16 +514,16 @@ function startDisplay(): void {
   let panel: AgendaPanelHandle | null = null;
 
   /**
-   * What the panel is naming, for the dial's suppression rule (#172).
+   * Visible agenda card anchors for cross-SVG leader planning (#172).
    *
    * **Gated on the column being drawn, not merely built.** `main` ticks the panel even where the
-   * board is too narrow to show it, so `panel.namedIds()` is populated on a board that displays no
-   * column at all (#171) — and suppressing a card against an invisible surface would leave the arc
-   * named nowhere. `trackBoardLayout` owns the `hidden` attribute, so reading it here keeps one
-   * answer to "is the panel up" rather than a second copy of `panelFitsBoard`'s arithmetic.
+   * board is too narrow to show it, so `panel.cardAnchors()` is populated on a board that displays
+   * no column at all (#171) — and planning leaders against an invisible surface would draw lines to
+   * nowhere. `trackBoardLayout` owns the `hidden` attribute, so reading it here keeps one answer
+   * to "is the panel up".
    */
-  const panelNames = (): ReadonlySet<string> =>
-    panel && panelHost && !panelHost.hasAttribute("hidden") ? panel.namedIds() : new Set<string>();
+  const panelAnchors = (): ReadonlyMap<string, AgendaCardAnchor> | null =>
+    panel && panelHost && !panelHost.hasAttribute("hidden") ? panel.cardAnchors() : null;
 
   const labelPlacement = chosenLabelPlacement(mount);
   const clock = analogClock({
@@ -514,7 +532,9 @@ function startDisplay(): void {
     time: loadedAt,
     scale: currentScale,
     showDurations,
-    namedElsewhere: panelNames,
+    panelAnchors,
+    agendaSide: currentAgendaSide,
+    panelEdgeX: null,
     labelPlacement,
     labelLocus: chosenLabelLocus(mount, labelPlacement)
   });
@@ -556,15 +576,16 @@ function startDisplay(): void {
     if (board instanceof HTMLElement && board.dataset["agendaSide"] !== nextSide) {
       board.dataset["agendaSide"] = nextSide;
     }
+    clock.setAgendaLayout(nextSide, measurePanelEdgeX(dial, panelHost, nextSide));
   }
 
   function applyEvents(events: ClockEventInput[], at: Date): void {
     currentEvents = events;
-    // Panel first, for the reason the tick is: the dial's suppression pass reads the column (#172).
+    // Panel first, for the reason the tick is: the dial reads the column's card anchors (#172).
     panel?.setEvents(events);
-    clock.setEvents(events);
     lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
     updateAgendaSide(at);
+    clock.setEvents(events);
   }
 
   // After the append, so the box being measured is the one the drawing is laid out in.
@@ -589,7 +610,6 @@ function startDisplay(): void {
     const at = now();
     lastTickAt = at;
     panel?.setTime(at);
-    clock.setTime(at);
     const minuteNow = Math.floor(at.getTime() / 60_000);
     const namesNow = panel ? panelNamedKey(panel.namedIds()) : "";
     if (minuteNow !== lastAgendaMinute || namesNow !== lastAgendaNamesKey) {
@@ -597,6 +617,7 @@ function startDisplay(): void {
       lastAgendaNamesKey = namesNow;
       updateAgendaSide(at);
     }
+    clock.setTime(at);
   }, TICK_INTERVAL_MS);
 
   /**
@@ -694,8 +715,8 @@ function startDisplay(): void {
   }
 
   if (showingFixture) {
-    seatFixture(currentScale);
     setStatusText("Sample events — not a real calendar");
+    seatFixture(currentScale);
     window.setInterval(() => refreshFixture?.(), POLL_INTERVAL_MS);
     return;
   }

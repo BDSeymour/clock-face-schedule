@@ -410,6 +410,33 @@ describe("agendaPanel", () => {
 
       expect([...panel.namedIds()]).toEqual(["a"]);
     });
+
+    it("exposes cardAnchors matching rendered card rects and updates on mode/time/event changes", () => {
+      const panel = agendaPanel({
+        events: [event("first", "Assembly", 0, 30), event("second", "Lunch", 35, 85)],
+        time: NOW,
+        mode: "narrow",
+      });
+
+      const anchors = panel.cardAnchors();
+      expect([...anchors.keys()]).toEqual(["first", "second"]);
+      for (const id of ["first", "second"]) {
+        const rendered = rect(panel.element, id);
+        const anchor = anchors.get(id)!;
+        expect(anchor.y).toBeCloseTo(rendered.y, 4);
+        expect(anchor.width).toBeCloseTo(rendered.width, 4);
+        expect(anchor.height).toBeCloseTo(rendered.height, 4);
+        expect(anchor.x).toBeCloseTo(PANEL_CARD_STROKE / 2, 4);
+      }
+
+      // Copy semantics: mutating returned map/box does not alter internal anchors.
+      anchors.get("first")!.y = 999;
+      expect(panel.cardAnchors().get("first")!.y).not.toBe(999);
+
+      // Mode switch updates card widths and heights in cardAnchors().
+      panel.setMode("wide");
+      expect(panel.cardAnchors().get("first")!.width).toBe(PANEL_WIDE_WIDTH_UNITS - PANEL_CARD_STROKE);
+    });
   });
 
   /**

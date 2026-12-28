@@ -1,5 +1,11 @@
 /**
- * Dropping a floating label whose event the agenda panel already names (#172).
+ * Legacy collision-drop helper for floating labels whose event the agenda panel already names (#172).
+ *
+ * **Superseded in `analog-clock.ts` by `planAgendaLeaders` (`#172` + `#217`, Decision #4 Wave 2):**
+ * overflowing arcs named in the panel now receive cross-SVG agenda leader lines wherever they clear
+ * the tangent window and corridor guard, and fall back to their own floating label + `#117`
+ * connector otherwise — yielding zero orphan suppressions. Kept exported here alongside
+ * `panelNamedKey` for existing unit coverage (`suppress-labels.test.ts`).
  *
  * 39.4% of the floating labels the dial draws — 99 of 251 over a 96-pin sweep on `main` after #190,
  * and 3 of 5 at `?now=03:00&freeze=1` — carry a name that is already on screen in the panel, larger,
