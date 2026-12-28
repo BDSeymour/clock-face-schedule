@@ -591,6 +591,60 @@ describe("README's pin table", () => {
       );
     }
   });
+
+  /**
+   * #163: README intentionally omits brittle per-pin floating-card count literals (which shift with
+   * label margin, typography, and layout changes) while still asserting the real property: the set
+   * of floating cards differs across pins, so label placement must be judged on a named pin.
+   */
+  it("explains rotation variance without hardcoding per-pin card counts (#163)", () => {
+    const normalized = readme.replace(/[*`]/g, "").replace(/\s+/g, " ");
+    const paragraph =
+      /The picture is not the same, and unpinned it is not even stable\.[\s\S]*?including by you\./.exec(
+        normalized
+      );
+
+    if (!paragraph) {
+      throw new Error(
+        "README no longer carries the rotation-variance paragraph under the pin table."
+      );
+    }
+
+    const prose = paragraph[0];
+    expect(prose).toContain("judge anything about label placement or crowding on a pinned dial");
+    expect(prose).not.toMatch(
+      /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:cards?\s+)?at\s+\d{2}:\d{2}\b/i
+    );
+    expect(prose).not.toMatch(/\bcards?\s+at\s+\d{2}:\d{2}\b/i);
+
+    const floatingCardsAt = (pinQuery: string): string[] => {
+      const pin = readClockPin(dialHost(), pinQuery, AT);
+      const now = pin ? pin.origin : AT;
+      const scale = dialScale("12h");
+      const view = dialWindow(now, scale);
+      const events = filterEventsForPeriod(
+        recurringSampleEvents(TWELVE_HOUR_FIXTURE, fixtureAnchor(pin, now), view),
+        view.windowStart,
+        view.windowEnd
+      );
+      const root = analogClock({ events, time: now, labelMargin: 244.1 }).element;
+      return [...root.querySelectorAll('[data-testid="floating-labels-layer"] > g')].map(
+        (node) => node.getAttribute("data-testid") ?? ""
+      );
+    };
+
+    const cardsByPin = ["03:00", "04:15", "08:30"].map((pin) => ({
+      pin,
+      cards: floatingCardsAt(`?now=${pin}&freeze=1`),
+    }));
+
+    for (const { pin, cards } of cardsByPin) {
+      expect(cards.length, `expected floating cards at ?now=${pin}`).toBeGreaterThan(0);
+    }
+
+    const signatures = new Set(cardsByPin.map(({ cards }) => cards.join(",")));
+    expect(signatures.size).toBe(cardsByPin.length);
+  });
 });
 
 /**
