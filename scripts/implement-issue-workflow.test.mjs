@@ -32,11 +32,12 @@ const markers = guide.match(/🤖 implement-issue [^`\n]+/g) ?? [];
 const CLAIM = "🤖 implement-issue claiming this for the next session.";
 const TAKE_OVER = "🤖 implement-issue taking this over from a claim that has gone quiet.";
 const RESUME = "🤖 implement-issue resuming this from a claim that stopped pushing.";
+const REVIEW = "🤖 implement-issue reviewing this at head <sha>.";
 
-/** Only the closed set of three, so a typo in a name is a failure rather than a pattern. */
+/** Only the closed set of four, so a typo in a name is a failure rather than a pattern. */
 const escaped = (marker) => marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-describe("the claim protocol's three markers", () => {
+describe("the claim protocol's four markers", () => {
   /**
    * The step-2 filter reads a marker the step-2 instruction writes, and the step-7 return check
    * reads a marker the take-over instruction writes. If either pair drifts by a word, the reader
@@ -44,12 +45,12 @@ describe("the claim protocol's three markers", () => {
    * passes, which is worse than no check because the run then says so in its PR body.
    */
   it("writes and reads each marker in exactly one spelling", () => {
-    expect(new Set(markers)).toStrictEqual(new Set([CLAIM, TAKE_OVER, RESUME]));
+    expect(new Set(markers)).toStrictEqual(new Set([CLAIM, TAKE_OVER, RESUME, REVIEW]));
   });
 
   /** A marker quoted once is a marker with only a writer or only a reader. */
   it("quotes each marker at both the writing and the reading site", () => {
-    for (const marker of [CLAIM, TAKE_OVER, RESUME]) {
+    for (const marker of [CLAIM, TAKE_OVER, RESUME, REVIEW]) {
       expect(markers.filter((found) => found === marker).length).toBeGreaterThanOrEqual(2);
     }
   });
@@ -197,5 +198,26 @@ describe("the branch liveness check", () => {
     expect(guide.indexOf("gh pr list --state all --head")).toBeLessThan(
       guide.indexOf(RESUME + "\nBranch: "),
     );
+  });
+});
+
+describe("the PR review claim protocol", () => {
+  const reviewSection = guide.indexOf("### Reviewing an open PR");
+
+  it("documents the section and how to fetch PR state", () => {
+    expect(reviewSection).toBeGreaterThan(-1);
+    expect(guide.slice(reviewSection)).toContain("gh pr view <num> --json headRefOid,comments");
+  });
+
+  it("requires posting the review marker before the first render", () => {
+    const section = guide.slice(reviewSection);
+    expect(section).toMatch(/before the first render/);
+  });
+
+  it("enforces comment-only review on a PR you do not own", () => {
+    const section = guide.slice(reviewSection);
+    expect(section).toMatch(/Keep reviewing \*\*comment-only\*\*/);
+    expect(section).toMatch(/not.*push commits/);
+    expect(section).toMatch(/not.*overwrite/);
   });
 });
