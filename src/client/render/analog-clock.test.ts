@@ -5,12 +5,18 @@ import {
   ONE_HOUR_SCALE,
   TITLE_EDGE_CLEARANCE,
   TITLE_FONT_SIZE_RATIO,
+  dialScale,
   dialWindow,
   rectsOverlap,
 } from "../../shared/clock";
 import readme from "../../../README.md?raw";
 import { fixtureAnchor } from "../clock-pin";
-import { oneHourSampleEvents, sampleEvents } from "../sample-events";
+import {
+  TWELVE_HOUR_FIXTURE,
+  oneHourSampleEvents,
+  recurringSampleEvents,
+  sampleEvents,
+} from "../sample-events";
 import { type AnalogClockParams, analogClock } from "./analog-clock";
 
 const SIZE = 600;
@@ -606,8 +612,9 @@ describe("analogClock", () => {
         //
         // The property is unchanged and is what the assertions below are: the last card in
         // clockwise order still gives up its duration, and every yielding card keeps its whole
-        // title, which is what the pass exists to protect.
-        const { element } = build(pile);
+        // title, which is what the pass exists to protect. Tested on the ring placement, where
+        // `pile` collides on base rects (`sides` separates all three without dropping a duration).
+        const { element } = build(pile, { labelPlacement: "ring" });
         const rects = cardRects(element);
 
         expect(labelLines(element, "early").slice(-1)).toEqual(["24 min"]);
@@ -784,7 +791,7 @@ describe("analogClock", () => {
 
     it("drops a colliding card the panel names, and keeps the rest of the pile", () => {
       const named = new Set(["early"]);
-      const clock = build(pile, { namedElsewhere: () => named });
+      const clock = build(pile, { labelPlacement: "ring", namedElsewhere: () => named });
 
       expect(cardIds(clock.element)).toEqual(["late", "middle"]);
     });
@@ -827,7 +834,7 @@ describe("analogClock", () => {
      */
     it("brings a suppressed card back when the panel stops naming its event", () => {
       let named = new Set(["early"]);
-      const clock = build(pile, { namedElsewhere: () => named });
+      const clock = build(pile, { labelPlacement: "ring", namedElsewhere: () => named });
       expect(cardIds(clock.element)).toEqual(["late", "middle"]);
 
       named = new Set();
@@ -875,8 +882,11 @@ describe("analogClock", () => {
           )
           .sort();
 
-      const full = build(pile, { namedElsewhere: () => new Set() }).element;
-      const relieved = build(pile, { namedElsewhere: () => new Set(["early"]) }).element;
+      const full = build(pile, { labelPlacement: "ring", namedElsewhere: () => new Set() }).element;
+      const relieved = build(pile, {
+        labelPlacement: "ring",
+        namedElsewhere: () => new Set(["early"]),
+      }).element;
 
       // Three piled cards cannot all afford the line — `planOptionalLines` makes one go without,
       // and on this fixture it is `late`, whose title then wraps 2 → 2 at a different width.
@@ -905,13 +915,13 @@ describe("analogClock", () => {
      */
     it("suppresses only panel-named cards when durations are off and the cards are wider", () => {
       const named = new Set(["early"]);
-      const off = { showDurations: false, namedElsewhere: () => named };
+      const off = { labelPlacement: "ring" as const, showDurations: false, namedElsewhere: () => named };
 
       // The named card still goes, so the switch has not disabled the rule.
       expect(cardIds(build(pile, off).element)).toEqual(["late", "middle"]);
 
       // And the wider off-state cards do not cost an unnamed one its label, however they now pile.
-      expect(cardIds(build(pile, { showDurations: false }).element)).toEqual([
+      expect(cardIds(build(pile, { labelPlacement: "ring", showDurations: false }).element)).toEqual([
         "early",
         "late",
         "middle",
@@ -1392,9 +1402,20 @@ describe("analogClock's label margin", () => {
     }
   });
 
-  it("reaches 21.9 units past the dial box unmargined and 42.9 with 16:9 granted", () => {
-    const tallest = (margin?: number | null) =>
-      cards(margin).reduce((most, card) => Math.max(most, -card.y, card.y + card.height - SIZE), 0);
+  it("reaches 21.9 units past the dial box unmargined and 42.9 with 16:9 granted on the ring", () => {
+    const tallest = (margin?: number | null) => {
+      const { element } = build(SWEEP, {
+        labelPlacement: "ring",
+        ...(margin === undefined ? {} : { labelMargin: margin }),
+      });
+      const rects = [...element.querySelectorAll('[data-testid^="floating-label-rect-"]')].map(
+        (rect) => ({
+          y: Number(rect.getAttribute("y")),
+          height: Number(rect.getAttribute("height")),
+        })
+      );
+      return rects.reduce((most, card) => Math.max(most, -card.y, card.y + card.height - SIZE), 0);
+    };
 
     expect(tallest()).toBeCloseTo(21.9, 1);
     expect(tallest(SIXTEEN_NINE)).toBeCloseTo(42.9, 1);
@@ -1479,12 +1500,11 @@ describe("the ring thicknesses README states in prose", () => {
 });
 
 /**
- * #138's spike: cards confined to two side sectors instead of spaced round a ring, and a locus a
- * URL can move. The point of these is the *default* — the shipped dial has to be untouched — plus
- * the one property that makes the pictures worth looking at: twelve and six stop being label
- * positions.
+ * #138 promoted default: cards confined to two side sectors ([45°, 135°] and its mirror) at the
+ * board-solved `bandClearingLocus`, with `?labels=ring` and `?locus=<number>|wide|clear` retained
+ * as overrides for comparison and fallback.
  */
-describe("analogClock's label placement spike", () => {
+describe("analogClock's side placement default (#138)", () => {
   /**
    * The grant these specs stand in for, **measured rather than quoted**: 244.1 units at 1920×1080
    * and 175.0 at 1920×1200, panel drawn and `#status` hidden, read off the built preview by dividing
@@ -1554,8 +1574,19 @@ describe("analogClock's label placement spike", () => {
     });
   }
 
-  it("draws the shipped ring when nothing asks for anything else", () => {
-    expect(labelsLayer({})).toBe(labelsLayer({ labelPlacement: "ring", labelLocus: null }));
+  it("defaults to side placement at the band-clearing locus", () => {
+    expect(labelsLayer({ labelMargin: SIXTEEN_NINE })).toBe(
+      labelsLayer({ labelMargin: SIXTEEN_NINE, labelPlacement: "sides", labelLocus: "clear" })
+    );
+  });
+
+  it("keeps the legacy ring at its shipped locus when asked via labelPlacement: 'ring'", () => {
+    expect(labelsLayer({ labelMargin: SIXTEEN_NINE, labelPlacement: "ring" })).toBe(
+      labelsLayer({ labelMargin: SIXTEEN_NINE, labelPlacement: "ring", labelLocus: null })
+    );
+    expect(labelsLayer({ labelMargin: SIXTEEN_NINE, labelPlacement: "ring" })).not.toBe(
+      labelsLayer({ labelMargin: SIXTEEN_NINE })
+    );
   });
 
   it("keeps every card out of the wedge at twelve and six", () => {
@@ -1590,7 +1621,7 @@ describe("analogClock's label placement spike", () => {
   });
 
   it("moves every card outward for a wider locus", () => {
-    const ring = horizontalOffsets({ labelPlacement: "sides" });
+    const ring = horizontalOffsets({ labelPlacement: "sides", labelLocus: null });
     const wider = horizontalOffsets({ labelPlacement: "sides", labelLocus: 380 });
 
     expect(Math.max(...wider)).toBeGreaterThan(Math.max(...ring));
@@ -1610,7 +1641,7 @@ describe("analogClock's label placement spike", () => {
   });
 
   it("falls back to the ring locus for 'wide' on a page that could not measure a board", () => {
-    expect(labelsLayer({ labelLocus: "wide" })).toBe(labelsLayer({}));
+    expect(labelsLayer({ labelLocus: "wide" })).toBe(labelsLayer({ labelLocus: null }));
   });
 
   /**
@@ -1645,7 +1676,9 @@ describe("analogClock's label placement spike", () => {
   });
 
   it("applies the locus to the ring as well, so the fork can be walked either way", () => {
-    expect(labelsLayer({ labelLocus: 380 })).not.toBe(labelsLayer({}));
+    expect(labelsLayer({ labelPlacement: "ring", labelLocus: 380 })).not.toBe(
+      labelsLayer({ labelPlacement: "ring" })
+    );
   });
 
   /**
@@ -1678,7 +1711,7 @@ describe("analogClock's label placement spike", () => {
     // Below ADR 0009's 75.4-unit knee the clearing radius lands past the board's own edge, and
     // `bandClearingLocus` answers null rather than putting a card off-screen.
     expect(labelsLayer({ labelLocus: "clear", labelMargin: 50.4 })).toBe(
-      labelsLayer({ labelMargin: 50.4 })
+      labelsLayer({ labelLocus: null, labelMargin: 50.4 })
     );
   });
 
@@ -1799,5 +1832,203 @@ describe("analogClock's label placement spike", () => {
     expect(
       deepestConnectorIntrusion(11, { labelPlacement: "sides", labelLocus: RING_LOCUS })
     ).toBeGreaterThan(100);
+  });
+
+  /**
+   * #117 / #138 Q1.3: under the promoted default (`sides` + `clear`), every connector must draw
+   * visible pixels strictly outside its card rect — anchor outside the card, endpoint on the card
+   * edge, and strictly positive segment length — on both 16:9 and 16:10 boards.
+   */
+  it.each([
+    ["16:9", SIXTEEN_NINE],
+    ["16:10", SIXTEEN_TEN],
+  ])("draws visible connectors outside every card rect under default placement on %s (#117)", (_board, margin) => {
+    for (const [hour, minute] of [
+      [11, 0],
+      [13, 0],
+      [19, 0],
+      [3, 0],
+      [4, 15],
+    ]) {
+      const at = new Date(2026, 7, 18, hour, minute, 0, 0);
+      const { element } = analogClock({
+        events: sampleEvents(fixtureAnchor(null, at)),
+        time: at,
+        labelMargin: margin,
+      });
+
+      const rects = [...element.querySelectorAll('[data-testid^="floating-label-rect-"]')];
+      expect(rects.length, `no card drawn at ${hour}:${minute}`).toBeGreaterThan(3);
+
+      for (const rect of rects) {
+        const id = rect.getAttribute("data-testid")?.replace("floating-label-rect-", "") ?? "";
+        const x = Number(rect.getAttribute("x"));
+        const y = Number(rect.getAttribute("y"));
+        const width = Number(rect.getAttribute("width"));
+        const height = Number(rect.getAttribute("height"));
+
+        const line = element.querySelector(`[data-testid="floating-label-connector-${id}"]`);
+        expect(line, `missing connector for ${id}`).not.toBeNull();
+
+        const x1 = Number(line?.getAttribute("x1"));
+        const y1 = Number(line?.getAttribute("y1"));
+        const x2 = Number(line?.getAttribute("x2"));
+        const y2 = Number(line?.getAttribute("y2"));
+
+        // Anchor must lie strictly outside the card rect so the connector runs outside the chip.
+        const anchorInside = x1 >= x && x1 <= x + width && y1 >= y && y1 <= y + height;
+        expect(anchorInside, `anchor inside card rect for ${id} at ${hour}:${minute}`).toBe(false);
+
+        // Endpoint must sit on the card boundary (within roundCoord tolerance).
+        const onVerticalEdge =
+          (Math.abs(x2 - x) < 0.01 || Math.abs(x2 - (x + width)) < 0.01) &&
+          y2 >= y - 0.01 &&
+          y2 <= y + height + 0.01;
+        const onHorizontalEdge =
+          (Math.abs(y2 - y) < 0.01 || Math.abs(y2 - (y + height)) < 0.01) &&
+          x2 >= x - 0.01 &&
+          x2 <= x + width + 0.01;
+        expect(onVerticalEdge || onHorizontalEdge, `connector not on edge for ${id}`).toBe(true);
+
+        // Segment outside the card must be clearly visible (> 10 viewBox units, ~14+ px on board).
+        expect(Math.hypot(x2 - x1, y2 - y1), `connector length for ${id}`).toBeGreaterThan(10);
+      }
+    }
+  });
+
+  /**
+   * #138 Q1.2: both 16:9 and 16:10 must achieve 0 band covers and 0 card overlaps under the
+   * default `sides` + `clear` placement across the fixture pins.
+   */
+  it.each([
+    ["16:9", SIXTEEN_NINE],
+    ["16:10", SIXTEEN_TEN],
+  ])("achieves 0 band covers and 0 card overlaps across fixture pins on %s", (_board, margin) => {
+    for (const [hour, minute] of [
+      [11, 0],
+      [13, 0],
+      [19, 0],
+      [3, 0],
+      [4, 15],
+    ]) {
+      const at = new Date(2026, 7, 18, hour, minute, 0, 0);
+      const { element } = analogClock({
+        events: sampleEvents(fixtureAnchor(null, at)),
+        time: at,
+        labelMargin: margin,
+      });
+
+      const rects = [...element.querySelectorAll('[data-testid^="floating-label-rect-"]')].map(
+        (rect) => ({
+          x: Number(rect.getAttribute("x")),
+          y: Number(rect.getAttribute("y")),
+          width: Number(rect.getAttribute("width")),
+          height: Number(rect.getAttribute("height")),
+        })
+      );
+      expect(rects.length).toBeGreaterThan(3);
+
+      for (let i = 0; i < rects.length; i += 1) {
+        const card = rects[i];
+        const minDist = Math.hypot(
+          Math.max(card.x - CX, CX - (card.x + card.width), 0),
+          Math.max(card.y - CY, CY - (card.y + card.height), 0)
+        );
+        expect(minDist, `band cover at ${hour}:${minute}`).toBeGreaterThanOrEqual(OUTER_RADIUS - 1e-6);
+
+        for (let j = i + 1; j < rects.length; j += 1) {
+          // Tolerance of 0.001u matches roundCoord(4 decimals) on abutting edges.
+          const a = card;
+          const b = rects[j];
+          const overlaps =
+            a.x < b.x + b.width - 0.001 &&
+            b.x < a.x + a.width - 0.001 &&
+            a.y < b.y + b.height - 0.001 &&
+            b.y < a.y + a.height - 0.001;
+          expect(overlaps, `card overlap at ${hour}:${minute}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  /**
+   * #138 Q1.4 regression: without `noticeFreeDialBox`, showing `#status` inflates the granted
+   * margin from 244.1 → 345.0 on 16:9, inflating cards up to 518.1u (+53%) and collapsing band
+   * clearance on fixed loci (and clamping `bandClearingLocus` at 45°/135°). Keeping the margin at
+   * the notice-free value preserves identical card geometry, 0 band covers, and 0 card overlaps.
+   */
+  it("reproduces the notice-on inflation trap at raw 345.0u and avoids it at notice-free 244.1u (#138 Q1.4)", () => {
+    // Displaced pin matching `?now=19:00&freeze=1` on the recurring fixture.
+    const at = new Date(2026, 7, 18, 19, 0, 0, 0);
+    const pin = { origin: at, frozen: true, displaced: true };
+    const view = dialWindow(at, dialScale("12h"));
+    const events = recurringSampleEvents(TWELVE_HOUR_FIXTURE, fixtureAnchor(pin, at), view);
+
+    const measure = (labelMargin: number, labelLocus: AnalogClockParams["labelLocus"]) => {
+      const { element } = analogClock({ events, time: at, labelMargin, labelLocus });
+      const rects = [...element.querySelectorAll('[data-testid^="floating-label-rect-"]')].map(
+        (rect) => ({
+          x: Number(rect.getAttribute("x")),
+          y: Number(rect.getAttribute("y")),
+          width: Number(rect.getAttribute("width")),
+          height: Number(rect.getAttribute("height")),
+        })
+      );
+      const maxWidth = Math.max(...rects.map((r) => r.width));
+      const minDist = Math.min(
+        ...rects.map((r) =>
+          Math.hypot(
+            Math.max(r.x - CX, CX - (r.x + r.width), 0),
+            Math.max(r.y - CY, CY - (r.y + r.height), 0)
+          )
+        )
+      );
+      const maxVerticalReach = Math.max(...rects.map((r) => Math.max(-r.y, r.y + r.height - SIZE)));
+      return { maxWidth, minDist, maxVerticalReach };
+    };
+
+    // Raw notice-on margin (345.0u): at fixed locus 452 it inflates card width to 518.1u (+53%
+    // over 339.4u) and crashes inside the 292u band; even at 'clear' it pushes vertical reach past
+    // 65u, colliding with #bar / #status.
+    const rawFixed = measure(345.0, 452);
+    expect(rawFixed.maxWidth).toBeCloseTo(518.1, 1);
+    expect(rawFixed.minDist).toBeLessThan(OUTER_RADIUS);
+
+    const rawClear = measure(345.0, "clear");
+    expect(rawClear.maxVerticalReach).toBeGreaterThan(65);
+
+    // Notice-free margin (244.1u): clears the band and stays well clear of #bar / #status.
+    const stableClear = measure(SIXTEEN_NINE, "clear");
+    expect(stableClear.minDist).toBeGreaterThanOrEqual(OUTER_RADIUS);
+    expect(stableClear.maxVerticalReach).toBeLessThan(55);
+    expect(stableClear.maxWidth).toBeLessThan(450);
+  });
+
+  /**
+   * #138 Q1.3: `displaceVertically` remains active as a rare-path safety net when a single side
+   * sector is overfull (more cards than `spreadInSector` can separate inside [45°, 135°]).
+   */
+  it("keeps displaceVertically as a safety net when a side sector saturates", () => {
+    const crowdedRight = Array.from({ length: 8 }, (_unused, index) =>
+      input(`r${index}`, 1.2 + index * 0.4, 1.6 + index * 0.4, { title: PILE_TITLE })
+    );
+    const { element } = build(crowdedRight, { labelMargin: SIXTEEN_NINE });
+    const rects = [...element.querySelectorAll('[data-testid^="floating-label-rect-"]')].map(
+      (rect) => ({
+        x: Number(rect.getAttribute("x")),
+        y: Number(rect.getAttribute("y")),
+        width: Number(rect.getAttribute("width")),
+        height: Number(rect.getAttribute("height")),
+      })
+    );
+
+    expect(rects).toHaveLength(8);
+    // All cards placed cleanly on the right side without throwing or overlapping.
+    for (let i = 0; i < rects.length; i += 1) {
+      expect(rects[i].x + rects[i].width / 2).toBeGreaterThan(CX);
+      for (let j = i + 1; j < rects.length; j += 1) {
+        expect(rectsOverlap(rects[i], rects[j])).toBe(false);
+      }
+    }
   });
 });

@@ -92,6 +92,7 @@ export {
   LABEL_MARGIN_KNEE_UNITS,
   PANEL_RESERVE_UNITS,
   labelMarginUnits,
+  noticeFreeDialBox,
   type DrawingBox
 } from './label-margin';
 export {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PANEL_RESERVE_UNITS, labelMarginUnits } from './label-margin';
+import { PANEL_RESERVE_UNITS, labelMarginUnits, noticeFreeDialBox } from './label-margin';
 
 const SIZE = 600;
 /** `--label-frame: 7.3vmin`, as a fraction of the shorter viewport axis. */
@@ -108,5 +108,54 @@ describe('labelMarginUnits', () => {
     size
   ) => {
     expect(labelMarginUnits(box, viewportWidth, size)).toBeNull();
+  });
+});
+
+describe('noticeFreeDialBox (#138 Q1.4)', () => {
+  it.each([
+    // Measured at 1920x1080 and 1920x1200 with ADR 0008's bar and panel drawn:
+    // showing #status shrinks #board vertically without changing its width, inflating the raw
+    // margin from 244.1 -> 345.0 (16:9) and 175.0 -> 262.0 (16:10).
+    ['16:9 at 1920×1080', 1762.32, 833.76, 719.3, 1001.16, 886.7, 244.1, 345.0],
+    ['16:10 at 1920×1200', 1744.8, 926.4, 802.8, 1112.4, 988.8, 175.0, 262.0]
+  ])(
+    'preserves the notice-free margin on %s when #status is visible',
+    (_label, boardW, hiddenH, noticeH, statusBottom, boardBottom, expectedStable, expectedRaw) => {
+      const hiddenBox = { width: boardW - 250, height: hiddenH };
+      const noticeBox = { width: boardW - 216, height: noticeH };
+
+      expect(labelMarginUnits(hiddenBox, boardW, SIZE)).toBeCloseTo(expectedStable, 1);
+      // Confirm the trap: without noticeFreeDialBox, the notice inflates the margin sharply.
+      expect(labelMarginUnits(noticeBox, boardW, SIZE)).toBeCloseTo(expectedRaw, 1);
+      // With noticeFreeDialBox, the notice-on margin matches the notice-off margin.
+      const stable = noticeFreeDialBox(noticeBox, boardBottom, statusBottom);
+      expect(labelMarginUnits(stable, boardW, SIZE)).toBeCloseTo(expectedStable, 1);
+    }
+  );
+
+  it('stays invariant under a taller two-line fetch error notice', () => {
+    const boardW = 1762.32;
+    const statusBottom = 1001.16;
+    const twoLineBoardBottom = 850.7;
+    const twoLineDialBox = { width: 1558, height: 683.3 };
+
+    const stable = noticeFreeDialBox(twoLineDialBox, twoLineBoardBottom, statusBottom);
+    expect(labelMarginUnits(stable, boardW, SIZE)).toBeCloseTo(244.1, 1);
+  });
+
+  it('leaves the dial box untouched when no notice is shown', () => {
+    const box = { width: 1512.2, height: 833.8 };
+    expect(noticeFreeDialBox(box, 1001.2, null)).toBe(box);
+  });
+
+  it('does not inflate an unlaid-out zero-height box into a measurable one', () => {
+    const unlaidOut = { width: 0, height: 0 };
+    expect(labelMarginUnits(noticeFreeDialBox(unlaidOut, 886.7, 1001.2), 1762.3, SIZE)).toBeNull();
+  });
+
+  it('keeps portrait boards width-bound at zero margin', () => {
+    const portrait = { width: 922, height: 1500 };
+    const stable = noticeFreeDialBox(portrait, 1650, 1770);
+    expect(labelMarginUnits(stable, 1080, SIZE)).toBe(0);
   });
 });
