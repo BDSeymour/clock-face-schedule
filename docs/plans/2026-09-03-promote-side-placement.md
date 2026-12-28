@@ -1,6 +1,6 @@
 # Plan: promote side placement and band-clearing locus to default
 
-**Status:** in progress — tracked in #138
+**Status:** done — shipped in #232
 **Issue:** #138
 **Docs:** `docs/plans/2026-09-02-side-placement-spike.md` (the spike measurements that settled the
 fork), `docs/brainstorms/2026-08-21-label-placement-fork.md`, ADR 0009 in `docs/DESIGN.md`
