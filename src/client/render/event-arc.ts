@@ -130,10 +130,7 @@ export function arcFillColor(color: string): string {
   return adjustCompositeForContrast(color, BAND_BACKGROUND, ARC_FILL_OPACITY, FILL_MIN_CONTRAST);
 }
 
-/**
- * The colour an elapsed arc's outline — and a dark-mode event card's swatch and border — is
- * painted in: the authored colour floored to WCAG AA (`4.5:1`) against `BAND_BACKGROUND` (#27).
- */
+/** Shared #27 vivid 4.5:1 colour for elapsed arc outlines and dark-mode card swatches/borders. */
 export function arcOutlineColor(color: string): string {
   return adjustForContrast(color, BAND_BACKGROUND, OUTLINE_MIN_CONTRAST);
 }

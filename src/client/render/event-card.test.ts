@@ -193,6 +193,11 @@ describe("eventCardNodes", () => {
       expect(Number(seam?.getAttribute("stroke-width"))).toBe(SWATCH_SEAM_WIDTH);
     });
 
+    it("omits the inner seam when the card has zero width or zero height", () => {
+      expect(part(render({ width: 0 }), "swatch-seam")).toBeNull();
+      expect(part(render({ height: 0 }), "swatch-seam")).toBeNull();
+    });
+
     it("gives callers 18u total horizontal overhead (6u swatch + 6u gap + 6u right padding)", () => {
       const font = 17.52;
       const text = "Assembly";

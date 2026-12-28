@@ -362,13 +362,7 @@ export function planAgendaCards(
   let y = inset;
 
   for (const entry of entries) {
-    /**
-     * The flush-left swatch's extra reserve comes out of the *text*, not the card (#160, #176).
-     *
-     * `fitLabelToWidth` already charges `2 × padding.x = 12u`; subtracting `SWATCH_RESERVE` (6u)
-     * brings total horizontal overhead to 18u (6u swatch + 6u gap + 6u right padding) so left-aligned
-     * text stays clear of the swatch and keeps its trailing padding.
-     */
+    /** Subtract `SWATCH_RESERVE` from text budget so left-aligned text clears the flush swatch (#160, #176). */
     const fit = fitLabelToWidth(
       entry.title,
       Math.max(0, cardWidth - SWATCH_RESERVE),

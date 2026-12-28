@@ -139,56 +139,73 @@ export function eventCardNodes({
 }: EventCardParams): SVGElement[] {
   const geometry = cardRect({ x, y, width, height });
   const { swatch, textX } = cardSwatchLayout({ x, y, width, height });
-  const centreY = y + height / 2;
   const offsets = labelLineOffsets(lines.length, fontSize);
-  const seamX = roundCoord(swatch.x + swatch.width);
-
-  const isList = variant === "list";
   const fillColor = arcFillColor(color);
   const outlineColor = arcOutlineColor(color);
   const paintedField = compositeOver(BAND_BACKGROUND, fillColor, ARC_FILL_OPACITY) ?? fillColor;
 
-  const baseFill = isList ? "var(--card-foreground)" : BAND_BACKGROUND;
-  const washFill = isList ? color : fillColor;
-  const washOpacity = isList ? WASH_OPACITY : ARC_FILL_OPACITY;
-  const swatchFill = isList ? fillColor : outlineColor;
-  const borderStroke = isList ? color : outlineColor;
-  const borderOpacity = isList ? RECT_BORDER_OPACITY : 1;
-  const textFill = isList ? "var(--card)" : readableTextColor(paintedField);
+  const surface =
+    variant === "list"
+      ? {
+          baseFill: "var(--card-foreground)",
+          washFill: color,
+          washOpacity: WASH_OPACITY,
+          swatchFill: fillColor,
+          borderStroke: color,
+          borderOpacity: RECT_BORDER_OPACITY,
+          textFill: "var(--card)",
+        }
+      : {
+          baseFill: BAND_BACKGROUND,
+          washFill: fillColor,
+          washOpacity: ARC_FILL_OPACITY,
+          swatchFill: outlineColor,
+          borderStroke: outlineColor,
+          borderOpacity: 1,
+          textFill: readableTextColor(paintedField),
+        };
+
+  const seamX = roundCoord(swatch.x + swatch.width);
+  const seam =
+    swatch.width > 0 && swatch.height > 0
+      ? [
+          svg("line", {
+            "data-testid": `${idPrefix}-swatch-seam-${id}`,
+            x1: seamX,
+            y1: roundCoord(swatch.y),
+            x2: seamX,
+            y2: roundCoord(swatch.y + swatch.height),
+            stroke: BAND_BACKGROUND,
+            "stroke-opacity": SWATCH_SEAM_OPACITY,
+            "stroke-width": SWATCH_SEAM_WIDTH,
+          }),
+        ]
+      : [];
 
   return [
     svg("rect", {
       "data-testid": `${idPrefix}-rect-${id}`,
       ...geometry,
-      fill: baseFill,
+      fill: surface.baseFill,
     }),
     svg("rect", {
       "data-testid": `${idPrefix}-wash-${id}`,
       ...geometry,
-      fill: washFill,
-      "fill-opacity": washOpacity,
+      fill: surface.washFill,
+      "fill-opacity": surface.washOpacity,
     }),
     svg("path", {
       "data-testid": `${idPrefix}-swatch-${id}`,
       d: flushLeftSwatchPath(swatch, RECT_CORNER_RADIUS),
-      fill: swatchFill,
+      fill: surface.swatchFill,
     }),
-    svg("line", {
-      "data-testid": `${idPrefix}-swatch-seam-${id}`,
-      x1: seamX,
-      y1: roundCoord(swatch.y),
-      x2: seamX,
-      y2: roundCoord(swatch.y + swatch.height),
-      stroke: BAND_BACKGROUND,
-      "stroke-opacity": SWATCH_SEAM_OPACITY,
-      "stroke-width": SWATCH_SEAM_WIDTH,
-    }),
+    ...seam,
     svg("rect", {
       "data-testid": `${idPrefix}-border-${id}`,
       ...geometry,
       fill: "none",
-      stroke: borderStroke,
-      "stroke-opacity": borderOpacity,
+      stroke: surface.borderStroke,
+      "stroke-opacity": surface.borderOpacity,
       "stroke-width": cardStrokeWidth(fontSize),
     }),
     ...lines.map((text, index) =>
@@ -197,12 +214,12 @@ export function eventCardNodes({
         {
           "data-testid": `${idPrefix}-text-${id}-${index}`,
           x: roundCoord(textX),
-          y: roundCoord(centreY + offsets[index]),
+          y: roundCoord(y + height / 2 + offsets[index]),
           "text-anchor": "start",
           "dominant-baseline": "central",
           "font-size": fontSize,
           "font-family": CARD_FONT_STACK,
-          fill: textFill,
+          fill: surface.textFill,
         },
         [text]
       )
