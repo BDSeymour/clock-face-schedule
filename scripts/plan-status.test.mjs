@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { readPlans } from "./check-plans.mjs";
+import { readArchivedBrainstorms, readArchivedPlans, readPlans } from "./check-plans.mjs";
 import {
+  checkArchivedBrainstorm,
+  checkArchivedBrainstorms,
+  checkArchivedPlan,
+  checkArchivedPlans,
   checkPlan,
   checkPlans,
   checkStatus,
@@ -287,5 +291,85 @@ describe("every plan in docs/plans", () => {
     const report = stale.map(({ name, problems }) => `${name} ${problems.join("; ")}`);
 
     expect(report).toEqual([]);
+  });
+});
+
+describe("archived plans in docs/archive/plans", () => {
+  const archived = "2026-08-21-shipped-plan.md";
+  const plan = (markdown) => ({ name: archived, markdown });
+
+  it.each([
+    ["done — shipped in #1"],
+    ["superseded by #2"],
+  ])("accepts %j", (status) => {
+    expect(checkArchivedPlan(plan(headers({ status })))).toEqual([]);
+  });
+
+  it("rejects an in-progress status, naming the archive", () => {
+    const problems = checkArchivedPlan(plan(headers({ status: "in progress — blocked on #3" })));
+
+    expect(problems.join(" ")).toContain("in progress");
+    expect(problems.join(" ")).toContain("docs/archive/plans/");
+  });
+
+  it.each([
+    ["plan-status-guard.md", headers()],
+    ["2026-08-21-plan.md", "**Status:** done\n"],
+  ])("still rejects %s", (name, markdown) => {
+    expect(checkArchivedPlan({ name, markdown })).not.toEqual([]);
+  });
+
+  it("checkArchivedPlans returns only the failing entries", () => {
+    const failing = plan(headers({ status: "in progress — blocked on #3" }));
+    const ok = plan(headers());
+
+    expect(checkArchivedPlans([ok, failing]).map((entry) => entry.name)).toEqual([archived]);
+    expect(checkArchivedPlans([ok])).toEqual([]);
+  });
+});
+
+describe("archived brainstorms in docs/archive/brainstorms", () => {
+  const archived = "2026-08-21-idea.md";
+  const brainstorm = (markdown) => ({ name: archived, markdown });
+
+  it.each([
+    ["**Status:** archived — all items resolved"],
+    ["**Status:** retired — promoted to ADR 0009"],
+    ["**Status:** superseded by #99"],
+  ])("accepts %j", (status) => {
+    expect(checkArchivedBrainstorm(brainstorm(`# An idea\n\n${status}\n`))).toEqual([]);
+  });
+
+  it.each([
+    ["# An idea\n\nNo status header.\n"],
+    ["# An idea\n\n**Status:** open\n"],
+    ["# An idea\n\n**Status:** in progress — #10\n"],
+    ["# An idea\n\n**Status:** retire\n"],
+    ["# An idea\n\n**Status:** archivedish\n"],
+  ])("rejects %j", (markdown) => {
+    expect(checkArchivedBrainstorm(brainstorm(markdown))).not.toEqual([]);
+  });
+
+  it("ignores a status quoted in a fence rather than declared", () => {
+    const markdown = "# The rule\n\n```md\n**Status:** archived\n```\n";
+
+    expect(checkArchivedBrainstorm(brainstorm(markdown))).not.toEqual([]);
+  });
+
+  it("checkArchivedBrainstorms returns only the failing entries", () => {
+    const ok = brainstorm("# An idea\n\n**Status:** superseded by #99\n");
+    const failing = brainstorm("# An idea\n\n**Status:** open\n");
+
+    expect(checkArchivedBrainstorms([ok, failing]).map((entry) => entry.name)).toEqual([archived]);
+    expect(checkArchivedBrainstorms([ok])).toEqual([]);
+  });
+});
+
+describe("every archived doc in docs/archive", () => {
+  it("is resolved, archived, retired, or superseded", async () => {
+    const [plans, brainstorms] = await Promise.all([readArchivedPlans(), readArchivedBrainstorms()]);
+
+    expect(checkArchivedPlans(plans)).toEqual([]);
+    expect(checkArchivedBrainstorms(brainstorms)).toEqual([]);
   });
 });

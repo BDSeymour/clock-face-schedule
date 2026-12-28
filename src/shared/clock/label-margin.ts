@@ -76,3 +76,28 @@ export function labelMarginUnits(
   // that stops it emptying a card belongs to `clamp-label.ts`, which owns the inherited allowance.
   return Math.max(0, (boardUnits - size - PANEL_RESERVE_UNITS) / 2);
 }
+
+/**
+ * The dial's box as it would measure with no status notice on screen (#138 Q1.4).
+ *
+ * Adding a visible `#status` row's vertical share (`statusBottom − boardBottom`) back onto `height`
+ * recovers the notice-free px/unit scale so showing a notice does not inflate `labelMarginUnits`
+ * and widen cards back into the band. Measured figures in `docs/plans/2026-12-27-promote-side-placement.md`.
+ */
+export function noticeFreeDialBox(
+  dialBox: DrawingBox,
+  boardBottom: number,
+  statusBottom: number | null
+): DrawingBox {
+  if (
+    !(dialBox.height > 0) ||
+    statusBottom === null ||
+    !Number.isFinite(boardBottom) ||
+    !Number.isFinite(statusBottom)
+  ) {
+    return dialBox;
+  }
+
+  const taken = Math.max(0, statusBottom - boardBottom);
+  return taken === 0 ? dialBox : { width: dialBox.width, height: dialBox.height + taken };
+}
