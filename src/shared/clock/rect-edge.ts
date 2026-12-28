@@ -23,7 +23,7 @@ export interface Rect {
  * did not fit its arc.
  */
 /** Tolerance for IEEE-754 ULP drift when abutting cards share an exact decimal edge. */
-const EDGE_EPSILON = 1e-9;
+export const EDGE_EPSILON = 1e-9;
 
 export function rectsOverlap(a: Rect, b: Rect): boolean {
   return (

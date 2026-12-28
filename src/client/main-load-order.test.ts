@@ -236,12 +236,17 @@ describe("main.ts's load path", () => {
   });
 
   it("compensates for a visible #status row before computing the label margin (#138 Q1.4)", () => {
+    const [statusHelper] = sourceSays(
+      /function visibleStatusBottom\([\s\S]*?\n\}/,
+      "`visibleStatusBottom` is no longer a top-level function"
+    );
     const [declaration] = sourceSays(
       /function measureLabelMargin\([\s\S]*?\n\}/,
       "`measureLabelMargin` is no longer a top-level function"
     );
 
-    expect(declaration).toMatch(/hasAttribute\(\s*["']hidden["']\s*\)/);
+    expect(statusHelper).toMatch(/hasAttribute\(\s*["']hidden["']\s*\)/);
+    expect(declaration).toMatch(/visibleStatusBottom\(\s*statusLine\s*\)/);
     expect(declaration).toMatch(/noticeFreeDialBox\(/);
     expect(declaration).toMatch(/labelMarginUnits\(\s*stableBox/);
   });

@@ -1,6 +1,6 @@
 /**
- * The agenda panel beside the dial (#39, ADR 0009) — a column of event cards in the 180 units the
- * allocation holds on the right.
+ * The agenda panel beside the dial (#39, #174 × #169, ADR 0009) — a column of event cards in the
+ * adaptive `183u` (16:10 narrow) or `252u` (16:9 wide) allocation on the right.
  *
  * **Why the panel exists rather than being more dial.** #70's decision: a three-deep cluster's arc
  * titles render at 6.24 units, which is 7.0 mm on a 4 ft board and legible to about a metre. The
@@ -8,11 +8,11 @@
  * surface that answers *"what is that arc"* from the back of the room, at 21.2576 units — the size a
  * lone arc's own title renders at, so the panel never out-shouts the band it serves (#174).
  *
- * Drawn as its own SVG rather than inside the dial's. Its viewBox is `180 × 600` against the dial's
- * `600 × 600` and the stylesheet gives it exactly `0.3` of the dial's box, so **a unit is the same
- * length in both drawings** and ADR 0009's figures are the numbers in this file. Sharing the dial's
- * SVG would instead put the panel inside a square that fits the shorter axis, and the panel is not
- * square.
+ * Drawn as its own SVG rather than inside the dial's. Its viewBox is `183 × 600` (narrow) or
+ * `252 × 600` (wide) against the dial's `600 × 600` and `Styles.html` matches it via
+ * `aspect-ratio: var(--panel-units, 183) / 600`, so **a unit is the same length in both drawings**.
+ * Sharing the dial's SVG would instead put the panel inside a square that fits the shorter axis,
+ * and the panel is not square.
  *
  * Geometry and text come from `src/shared/clock/panel-layout.ts`, which is node-testable; the paint
  * is `eventCardNodes` (#38), so a card here and a floating label cannot be restyled independently.
@@ -23,8 +23,7 @@ import {
   type PanelMode,
   type TimeFormat,
   PANEL_CARD_FONT_SIZE,
-  PANEL_NARROW_WIDTH_UNITS,
-  PANEL_WIDE_WIDTH_UNITS,
+  PANEL_MODE_WIDTH,
   PANEL_WIDTH_UNITS,
   agendaEntries,
   planAgendaCards,
@@ -73,10 +72,6 @@ export interface AgendaPanelHandle {
   namedIds(): Set<string>;
 }
 
-function widthForMode(mode: PanelMode): number {
-  return mode === "wide" ? PANEL_WIDE_WIDTH_UNITS : PANEL_NARROW_WIDTH_UNITS;
-}
-
 /**
  * Which cards are up, cheaply comparable — the rebuild trigger.
  */
@@ -92,7 +87,7 @@ export function agendaPanel({
   mode = "narrow",
 }: AgendaPanelParams): AgendaPanelHandle {
   let currentMode: PanelMode = mode;
-  let currentWidth = widthForMode(currentMode);
+  let currentWidth = PANEL_MODE_WIDTH[currentMode];
 
   const element = svg("svg", {
     "data-testid": "agenda-panel",
@@ -165,7 +160,7 @@ export function agendaPanel({
     setMode(next: PanelMode): void {
       if (next === currentMode) return;
       currentMode = next;
-      currentWidth = widthForMode(currentMode);
+      currentWidth = PANEL_MODE_WIDTH[currentMode];
       element.setAttribute("viewBox", `0 0 ${currentWidth} ${PANEL_VIEWBOX_HEIGHT}`);
       element.setAttribute("width", String(currentWidth));
       renderedKey = null;

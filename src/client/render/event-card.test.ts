@@ -305,6 +305,36 @@ describe("eventCardNodes", () => {
     expect(tspans[4].getAttribute("font-size")).toBe(String(DURATION_MIN_FONT_SIZE));
   });
 
+  it("handles consecutive superscripts, trailing superscripts, and empty runs cleanly", () => {
+    const bodySize = 21.2576;
+    const shift = roundCoord(bodySize * SUPERSCRIPT_DY_RATIO);
+
+    // Consecutive superscripts only shift up once; empty non-superscript run is skipped so the
+    // counter-shift lands on the next visible text run rather than an ignored empty <tspan>.
+    const consecutive = render({
+      fontSize: bodySize,
+      lines: [
+        {
+          fontSize: bodySize,
+          runs: [
+            { text: "9:00" },
+            { text: "A", superscript: true },
+            { text: "M", superscript: true },
+            { text: "" },
+            { text: "–9:30" },
+            { text: "A", superscript: true },
+          ],
+        },
+      ],
+    });
+    const tspans = [...(line(consecutive, 0)?.querySelectorAll("tspan") ?? [])];
+    expect(tspans.map((sp) => sp.textContent)).toEqual(["9:00", "A", "M", "–9:30", "A"]);
+    expect(Number(tspans[1].getAttribute("dy"))).toBe(-shift);
+    expect(tspans[2].getAttribute("dy")).toBeNull();
+    expect(Number(tspans[3].getAttribute("dy"))).toBe(shift);
+    expect(Number(tspans[4].getAttribute("dy"))).toBe(-shift);
+  });
+
   it("distinguishes callers by idPrefix, so two components never collide on one page", () => {
     const nodes = eventCardNodes({
       idPrefix: "floating-label",

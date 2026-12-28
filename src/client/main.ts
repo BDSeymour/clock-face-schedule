@@ -315,6 +315,12 @@ function displayPreferences(mount: Element): PreferenceStore {
  * `null` on a page with no layout — the preview before paint, a jsdom spec — which leaves the
  * renderer on its inherited allowance rather than on a zero.
  */
+function visibleStatusBottom(statusLine: Element | null): number | null {
+  return statusLine && !statusLine.hasAttribute("hidden")
+    ? statusLine.getBoundingClientRect().bottom
+    : null;
+}
+
 function measureLabelMargin(
   mount: Element,
   board: Element,
@@ -332,11 +338,7 @@ function measureLabelMargin(
    * `#status` row before measuring (`noticeFreeDialBox`, #138 Q1.4) so card widths and
    * `bandClearingLocus` stay invariant across notice states.
    */
-  const statusBottom =
-    statusLine && !statusLine.hasAttribute("hidden")
-      ? statusLine.getBoundingClientRect().bottom
-      : null;
-  const stableBox = noticeFreeDialBox(dialBox, boardBox.bottom, statusBottom);
+  const stableBox = noticeFreeDialBox(dialBox, boardBox.bottom, visibleStatusBottom(statusLine));
   const panelShown = panelWidthUnits !== null;
   const available = panelShown ? boardBox.width : document.documentElement.clientWidth;
 
@@ -358,14 +360,12 @@ function measureLabelMargin(
  */
 function resolvePanelLayout(
   board: Element,
+  panelHost: Element | null,
   statusLine: Element | null
 ): PanelModeConfig | null {
+  if (!panelHost) return null;
   const boardBox = board.getBoundingClientRect();
-  const statusBottom =
-    statusLine && !statusLine.hasAttribute("hidden")
-      ? statusLine.getBoundingClientRect().bottom
-      : null;
-  const stableBoard = noticeFreeDialBox(boardBox, boardBox.bottom, statusBottom);
+  const stableBoard = noticeFreeDialBox(boardBox, boardBox.bottom, visibleStatusBottom(statusLine));
 
   return panelPermitted
     ? choosePanelMode(stableBoard, DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)
@@ -388,7 +388,7 @@ function trackBoardLayout(
   panel: AgendaPanelHandle | null
 ): void {
   const apply = (): void => {
-    const layout = resolvePanelLayout(board, statusLine);
+    const layout = resolvePanelLayout(board, panelHost, statusLine);
     const shown = layout !== null;
     if (panelHost instanceof HTMLElement && layout) {
       const nextUnits = String(layout.widthUnits);
@@ -819,8 +819,9 @@ async function renderDiagnostics(list: Element): Promise<void> {
   // viewport rather than the row, which is the intrusion this panel exists to make visible.
   const board = document.querySelector("#board");
   if (mount && board) {
+    const panelHost = document.querySelector("#panel");
     const statusLine = document.querySelector("#status");
-    const layout = resolvePanelLayout(board, statusLine);
+    const layout = resolvePanelLayout(board, panelHost, statusLine);
     const margin = measureLabelMargin(
       mount,
       board,

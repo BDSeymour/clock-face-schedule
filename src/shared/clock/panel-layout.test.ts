@@ -159,20 +159,19 @@ describe('choosePanelMode (#174 × #169)', () => {
    * - Below `1.5563`: `null` (hidden)
    */
   it.each([
-    ['16:9 rendered #board with #bar (aspect 2.1136)', 1762.32, 833.76, 'wide', 252, true],
-    ['16:9 1366×768 with #bar (aspect 2.1148)', 1253.9, 592.9, 'wide', 252, true],
-    ['16:9 no-bar #board (aspect ~1.911)', 1762.3, 922.3, 'wide', 252, true],
-    ['16:10 rendered #board with #bar (aspect 1.8834)', 1744.8, 926.4, 'narrow', 183, false],
-    ['16:10 1440×900 with #bar (aspect 1.8834)', 1308.6, 694.8, 'narrow', 183, false],
-    ['16:10 no-bar #board (aspect ~1.703)', 1744.8, 1024.8, 'narrow', 183, false],
-    ['3:2 with #bar (aspect 1.7539)', 1949.76, 1111.68, 'narrow', 183, false]
+    ['16:9 rendered #board with #bar (aspect 2.1136)', 1762.32, 833.76, 'wide', 252],
+    ['16:9 1366×768 with #bar (aspect 2.1148)', 1253.9, 592.9, 'wide', 252],
+    ['16:9 no-bar #board (aspect ~1.911)', 1762.3, 922.3, 'wide', 252],
+    ['16:10 rendered #board with #bar (aspect 1.8834)', 1744.8, 926.4, 'narrow', 183],
+    ['16:10 1440×900 with #bar (aspect 1.8834)', 1308.6, 694.8, 'narrow', 183],
+    ['16:10 no-bar #board (aspect ~1.703)', 1744.8, 1024.8, 'narrow', 183],
+    ['3:2 with #bar (aspect 1.7539)', 1949.76, 1111.68, 'narrow', 183]
   ] as const)(
-    '%s → %s (%iu, shared=%s)',
-    (_label, width, height, mode, widthUnits, sharedTrailingLine) => {
+    '%s → %s (%iu)',
+    (_label, width, height, mode, widthUnits) => {
       expect(choosePanelMode({ width, height }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)).toEqual({
         mode,
-        widthUnits,
-        sharedTrailingLine
+        widthUnits
       });
     }
   );
@@ -647,7 +646,15 @@ describe('planAgendaCards', () => {
     expect(cards[0].lines[1]).toMatch(/\.\.\.$/);
   });
 
-  it('is empty rather than negative on a column with no height', () => {
+  it('is empty rather than negative on a column with no height or no usable width', () => {
     expect(planAgendaCards(entries(3), { height: 0 })).toEqual({ cards: [], dropped: 3 });
+    expect(planAgendaCards(entries(3), { width: PANEL_CARD_STROKE, height: PANEL_HEIGHT })).toEqual({
+      cards: [],
+      dropped: 3
+    });
+    expect(planAgendaCards(entries(3), { width: 0, height: PANEL_HEIGHT })).toEqual({
+      cards: [],
+      dropped: 3
+    });
   });
 });

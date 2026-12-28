@@ -1,10 +1,10 @@
 /**
- * The agenda panel's column and the cards in it (#39, ADR 0009).
+ * The agenda panel's column and the cards in it (#39, #174 × #169, ADR 0009).
  *
- * ADR 0009 allocates the board's spare width once: 180 units of panel on the right, the dial keeping
- * the board's height and centred in what remains. `label-margin.ts` has been subtracting that 180
- * from the labels' allowance since #148, so the column arrives into room already held for it and
- * nothing already drawn moves.
+ * ADR 0009 allocates the board's spare width once: an adaptive 183u (16:10 narrow) or 252u (16:9
+ * wide) panel on the right, the dial keeping the board's height and centred in what remains.
+ * `label-margin.ts` subtracts the active column width from the labels' allowance so floating
+ * labels never intrude into the column.
  *
  * Pure arithmetic over numbers the caller reads off the DOM — no host types, so `src/shared/`
  * compiles without the DOM lib (ADR 0003) and every figure here is checkable in node.
@@ -26,6 +26,7 @@ import {
   type TimeFormat,
   type TimeSegment,
   formatClockTimeRangeSegments,
+  segmentsToPlainText,
   timeSegmentsVisualWidth
 } from './time-format';
 import type { ClockEventInput } from './types';
@@ -55,10 +56,15 @@ export const PANEL_WIDE_MIN_MARGIN_UNITS = 145;
 
 export type PanelMode = 'wide' | 'narrow';
 
+/** Canonical column width (in viewBox units) for each adaptive panel mode. */
+export const PANEL_MODE_WIDTH: Record<PanelMode, number> = {
+  wide: PANEL_WIDE_WIDTH_UNITS,
+  narrow: PANEL_NARROW_WIDTH_UNITS
+};
+
 export interface PanelModeConfig {
   readonly mode: PanelMode;
   readonly widthUnits: number;
-  readonly sharedTrailingLine: boolean;
 }
 
 /**
@@ -181,10 +187,10 @@ export interface PanelBoard {
  * true.
  *
  * `minMarginUnits` is then not about collisions but about **cost**: below ADR 0009's 75.4-unit knee
- * the labels and the panel start trading width one-for-one, which is the trade the ADR says its 180
- * units must not make. Requiring it puts the threshold at `(600 + 180 + 150.8) / 600` = **1.5513**,
- * which 16:9 (1.911 of content) and 16:10 (1.703) both clear, and which keeps every board that shows
- * a panel on the saturated 13 characters a line.
+ * the labels and the panel start trading width one-for-one, which is the trade the ADR says the
+ * column must not make. At narrow `183u` that puts the threshold at `(600 + 183 + 150.8) / 600` =
+ * **1.5563**, which 16:9 (`2.1136` with bar / `1.9107` without) and 16:10 (`1.8834` / `1.7026`)
+ * both clear.
  *
  * Measure this on the **container** the dial and panel share, never on the dial's own box. The
  * container's size does not depend on whether the panel is in it; the dial's does, so testing the
@@ -230,15 +236,13 @@ export function choosePanelMode(
   ) {
     return {
       mode: 'wide',
-      widthUnits: PANEL_WIDE_WIDTH_UNITS,
-      sharedTrailingLine: true
+      widthUnits: PANEL_WIDE_WIDTH_UNITS
     };
   }
   if (panelFitsBoard(board, size, PANEL_NARROW_WIDTH_UNITS, minMarginUnits)) {
     return {
       mode: 'narrow',
-      widthUnits: PANEL_NARROW_WIDTH_UNITS,
-      sharedTrailingLine: false
+      widthUnits: PANEL_NARROW_WIDTH_UNITS
     };
   }
   return null;
@@ -300,26 +304,6 @@ export interface AgendaEntry {
    * (`showDurations = false`) or the event is shorter than one minute.
    */
   duration?: string;
-}
-
-const SUPERSCRIPT_GLYPHS: Record<string, string> = {
-  A: '\u1D2C',
-  P: '\u1D3E'
-};
-
-function timeSegmentsPlainText(segments: readonly TimeSegment[]): string {
-  let out = '';
-  for (const segment of segments) {
-    if (segment.superscript) {
-      for (let i = 0; i < segment.text.length; i += 1) {
-        const ch = segment.text.charAt(i);
-        out += SUPERSCRIPT_GLYPHS[ch] ?? ch;
-      }
-    } else {
-      out += segment.text;
-    }
-  }
-  return out;
 }
 
 /**
@@ -456,6 +440,8 @@ export function planAgendaCards(
   const cards: AgendaCard[] = [];
   const inset = stroke / 2;
   const cardWidth = Math.max(0, width - stroke);
+  if (cardWidth <= 0) return { cards: [], dropped: entries.length };
+
   const textAreaWidth = Math.max(0, cardWidth - SWATCH_RESERVE - padding.x * 2);
   const titleBudget = charBudget(textAreaWidth, fontSize);
   const durFontSize = durationFontSize(fontSize);
@@ -477,40 +463,30 @@ export function planAgendaCards(
     const timeFits = hasTime && timeWidth <= textAreaWidth;
     const dur = entry.duration && entry.duration.length > 0 ? entry.duration : undefined;
     const durFitsAlone = dur !== undefined && visualWidth(dur) <= durBudget;
+    const inlineDuration = sharedTrailingLine && dur !== undefined ? ` ${dur}` : undefined;
+    const sharedFits =
+      timeFits &&
+      inlineDuration !== undefined &&
+      timeWidth + textWidth(inlineDuration, durFontSize) <= textAreaWidth;
 
-    if (timeFits) {
-      const timeRuns = timeRunsForSegments(entry.timeSegments, fontSize);
-      const timePlain = timeSegmentsPlainText(entry.timeSegments);
-
-      if (sharedTrailingLine && dur !== undefined) {
-        const inlineDuration = ` ${dur}`;
-        const sharedWidth = timeWidth + textWidth(inlineDuration, durFontSize);
-        if (sharedWidth <= textAreaWidth) {
-          lines.push(`${timePlain}${inlineDuration}`);
-          styledLines.push({
-            runs: [...timeRuns, { text: inlineDuration, fontSize: durFontSize }],
-            fontSize
-          });
-        } else {
-          // Never drop the time range or overrun the card: fall back to a separate duration line.
-          lines.push(timePlain);
-          styledLines.push({ runs: timeRuns, fontSize });
-          if (durFitsAlone) {
-            lines.push(dur);
-            styledLines.push({ runs: [{ text: dur }], fontSize: durFontSize });
-          }
-        }
-      } else {
-        lines.push(timePlain);
-        styledLines.push({ runs: timeRuns, fontSize });
-        if (durFitsAlone && dur !== undefined) {
-          lines.push(dur);
-          styledLines.push({ runs: [{ text: dur }], fontSize: durFontSize });
-        }
+    if (sharedFits && inlineDuration !== undefined) {
+      lines.push(`${segmentsToPlainText(entry.timeSegments)}${inlineDuration}`);
+      styledLines.push({
+        runs: [
+          ...timeRunsForSegments(entry.timeSegments, fontSize),
+          { text: inlineDuration, fontSize: durFontSize }
+        ],
+        fontSize
+      });
+    } else {
+      if (timeFits) {
+        lines.push(segmentsToPlainText(entry.timeSegments));
+        styledLines.push({ runs: timeRunsForSegments(entry.timeSegments, fontSize), fontSize });
       }
-    } else if (durFitsAlone && dur !== undefined) {
-      lines.push(dur);
-      styledLines.push({ runs: [{ text: dur }], fontSize: durFontSize });
+      if (dur !== undefined && durFitsAlone) {
+        lines.push(dur);
+        styledLines.push({ runs: [{ text: dur }], fontSize: durFontSize });
+      }
     }
 
     const height = cardHeightForLineSizes(

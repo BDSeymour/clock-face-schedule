@@ -1,6 +1,6 @@
 # Plan: adaptive agenda width, unconditional clock times, and duration typography
 
-**Status:** in progress — tracked in #169
+**Status:** done — shipped in #240
 **Issue:** #169
 **Docs:** #174 (agenda column width & card typography), #144 (duration secondary scale & floor), #176 / #239 (unified 18u flush-left swatch dark-mode cards), #169 Part 1 / #238 (`time-format.ts` & `PREFERENCES.timeFormat`), ADR 0009 in `docs/DESIGN.md`
 

@@ -321,6 +321,18 @@ describe("agendaPanel", () => {
     expect(panel.element.getAttribute("width")).toBe(String(PANEL_WIDE_WIDTH_UNITS));
     expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-1"]')?.textContent).toBe("11:30A–12:15P 45 min");
     expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-2"]')).toBeNull();
+
+    // Same-mode call is a DOM no-op (keeps the existing card node).
+    const wideRect = panel.element.querySelector('[data-testid="agenda-card-rect-noon"]');
+    panel.setMode("wide");
+    expect(panel.element.querySelector('[data-testid="agenda-card-rect-noon"]')).toBe(wideRect);
+
+    // Reverting wide -> narrow restores 183u viewBox and separate lines.
+    panel.setMode("narrow");
+    expect(panel.element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
+    expect(panel.element.getAttribute("width")).toBe(String(PANEL_NARROW_WIDTH_UNITS));
+    expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-1"]')?.textContent).toBe("11:30A–12:15P");
+    expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-2"]')?.textContent).toBe("45 min");
   });
 
   /**

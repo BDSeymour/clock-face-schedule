@@ -108,6 +108,7 @@ export {
   PANEL_CARD_MAX_TITLE_LINES,
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
+  PANEL_MODE_WIDTH,
   PANEL_NARROW_WIDTH_UNITS,
   PANEL_WIDE_MIN_MARGIN_UNITS,
   PANEL_WIDE_WIDTH_UNITS,
@@ -132,7 +133,7 @@ export {
   textWidth,
   type FitTextResult
 } from './pack-lines';
-export { rectEdgeIntersection, rectsOverlap, type Rect } from './rect-edge';
+export { EDGE_EPSILON, rectEdgeIntersection, rectsOverlap, type Rect } from './rect-edge';
 export {
   SIDE_SECTOR_END,
   SIDE_SECTOR_START,
@@ -178,6 +179,7 @@ export {
   formatClockTimeRange,
   formatClockTimeRangeSegments,
   formatClockTimeSegments,
+  segmentsToPlainText,
   timeSegmentsVisualWidth,
   type TimeFormat,
   type TimeSegment

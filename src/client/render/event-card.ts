@@ -155,8 +155,10 @@ function buildLineChildren(line: CardLine): (string | SVGElement)[] {
   const supShift = roundCoord(line.fontSize * SUPERSCRIPT_DY_RATIO);
   const defaultSupSize = roundCoord(line.fontSize * SUPERSCRIPT_SCALE);
   let inSuperscript = false;
+  const children: SVGElement[] = [];
 
-  return line.runs.map((run) => {
+  for (const run of line.runs) {
+    if (run.text.length === 0) continue;
     const attrs: Record<string, string | number> = {};
     if (run.superscript) {
       attrs["font-size"] = run.fontSize ?? defaultSupSize;
@@ -173,8 +175,10 @@ function buildLineChildren(line: CardLine): (string | SVGElement)[] {
         inSuperscript = false;
       }
     }
-    return svg("tspan", attrs, [run.text]);
-  });
+    children.push(svg("tspan", attrs, [run.text]));
+  }
+
+  return children;
 }
 
 export function eventCardNodes({
