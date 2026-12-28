@@ -1,6 +1,6 @@
 # Surface abandoned preference writes in `?check=1` diagnostics and `#status`
 
-**Status:** in progress — tracked in #167
+**Status:** done — shipped in #256
 **Issue:** #167
 **Docs:** [2026-08-22-preference-write-deadline.md](2026-08-22-preference-write-deadline.md), ADR 0006, ADR 0008, ADR 0009 in `docs/DESIGN.md` (#122, #84, #83, #157)
 

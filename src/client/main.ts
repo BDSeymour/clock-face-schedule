@@ -1279,7 +1279,7 @@ async function checkPreferences(
   if (wire === null) {
     // The attribute is emitted whatever the conditions are, so its absence means templating broke.
     addRow(list, "preferences", "no data-preferences on the mount", "fail");
-    addPreferenceWritesRow(list, preferences, "12h", []);
+    addPreferenceWritesRow(list, preferences, chosenTimeFormat(dial, "12h"), []);
     return;
   }
   const timeFormat = chosenTimeFormat(dial, decodePreferences(wire).timeFormat);
