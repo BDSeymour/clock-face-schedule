@@ -25,12 +25,10 @@ const guide = readFileSync(
 function assertLf(text, path) {
   if (text.includes("\r")) {
     throw new Error(
-      `${path} contains CRLF (\\r\\n) line endings; convert it to LF (see .gitattributes / .editorconfig).`,
+      `${path} contains CR (\\r) / CRLF (\\r\\n) line endings; convert it to LF (see .gitattributes / .editorconfig).`,
     );
   }
 }
-
-assertLf(guide, ".claude/commands/implement-issue.md");
 
 /**
  * A marker is a phrase a run writes on an issue and a later run greps for. Both spellings must come
@@ -253,13 +251,21 @@ describe("the PR review claim protocol", () => {
 });
 
 describe("line endings", () => {
-  it(".claude/commands/implement-issue.md uses LF line endings (no CRLF)", () => {
+  it("workflow markdown files use LF line endings (no CR/CRLF)", () => {
+    const routinePrompt = readFileSync(
+      new URL("../.claude/routine-prompt.md", import.meta.url),
+      "utf8",
+    );
     expect(() => assertLf(guide, ".claude/commands/implement-issue.md")).not.toThrow();
+    expect(() => assertLf(routinePrompt, ".claude/routine-prompt.md")).not.toThrow();
   });
 
-  it("fails fast with a clear file-naming diagnostic on CRLF", () => {
+  it("fails fast with a clear file-naming diagnostic on CR/CRLF", () => {
     expect(() => assertLf("a\r\nb", ".claude/commands/implement-issue.md")).toThrow(
       /implement-issue\.md.*CRLF/i,
+    );
+    expect(() => assertLf("a\rb", ".claude/commands/implement-issue.md")).toThrow(
+      /implement-issue\.md.*CR/i,
     );
   });
 });

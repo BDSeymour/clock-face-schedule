@@ -371,7 +371,7 @@ function parseCell(cell: string, pin: string): { claims: Claim[]; cluster?: Clus
 function assertLf(text: string, path: string): void {
   if (text.includes("\r")) {
     throw new Error(
-      `${path} contains CRLF (\\r\\n) line endings; convert it to LF (see .gitattributes / .editorconfig).`
+      `${path} contains CR (\\r) / CRLF (\\r\\n) line endings; convert it to LF (see .gitattributes / .editorconfig).`
     );
   }
 }
