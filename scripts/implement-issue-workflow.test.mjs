@@ -177,27 +177,26 @@ describe("the branch liveness check", () => {
     }
   });
 
-  /**
-   * #228's trap: a `git ls-remote` hit alone reads as "a run died here", but the branch may belong
-   * to a slice PR that *merged* (the run finished cleanly and the branch just was not deleted) or
-   * to a closed-unmerged PR (a superseded or redirected decision). Posting the resume marker over
-   * a merged slice's branch, or merging a closed PR's branch blind, resurrects work that already
-   * concluded. So the branch check must consult PR history for that head before classifying.
-   */
+  /** Guard against resuming a merged slice or closed-unmerged PR branch from `git ls-remote` alone (#228). */
   it("checks PR history for merged or closed PRs before calling a branch a resume", () => {
-    expect(guide).toMatch(/gh pr list --state all --head/);
-
-    const mergedCase = guide.indexOf("A `MERGED` PR exists for that head branch");
-    const closedCase = guide.indexOf("A `CLOSED` (unmerged) PR exists for that head branch");
     const lsRemote = guide.indexOf("git ls-remote --heads origin");
+    const prList = guide.indexOf("gh pr list --state all --head");
+    const mergedCase = guide.indexOf("Any `MERGED` PR exists for that head branch");
+    const closedCase = guide.indexOf("Only `CLOSED` (unmerged) PR(s) exist for that head branch");
+    const resumeSite = guide.indexOf(RESUME + "\nBranch: ");
 
-    expect(mergedCase).toBeGreaterThan(-1);
-    expect(closedCase).toBeGreaterThan(-1);
-    // The history check sits right after the ls-remote lookup and before the resume instruction.
-    expect(guide.indexOf("gh pr list --state all --head")).toBeGreaterThan(lsRemote);
-    expect(guide.indexOf("gh pr list --state all --head")).toBeLessThan(
-      guide.indexOf(RESUME + "\nBranch: "),
-    );
+    expect(lsRemote).toBeGreaterThan(-1);
+    expect(prList).toBeGreaterThan(lsRemote);
+    expect(resumeSite).toBeGreaterThan(prList);
+    expect(mergedCase).toBeGreaterThan(prList);
+    expect(mergedCase).toBeLessThan(resumeSite);
+    expect(closedCase).toBeGreaterThan(prList);
+    expect(closedCase).toBeLessThan(resumeSite);
+
+    const section = guide.slice(prList, resumeSite);
+    expect(section).toMatch(/Do NOT\s+post the resume marker/);
+    expect(section).toMatch(/do NOT merge that branch/);
+    expect(section).toMatch(/re-read the issue\s+comments/);
   });
 });
 
