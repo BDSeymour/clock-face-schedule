@@ -61,7 +61,7 @@ export function maxLabelCardHeight(fontSize: number): number {
   return labelCardHeight(MAX_LINES + 1, fontSize, RECT_PADDING_Y, durationFontSize(fontSize));
 }
 
-const CONNECTOR_OPACITY = 0.6;
+export const CONNECTOR_OPACITY = 0.6;
 
 /**
  * Contrast floor for the connector's own stroke, against the page (#93).

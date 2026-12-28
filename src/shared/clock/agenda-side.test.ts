@@ -4,7 +4,8 @@ import {
   AGENDA_SIDES,
   AGENDA_SIDE_HYSTERESIS,
   agendaUpcomingMidpointAngles,
-  chooseAgendaSide
+  chooseAgendaSide,
+  panelNamedKey
 } from "./agenda-side";
 import { dialOrigin, dialScale, dialWindow } from "./scale";
 import type { ClockEventInput } from "./types";
@@ -224,5 +225,19 @@ describe("agendaUpcomingMidpointAngles", () => {
     expect(agendaUpcomingMidpointAngles(events, now, visibleIds, periodStart, -60)).toEqual([]);
     expect(agendaUpcomingMidpointAngles(events, now, visibleIds, periodStart, Number.NaN)).toEqual([]);
     expect(agendaUpcomingMidpointAngles(events, now, visibleIds, periodStart, scale.periodMinutes)).toEqual([300]);
+  });
+});
+
+describe("panelNamedKey", () => {
+  it("is the same key for the same members in a different order", () => {
+    expect(panelNamedKey(new Set(["b", "a"]))).toBe(panelNamedKey(new Set(["a", "b"])));
+  });
+
+  it("separates members that a space-joined key would confuse", () => {
+    expect(panelNamedKey(new Set(["a b", "c"]))).not.toBe(panelNamedKey(new Set(["a", "b c"])));
+  });
+
+  it("distinguishes an empty panel from a panel naming one event", () => {
+    expect(panelNamedKey(new Set())).not.toBe(panelNamedKey(new Set(["a"])));
   });
 });

@@ -109,3 +109,11 @@ export function agendaUpcomingMidpointAngles(
   }
   return angles;
 }
+
+/**
+ * Stable membership key for the event ids named in the agenda panel, used to detect panel column
+ * shifts between minute boundaries.
+ */
+export function panelNamedKey(panelNamed: ReadonlySet<string>): string {
+  return [...panelNamed].sort().join('\n');
+}

@@ -2,12 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   type ClockEventInput,
   INK_HEIGHT_RATIO,
+  LABEL_MARGIN_KNEE_UNITS,
   ONE_HOUR_SCALE,
+  PANEL_CARD_STROKE,
   TITLE_EDGE_CLEARANCE,
   TITLE_FONT_SIZE_RATIO,
+  agendaUpcomingMidpointAngles,
+  chooseAgendaSide,
+  choosePanelMode,
+  clearsTangentWindow,
+  dialOrigin,
   dialScale,
   dialWindow,
+  labelMarginUnits,
   rectsOverlap,
+  segmentIntersectsRect,
 } from "../../shared/clock";
 import readme from "../../../README.md?raw";
 import { fixtureAnchor } from "../clock-pin";
@@ -17,7 +26,10 @@ import {
   recurringSampleEvents,
   sampleEvents,
 } from "../sample-events";
+import { type AgendaCardAnchor, agendaPanel } from "./agenda-panel";
 import { type AnalogClockParams, analogClock } from "./analog-clock";
+import { cardStrokeWidth } from "./event-card";
+import { CONNECTOR_OPACITY, connectorColor } from "./floating-label";
 
 const SIZE = 600;
 const CX = SIZE / 2;
@@ -142,12 +154,13 @@ function testIds(nodes: Iterable<Element>): (string | null)[] {
 
 describe("analogClock", () => {
   describe("composition", () => {
-    it("layers arcs beneath labels beneath the face", () => {
-      // The face paints last so the hands cover any label bleeding toward the centre.
+    it("layers arcs beneath leaders beneath labels beneath the face", () => {
+      // Leaders sit behind floating labels and the face; face paints last so hands cover bleed.
       const { element } = build([input("a", 2, 4)]);
 
       expect(testIds(element.children)).toEqual([
         "event-arcs-layer",
+        "agenda-leaders-layer",
         "floating-labels-layer",
         "clock-face",
       ]);
@@ -829,157 +842,189 @@ describe("analogClock", () => {
   });
 
   /**
-   * #172 — a card whose event the panel already names, and which is landing on another card, is
-   * dropped rather than resolved. The name is not lost: it is in the column at 21.2576 units on a
-   * plain ground, against the 17.52 the card would have given it on the band.
-   *
-   * The pure rule is tested at `labelsDischargedByPanel`; these assert the dial calls it, that it
-   * calls it at the right *moment*, and the one property no unit test of the rule can see — that a
-   * suppressed card comes back when the panel stops naming its event.
+   * #172 + #217 (Decision #4 Wave 2): overflowing arcs named by a visible agenda panel receive
+   * cross-SVG leader lines wherever the segment clears the sliding tangent window AND every
+   * remaining floating label's final rect. Blocked candidates fall back to their own floating
+   * label + #117 connector — zero orphan suppressions.
    */
-  describe("labels the agenda panel already names", () => {
+  describe("agenda leaders and corridor guard (#172, #217)", () => {
     const cardIds = (element: SVGSVGElement) =>
       [...element.querySelectorAll('[data-testid^="floating-label-rect-"]')]
         .map((node) => node.getAttribute("data-testid")?.replace("floating-label-rect-", "") ?? "")
         .sort();
 
-    it("drops a colliding card the panel names, and keeps the rest of the pile", () => {
-      const named = new Set(["early"]);
-      const clock = build(pile, { labelPlacement: "ring", namedElsewhere: () => named });
+    const leaderIds = (element: SVGSVGElement) =>
+      [...element.querySelectorAll('[data-testid^="agenda-leader-"]')]
+        .map((node) => node.getAttribute("data-testid")?.replace("agenda-leader-", "") ?? "")
+        .sort();
 
-      expect(cardIds(clock.element)).toEqual(["late", "middle"]);
+    const anchorMap = (entries: [string, AgendaCardAnchor][]) => new Map(entries);
+
+    it("draws a styled leader and discharges the floating label when tangent + corridor clear (right and left)", () => {
+      const box: AgendaCardAnchor = { x: PANEL_CARD_STROKE / 2, y: 270, width: 181, height: 60 };
+      const rightEvents = [input("r1", 2.5, 3.0, { title: LONG_TITLE, fallbackColor: "#1F2937" })];
+      const rightClock = build(rightEvents, {
+        labelMargin: 244.1,
+        agendaSide: "right",
+        panelAnchors: () => anchorMap([["r1", box]]),
+      });
+
+      expect(leaderIds(rightClock.element)).toEqual(["r1"]);
+      expect(cardIds(rightClock.element)).toEqual([]);
+
+      const rightLine = rightClock.element.querySelector('[data-testid="agenda-leader-r1"]');
+      expect(Number(rightLine?.getAttribute("x2"))).toBeCloseTo(600 + 244.1 + box.x, 4);
+      expect(Number(rightLine?.getAttribute("y2"))).toBeCloseTo(box.y + box.height / 2, 4);
+      expect(rightLine?.getAttribute("stroke")).toBe(connectorColor("#1F2937"));
+      expect(Number(rightLine?.getAttribute("stroke-opacity"))).toBe(CONNECTOR_OPACITY);
+      expect(Number(rightLine?.getAttribute("stroke-width"))).toBe(
+        cardStrokeWidth(OUTER_RADIUS * 0.06)
+      );
+
+      const leftEvents = [input("l1", 8.5, 9.0, { title: LONG_TITLE })];
+      const leftClock = build(leftEvents, {
+        labelMargin: 244.1,
+        agendaSide: "left",
+        panelAnchors: () => anchorMap([["l1", box]]),
+      });
+      expect(leaderIds(leftClock.element)).toEqual(["l1"]);
+      expect(cardIds(leftClock.element)).toEqual([]);
+      const leftLine = leftClock.element.querySelector('[data-testid="agenda-leader-l1"]');
+      expect(Number(leftLine?.getAttribute("x2"))).toBeCloseTo(-244.1 - box.x, 4);
+      expect(Number(leftLine?.getAttribute("y2"))).toBeCloseTo(box.y + box.height / 2, 4);
     });
 
-    it("keeps every card when no panel is up", () => {
-      // The safe direction, and a real board: #171 has the panel vanishing as the display approaches
-      // square, and there the card is the only thing naming its arc.
-      expect(cardIds(build(pile, { namedElsewhere: () => new Set() }).element)).toEqual([
-        "early",
-        "late",
-        "middle",
+    it("draws zero leaders and keeps every floating label when the panel is hidden or unmeasured", () => {
+      const anchors = anchorMap([
+        ["early", { x: 1, y: 100, width: 180, height: 60 }],
       ]);
-      expect(cardIds(build(pile).element)).toEqual(["early", "late", "middle"]);
+
+      const hiddenNull = build(pile, {
+        labelMargin: 244.1,
+        panelAnchors: () => null,
+      });
+      expect(leaderIds(hiddenNull.element)).toEqual([]);
+      expect(cardIds(hiddenNull.element)).toEqual(["early", "late", "middle"]);
+
+      const hiddenEdgeNull = build(pile, {
+        labelMargin: 244.1,
+        panelEdgeX: null,
+        panelAnchors: () => anchors,
+      });
+      expect(leaderIds(hiddenEdgeNull.element)).toEqual([]);
+      expect(cardIds(hiddenEdgeNull.element)).toEqual(["early", "late", "middle"]);
+
+      // Unmeasured jsdom without labelMargin or panelEdgeX also keeps all floating labels.
+      const unmeasured = build(pile, { panelAnchors: () => anchors });
+      expect(leaderIds(unmeasured.element)).toEqual([]);
+      expect(cardIds(unmeasured.element)).toEqual(["early", "late", "middle"]);
     });
 
-    it("keeps a card the panel names when it is colliding with nothing", () => {
-      // Suppressing unconditionally would take this one too. Measured over 96 pins it would take 66
-      // cards against this rule's 25 and clear exactly the same 20 band covers — the 41 it keeps
-      // were contributing none of them, because a card in no collision covers nothing.
-      const spread = [
-        input("morning", 2, 3, { title: LONG_TITLE }),
-        input("evening", 8, 9, { title: LONG_TITLE }),
+    it("falls back to a floating label when tangent window rejects (opposite side or grazing) with 0 orphan suppressions", () => {
+      // Opposite-side arc (9 o'clock = 270°) with panel on the right cannot clear tangent window.
+      const oppEvents = [input("opp", 8.8, 9.2, { title: LONG_TITLE })];
+      const clock = build(oppEvents, {
+        labelMargin: 244.1,
+        agendaSide: "right",
+        panelAnchors: () => anchorMap([["opp", { x: 1, y: 270, width: 180, height: 60 }]]),
+      });
+
+      expect(leaderIds(clock.element)).toEqual([]);
+      expect(cardIds(clock.element)).toEqual(["opp"]);
+    });
+
+    it("demotes a leader whose corridor intersects a remaining floating label (0 intersections, 0 orphans)", () => {
+      // At MORNING (04:00), window is [01:00, 12:00).
+      // Elapsed event "el" at 02:45..03:15 (angle ~90°, 3 o'clock) is NOT in the agenda panel,
+      // so it stays as a floating label on the right side near y = 300.
+      // Upcoming event "up" at 04:05..04:30 (angle ~129°) IS in the panel, and if its agenda card
+      // sits at y = 270 (midpoint 300), its leader would pass straight through "el"'s card rect!
+      const events = [
+        input("el", 2.75, 3.25, { title: LONG_TITLE }),
+        input("up", 4.08, 4.5, { title: LONG_TITLE }),
       ];
-      const clock = build(spread, { namedElsewhere: () => new Set(["morning", "evening"]) });
+      const clock = build(events, {
+        labelMargin: 244.1,
+        agendaSide: "right",
+        panelAnchors: () => anchorMap([["up", { x: 1, y: 270, width: 180, height: 60 }]]),
+      });
 
-      expect(cardIds(clock.element)).toEqual(["evening", "morning"]);
+      expect(leaderIds(clock.element)).toEqual([]);
+      expect(cardIds(clock.element)).toEqual(["el", "up"]);
     });
 
-    /**
-     * **The race the rule would otherwise open, and the reason the panel's set is a rebuild
-     * trigger.** The dial rebuilds on a calendar minute, on an event ending, and every tick while
-     * anything is in progress. The panel rebuilds when its *column* changes — a trigger none of
-     * those cover, since the column holds only what fits and an event entering the top of it can
-     * push the last one out with nothing on the band changing at all.
-     *
-     * Without this, a card suppressed because the panel named its event would stay suppressed after
-     * the panel dropped the row, and the event would be named **nowhere** — #146's defect arriving
-     * as a race rather than as a policy. The tick below is inside the same calendar minute and after
-     * every event in the pile has ended, so the set is the *only* thing that has changed.
-     */
-    it("brings a suppressed card back when the panel stops naming its event", () => {
-      let named = new Set(["early"]);
-      const clock = build(pile, { labelPlacement: "ring", namedElsewhere: () => named });
-      expect(cardIds(clock.element)).toEqual(["late", "middle"]);
-
-      named = new Set();
-      clock.setTime(new Date(MORNING.getTime() + 30_000));
-
-      expect(cardIds(clock.element)).toEqual(["early", "late", "middle"]);
-    });
-
-    /**
-     * The mirror of the above, and the reason the key is about membership rather than order: a tick
-     * that changes neither the minute nor the column must still not rebuild, or the dial is
-     * reconstructing its whole tree every second on a device meant to run for weeks.
-     */
-    it("does not rebuild for a tick where the panel's set is unchanged", () => {
-      const named = new Set(["early"]);
-      const clock = build([input("a", 2, 4)], { namedElsewhere: () => named });
-      const arc = clock.element.querySelector('path[data-testid="event-arc-a"]');
-
-      clock.setTime(new Date(MORNING.getTime() + 30_000));
-
-      expect(clock.element.querySelector('path[data-testid="event-arc-a"]')).toBe(arc);
-    });
-
-    /**
-     * Suppression runs on the cards' *natural* rects, before `planOptionalLines` decides duration
-     * lines — which is what makes the relief free rather than retrospective. Measured after the
-     * resolver only 6 of 251 cards still overlap, because it has already paid for the rest.
-     *
-     * Asserted through the resolver's own output: with the pile's third card gone the survivors are
-     * far enough apart to afford the duration lines the full pile makes them decline.
-     */
-    it("hands the duration pass a dial the suppressed card is already out of", () => {
-      // Which cards kept their duration line, by id — read off the rendered text rather than
-      // counted, because a count cannot tell "three cards, one silent" from "two cards, both
-      // speaking" and those are the two states this is about.
-      const withDuration = (element: SVGSVGElement) =>
-        [...element.querySelectorAll('[data-testid^="floating-label-text-"]')]
-          .filter((node) => node.textContent === "24 min")
-          .map(
-            (node) =>
-              node
-                .getAttribute("data-testid")
-                ?.replace("floating-label-text-", "")
-                .replace(/-\d+$/, "") ?? ""
-          )
-          .sort();
-
-      const full = build(pile, { labelPlacement: "ring", namedElsewhere: () => new Set() }).element;
-      const relieved = build(pile, {
-        labelPlacement: "ring",
-        namedElsewhere: () => new Set(["early"]),
-      }).element;
-
-      // Three piled cards cannot all afford the line — `planOptionalLines` makes one go without,
-      // and on this fixture it is `late`, whose title then wraps 2 → 2 at a different width.
-      expect(withDuration(full)).toEqual(["early", "middle"]);
-
-      // With the panel-named card out before the pass runs, both survivors keep theirs. That is the
-      // relief being free: no card gave up an event's length to buy another card room.
-      expect(withDuration(relieved)).toEqual(["late", "middle"]);
-    });
-
-    /**
-     * **#178's switch changes the geometry this rule decides on, so the two compose and neither
-     * PR measured the composition.** With durations off a card loses its trailing line and
-     * `fitLabelToClearedWidth` re-wraps the title onto fewer, *wider* lines: measured on the
-     * fixture at `?now=05:00&freeze=1`, the `Staff Debrief and Planning` card goes from
-     * 99.74 × 49.41 units on three lines to **125.85 × 34.18 on two** — 26.11 units wider. Wider
-     * cards collide differently, so the off state suppresses a different set: swept over 48 pins at
-     * 1920×1080 the column admits 301 → 489 cards and the band draws 178 → 157 labels, differing at
-     * 12 pins and always downward.
-     *
-     * That extra relief is welcome, but it is only safe because of the property asserted here: the
-     * off state must never drop a card the panel does **not** name. The sweep found 21 additional
-     * drops and 0 violations; this is the assertion that keeps it true, since a rule that decided on
-     * post-resolution rects could drop an unnamed card the wider geometry pushed into a collision,
-     * and that arc would be named nowhere (#146).
-     */
-    it("suppresses only panel-named cards when durations are off and the cards are wider", () => {
-      const named = new Set(["early"]);
-      const off = { labelPlacement: "ring" as const, showDurations: false, namedElsewhere: () => named };
-
-      // The named card still goes, so the switch has not disabled the rule.
-      expect(cardIds(build(pile, off).element)).toEqual(["late", "middle"]);
-
-      // And the wider off-state cards do not cost an unnamed one its label, however they now pile.
-      expect(cardIds(build(pile, { labelPlacement: "ring", showDurations: false }).element)).toEqual([
-        "early",
-        "late",
-        "middle",
+    it("brings a discharged label back when the panel drops its anchor on tick, and skips rebuilds when unchanged", () => {
+      let anchors: Map<string, AgendaCardAnchor> | null = anchorMap([
+        ["r1", { x: 1, y: 270, width: 180, height: 60 }],
       ]);
+      const clock = build([input("r1", 2.5, 3.0, { title: LONG_TITLE })], {
+        labelMargin: 244.1,
+        agendaSide: "right",
+        panelAnchors: () => anchors,
+      });
+
+      expect(leaderIds(clock.element)).toEqual(["r1"]);
+      expect(cardIds(clock.element)).toEqual([]);
+
+      // Unchanged tick inside same minute: DOM node stays identical.
+      const arc = clock.element.querySelector('path[data-testid="event-arc-r1"]');
+      clock.setTime(new Date(MORNING.getTime() + 15_000));
+      expect(clock.element.querySelector('path[data-testid="event-arc-r1"]')).toBe(arc);
+
+      // Card y-shift on next tick: leader endpoint updates immediately.
+      anchors = anchorMap([["r1", { x: 1, y: 190, width: 180, height: 60 }]]);
+      clock.setTime(new Date(MORNING.getTime() + 20_000));
+      expect(
+        Number(clock.element.querySelector('[data-testid="agenda-leader-r1"]')?.getAttribute("y2"))
+      ).toBeCloseTo(220, 4);
+
+      // Anchor removed from panel on next tick: leader disappears and floating label returns.
+      anchors = new Map();
+      clock.setTime(new Date(MORNING.getTime() + 30_000));
+      expect(leaderIds(clock.element)).toEqual([]);
+      expect(cardIds(clock.element)).toEqual(["r1"]);
+    });
+
+    it("updates leaders via setAgendaLayout, supports right->left flips, and no-ops when unchanged", () => {
+      const box: AgendaCardAnchor = { x: 1, y: 270, width: 180, height: 60 };
+      let activeAnchors = anchorMap([["r1", box]]);
+      const clock = build(
+        [
+          input("r1", 2.5, 3.0, { title: LONG_TITLE }),
+          input("l1", 8.5, 9.0, { title: LONG_TITLE }),
+        ],
+        {
+          labelMargin: 244.1,
+          agendaSide: "right",
+          panelEdgeX: 844.1,
+          panelAnchors: () => activeAnchors,
+        }
+      );
+
+      const beforeLine = clock.element.querySelector('[data-testid="agenda-leader-r1"]');
+      expect(beforeLine).not.toBeNull();
+
+      clock.setAgendaLayout("right", 844.1);
+      expect(clock.element.querySelector('[data-testid="agenda-leader-r1"]')).toBe(beforeLine);
+
+      clock.setAgendaLayout("right", 800);
+      expect(Number(clock.element.querySelector('[data-testid="agenda-leader-r1"]')?.getAttribute("x2"))).toBeCloseTo(
+        801,
+        4
+      );
+
+      activeAnchors = anchorMap([["l1", box]]);
+      clock.setAgendaLayout("left", -244.1);
+      expect(leaderIds(clock.element)).toEqual(["l1"]);
+      expect(cardIds(clock.element)).toEqual(["r1"]);
+      expect(Number(clock.element.querySelector('[data-testid="agenda-leader-l1"]')?.getAttribute("x2"))).toBeCloseTo(
+        -245.1,
+        4
+      );
+
+      clock.setAgendaLayout("left", null);
+      expect(leaderIds(clock.element)).toEqual([]);
+      expect(cardIds(clock.element)).toEqual(["l1", "r1"]);
     });
   });
 
@@ -1163,6 +1208,7 @@ describe("analogClock", () => {
 
       expect(testIds(clock.element.children)).toEqual([
         "event-arcs-layer",
+        "agenda-leaders-layer",
         "floating-labels-layer",
         "clock-face",
       ]);
@@ -1953,6 +1999,16 @@ describe("analogClock's side placement default (#138)", () => {
     }
   });
 
+  const cardsOverlap = (
+    a: { x: number; y: number; width: number; height: number },
+    b: { x: number; y: number; width: number; height: number }
+  ) =>
+    // 0.001u tolerance matches roundCoord(4 decimals) on abutting edges.
+    a.x < b.x + b.width - 0.001 &&
+    b.x < a.x + a.width - 0.001 &&
+    a.y < b.y + b.height - 0.001 &&
+    b.y < a.y + a.height - 0.001;
+
   /** #138 Q1.2: both 16:9 and 16:10 achieve 0 band covers and 0 card overlaps across fixture pins. */
   it.each([
     ["16:9", SIXTEEN_NINE],
@@ -1968,15 +2024,7 @@ describe("analogClock's side placement default (#138)", () => {
         );
 
         for (let j = i + 1; j < rects.length; j += 1) {
-          // 0.001u tolerance matches roundCoord(4 decimals) on abutting edges.
-          const a = rects[i];
-          const b = rects[j];
-          const overlaps =
-            a.x < b.x + b.width - 0.001 &&
-            b.x < a.x + a.width - 0.001 &&
-            a.y < b.y + b.height - 0.001 &&
-            b.y < a.y + a.height - 0.001;
-          expect(overlaps, `card overlap at ${hour}:${minute}`).toBe(false);
+          expect(cardsOverlap(rects[i], rects[j]), `card overlap at ${hour}:${minute}`).toBe(false);
         }
       }
     }
@@ -2044,5 +2092,141 @@ describe("analogClock's side placement default (#138)", () => {
         expect(rectsOverlap(rects[i], rects[j])).toBe(false);
       }
     }
+  });
+
+  /**
+   * #180 merge-fallback gating sweep: 24 half-hour pins across 16:9 (1920x1080) and 16:10
+   * (1920x1200) on the real fixture with #138 + #146 + #172 + dynamic L/R agenda.
+   */
+  it.each([
+    ["1920x1080 (16:9)", 1920, 1080],
+    ["1920x1200 (16:10)", 1920, 1200],
+  ])("passes #180 24-pin gating invariants on %s with dynamic L/R vs fixed right", (_label, vw, vh) => {
+    const padding = (Math.min(vw, vh) * 7.3) / 100;
+    const barHeight = Math.max(53.6, (vh * 8.2) / 100);
+    const board = { width: vw - 2 * padding, height: vh - barHeight - 2 * padding };
+    const panelLayout = choosePanelMode(board, SIZE, LABEL_MARGIN_KNEE_UNITS);
+    expect(panelLayout).not.toBeNull();
+    const { mode, widthUnits } = panelLayout!;
+    const panelPx = (board.height * widthUnits) / SIZE;
+    const dialBox = { width: board.width - panelPx, height: board.height };
+    const labelMargin = labelMarginUnits(dialBox, board.width, SIZE, widthUnits)!;
+    const scale = dialScale("12h");
+
+    const runSweep = (preference: "auto" | "right") => {
+      let currentSide: "right" | "left" = "right";
+      let totalLeaders = 0;
+      let totalOrphans = 0;
+      let totalOverlaps = 0;
+      let totalBandCovers = 0;
+      let peakSideOccupancy = 0;
+
+      for (let step = 0; step < 24; step += 1) {
+        const hour = Math.floor(step / 2);
+        const minute = (step % 2) * 30;
+        const at = new Date(2026, 7, 18, hour, minute, 0, 0);
+        const pin = { origin: at, frozen: true, displaced: true };
+        const view = dialWindow(at, scale);
+        const periodStart = dialOrigin(at, scale);
+        const events = recurringSampleEvents(TWELVE_HOUR_FIXTURE, fixtureAnchor(pin, at), view);
+
+        const panel = agendaPanel({ events, time: at, mode });
+        const anchors = panel.cardAnchors();
+        const upcomingAngles = agendaUpcomingMidpointAngles(
+          events,
+          at,
+          panel.namedIds(),
+          periodStart,
+          scale.periodMinutes,
+          view.windowStart,
+          view.windowEnd
+        );
+        currentSide = chooseAgendaSide({ preference, currentSide, upcomingAngles });
+
+        const baseline = analogClock({
+          events,
+          time: at,
+          labelMargin,
+          panelAnchors: () => null,
+        }).element;
+        const baselineIds = new Set(readLabelRects(baseline).map((r) => r.id));
+
+        const { element } = analogClock({
+          events,
+          time: at,
+          labelMargin,
+          agendaSide: currentSide,
+          panelAnchors: () => anchors,
+        });
+
+        const rects = readLabelRects(element);
+        const rectIds = new Set(rects.map((r) => r.id));
+        const leaderEls = [...element.querySelectorAll('[data-testid^="agenda-leader-"]')];
+        const leaderIds = new Set(
+          leaderEls.map((el) => el.getAttribute("data-testid")?.replace("agenda-leader-", "") ?? "")
+        );
+
+        for (const id of baselineIds) {
+          const inRects = rectIds.has(id);
+          const inLeaders = leaderIds.has(id);
+          expect(inRects && inLeaders).toBe(false);
+          if (!inRects && !inLeaders) totalOrphans += 1;
+        }
+
+        totalLeaders += leaderIds.size;
+        const edgeX = currentSide === "right" ? SIZE + labelMargin : -labelMargin;
+
+        for (const line of leaderEls) {
+          const id = line.getAttribute("data-testid")?.replace("agenda-leader-", "") ?? "";
+          const x1 = Number(line.getAttribute("x1"));
+          const y1 = Number(line.getAttribute("y1"));
+          const x2 = Number(line.getAttribute("x2"));
+          const y2 = Number(line.getAttribute("y2"));
+          expect(clearsTangentWindow({ x: x1, y: y1 }, { x: x2, y: y2 }, { x: CX, y: CY })).toBe(
+            true
+          );
+          for (const rect of rects) {
+            expect(segmentIntersectsRect({ x: x1, y: y1 }, { x: x2, y: y2 }, rect)).toBe(false);
+          }
+          const card = anchors.get(id)!;
+          expect(x2).toBeCloseTo(currentSide === "right" ? edgeX + card.x : edgeX - card.x, 3);
+          expect(y2).toBeCloseTo(card.y + card.height / 2, 3);
+        }
+
+        let leftCount = 0;
+        let rightCount = 0;
+        for (let i = 0; i < rects.length; i += 1) {
+          if (rects[i].x + rects[i].width / 2 < CX) leftCount += 1;
+          else rightCount += 1;
+
+          if (bandDistance(rects[i]) < OUTER_RADIUS - 1e-6) totalBandCovers += 1;
+          for (let j = i + 1; j < rects.length; j += 1) {
+            if (cardsOverlap(rects[i], rects[j])) totalOverlaps += 1;
+          }
+        }
+        peakSideOccupancy = Math.max(peakSideOccupancy, leftCount, rightCount);
+      }
+
+      return {
+        totalLeaders,
+        totalOrphans,
+        totalOverlaps,
+        totalBandCovers,
+        peakSideOccupancy,
+      };
+    };
+
+    const autoStats = runSweep("auto");
+    const fixedRightStats = runSweep("right");
+
+    expect(autoStats.totalOrphans).toBe(0);
+    expect(fixedRightStats.totalOrphans).toBe(0);
+    expect(autoStats.totalOverlaps).toBe(0);
+    expect(fixedRightStats.totalOverlaps).toBe(0);
+    expect(autoStats.totalBandCovers).toBe(0);
+    expect(fixedRightStats.totalBandCovers).toBe(0);
+    expect(autoStats.totalLeaders).toBeGreaterThan(0);
+    expect(autoStats.totalLeaders).toBeGreaterThanOrEqual(fixedRightStats.totalLeaders);
+    expect(autoStats.peakSideOccupancy).toBeLessThanOrEqual(6);
   });
 });

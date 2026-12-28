@@ -155,12 +155,12 @@ describe("main.ts's load path", () => {
    * Source shape, for this file's usual reason — the gate is a closure inside `startDisplay`, so
    * there is no seam to drive it from.
    */
-  it("gates the suppression source on the panel host being visible", () => {
+  it("gates panelAnchors on the panel host being visible", () => {
     const [, source_] = sourceSays(
-      /namedElsewhere:\s*([A-Za-z_$][\w$]*)/,
-      "`analogClock` is no longer given a `namedElsewhere`, or it is no longer a bare identifier"
+      /panelAnchors(?::\s*([A-Za-z_$][\w$]*))?\s*[,\n]/,
+      "`analogClock` is no longer given `panelAnchors`, or it is no longer a bare identifier"
     );
-    const name = (source_ as string).trim();
+    const name = (source_ ?? "panelAnchors").trim();
     const [declaration] = sourceSays(
       new RegExp(`const ${name}\\s*=[\\s\\S]*?;`),
       `\`${name}\` is no longer declared as a const with a single-statement body`
@@ -169,9 +169,9 @@ describe("main.ts's load path", () => {
     // The host's own `hidden` attribute, which `trackBoardLayout` owns — not a second copy of
     // `panelFitsBoard`'s arithmetic, which would be two answers to "is the panel up".
     expect(declaration).toMatch(/hasAttribute\(\s*["']hidden["']\s*\)/);
-    expect(declaration).toMatch(/panel\??\.namedIds\(\)/);
-    // The empty set is the fallback, so an unmeasurable or hidden panel suppresses nothing.
-    expect(declaration).toMatch(/new Set<string>\(\)/);
+    expect(declaration).toMatch(/panel\??\.cardAnchors\(\)/);
+    // Null fallback so an unmeasurable or hidden panel draws 0 leaders.
+    expect(declaration).toMatch(/:\s*null\b/);
   });
 
   /**
@@ -332,8 +332,10 @@ describe("main.ts's load path", () => {
     );
   });
 
-  it("applies resolved agenda side onto #board across load, events, scale swaps, and ticks (#172)", () => {
+  it("applies resolved agenda side and cross-SVG panelEdgeX onto #board and clock across load, events, scale swaps, and ticks (#172)", () => {
     expect(LOAD_PATH).toMatch(/board\.dataset\["agendaSide"\]\s*=\s*nextSide/);
+    expect(LOAD_PATH).toMatch(/clock\.setAgendaLayout\(\s*nextSide\s*,/);
+    expect(source).toMatch(/function measurePanelEdgeX\(/);
     const [tickSeam] = sourceSays(
       /window\.setInterval\(\(\) => \{[\s\S]*?\n\s*\}, TICK_INTERVAL_MS\)/,
       "tick interval no longer matches"

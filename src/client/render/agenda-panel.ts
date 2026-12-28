@@ -21,6 +21,7 @@ import {
   type AgendaCard,
   type ClockEventInput,
   type PanelMode,
+  type Rect,
   type TimeFormat,
   PANEL_CARD_FONT_SIZE,
   PANEL_MODE_WIDTH,
@@ -53,6 +54,8 @@ export interface AgendaPanelParams {
   mode?: PanelMode;
 }
 
+export type AgendaCardAnchor = Rect;
+
 export interface AgendaPanelHandle {
   element: SVGSVGElement;
   /** Replace the event set and rebuild the column. */
@@ -70,6 +73,11 @@ export interface AgendaPanelHandle {
    * The event ids the column is currently naming (#172).
    */
   namedIds(): Set<string>;
+  /**
+   * Geometry of every visible agenda card in panel viewBox units, keyed by event id (#172).
+   * Single source of truth for cross-SVG agenda leader endpoints (`y + height / 2`, border `x`).
+   */
+  cardAnchors(): Map<string, AgendaCardAnchor>;
 }
 
 /**
@@ -102,8 +110,9 @@ export function agendaPanel({
   let currentEvents = events;
   let currentTime = time;
   let renderedKey: string | null = null;
-  /** What the column is naming, for the dial's suppression rule (#172). */
+  /** What the column is naming, for the dial's leader/anchor rule (#172). */
   let namedIds = new Set<string>();
+  let anchors = new Map<string, AgendaCardAnchor>();
 
   function render(): void {
     const { cards } = planAgendaCards(
@@ -118,9 +127,15 @@ export function agendaPanel({
       }
     );
 
-    // Set before the early return, not after it: the ids are what the column is naming whether or
-    // not this call had to repaint, and the dial reads them on its own schedule.
+    // Set before the early return, not after it: the ids and anchors are what the column is
+    // naming whether or not this call had to repaint, and the dial reads them on its own schedule.
     namedIds = new Set(cards.map((card) => card.id));
+    anchors = new Map(
+      cards.map((card) => [
+        card.id,
+        { x: card.x, y: card.y, width: card.width, height: card.height },
+      ])
+    );
 
     const key = cardKey(cards);
     if (key === renderedKey) return;
@@ -168,6 +183,13 @@ export function agendaPanel({
     },
     namedIds(): Set<string> {
       return new Set(namedIds);
+    },
+    cardAnchors(): Map<string, AgendaCardAnchor> {
+      const copy = new Map<string, AgendaCardAnchor>();
+      for (const [id, box] of anchors) {
+        copy.set(id, { ...box });
+      }
+      return copy;
     },
   };
 }

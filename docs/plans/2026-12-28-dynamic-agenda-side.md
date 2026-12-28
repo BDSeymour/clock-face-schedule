@@ -1,6 +1,6 @@
 # Plan: dynamic left/right agenda placement with hysteresis
 
-**Status:** in progress — tracked in #172
+**Status:** done — Part 1 shipped in #244; Part 2 shipped in #245
 **Issue:** #172
 **Docs:** ADR 0003 (client-owned clock layer, server bundle boundary), ADR 0008 (top bar discipline), & ADR 0009 (panel width allocation) in `docs/DESIGN.md`
 
