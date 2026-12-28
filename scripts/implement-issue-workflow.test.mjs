@@ -175,4 +175,26 @@ describe("the branch liveness check", () => {
       expect(lookup).not.toMatch(/claude\/issue-/);
     }
   });
+
+  /** Guard against resuming a merged slice or closed-unmerged PR branch from `git ls-remote` alone (#228). */
+  it("checks PR history for merged or closed PRs before calling a branch a resume", () => {
+    const lsRemote = guide.indexOf("git ls-remote --heads origin");
+    const prList = guide.indexOf("gh pr list --state all --head");
+    const mergedCase = guide.indexOf("Any `MERGED` PR exists for that head branch");
+    const closedCase = guide.indexOf("Only `CLOSED` (unmerged) PR(s) exist for that head branch");
+    const resumeSite = guide.indexOf(RESUME + "\nBranch: ");
+
+    expect(lsRemote).toBeGreaterThan(-1);
+    expect(prList).toBeGreaterThan(lsRemote);
+    expect(resumeSite).toBeGreaterThan(prList);
+    expect(mergedCase).toBeGreaterThan(prList);
+    expect(mergedCase).toBeLessThan(resumeSite);
+    expect(closedCase).toBeGreaterThan(prList);
+    expect(closedCase).toBeLessThan(resumeSite);
+
+    const section = guide.slice(prList, resumeSite);
+    expect(section).toMatch(/Do NOT\s+post the resume marker/);
+    expect(section).toMatch(/do NOT merge that branch/);
+    expect(section).toMatch(/re-read the issue\s+comments/);
+  });
 });
