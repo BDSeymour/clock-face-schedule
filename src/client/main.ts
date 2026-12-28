@@ -16,6 +16,7 @@ import {
   PANEL_RESERVE_UNITS,
   getPeriodBounds,
   labelMarginUnits,
+  noticeFreeDialBox,
   panelAllowed,
   panelFitsBoard,
 } from "../shared/clock";
@@ -218,47 +219,44 @@ function chosenDurations(mount: Element, preferences: PreferenceStore): boolean 
 }
 
 /**
- * Which of #138's two label placements to draw — the shipped ring unless a URL asks for the sides.
+ * Which of #138's two label placements to draw — the two side sectors by default, or the legacy
+ * ring when `?labels=ring` asks for it as a comparison or fallback.
  *
  * The templated attribute first and the page's own query string second, the same order and for the
- * same reason as `chosenScale`: on the deployed app `window.location` is the sandbox iframe's, so the
- * query string here is not the one the teacher typed.
- *
- * No stored layer beneath them, unlike `chosenDurations`. A spike is a question, and a board that had
- * quietly stored the answer would go on drawing an experiment after the experiment ended.
+ * same reason as `chosenScale`: on the deployed app `window.location` is the sandbox iframe's, so
+ * the query string here is not the one the teacher typed.
  */
 function chosenLabelPlacement(mount: Element): LabelPlacement {
   const templated = mount instanceof HTMLElement ? mount.dataset["labels"] : undefined;
   const query = new URLSearchParams(window.location.search).get("labels");
 
-  return (templated || query) === "sides" ? "sides" : "ring";
+  return (templated || query) === "ring" ? "ring" : "sides";
 }
 
 /**
- * The locus radius a card sits on, in viewBox units — #138's spike, and the parameter that makes the
- * fork walkable on a board instead of only in a table.
+ * The locus radius a card sits on, in viewBox units (#138).
  *
- * Two of the four arms are *derived* from whatever margin the board granted, so they track the board
- * instead of naming a radius for one of them:
+ * Defaults to `"clear"` (`bandClearingLocus`) under side placement and to `null` (the shipped
+ * `297.84` ring locus) under `?labels=ring`, so the ring fallback draws the pre-#138 ring cleanly
+ * unless a `?locus=` override explicitly requests another radius.
  *
- * - `wide` — ADR 0009's circle. The widest candidate rather than a clearing one: rendered on the
- *   sides it leaves a card **45.2 units inside the band at 16:9**, because the ADR solves three
- *   o'clock only.
+ * Two named arms derive their radius from whatever margin the board granted, so they track the
+ * board instead of naming a radius for one aspect:
+ *
  * - `clear` — `bandClearingLocus`, where no card covers the band at any bearing in the sector.
+ * - `wide` — ADR 0009's circle (three-o'clock point solution; enters the band off-axis).
  *
- * The other two are typed, because neither is derived from anything: 297.84 is the shipped locus and
- * ~380 is where width happens to peak on this fixture. A number is taken as authored and only
- * sanity-bounded — a value outside `(0, 1000]` is a typo rather than a question, and anything
- * unparseable falls through to the shipped locus, which is what every other parameter here does with
- * input it cannot use.
+ * A positive number up to 1000 is taken as authored; anything unparseable falls through to the
+ * placement's default, matching every other parameter here.
  */
-function chosenLabelLocus(mount: Element): LabelLocus {
+function chosenLabelLocus(mount: Element, placement: LabelPlacement): LabelLocus {
   const templated = mount instanceof HTMLElement ? mount.dataset["locus"] : undefined;
   const raw = templated || new URLSearchParams(window.location.search).get("locus") || "";
 
   if (raw === "wide" || raw === "clear") return raw;
   const radius = Number(raw);
-  return Number.isFinite(radius) && radius > 0 && radius <= 1000 ? radius : null;
+  if (Number.isFinite(radius) && radius > 0 && radius <= 1000) return radius;
+  return placement === "sides" ? "clear" : null;
 }
 
 /**
@@ -306,8 +304,14 @@ function displayPreferences(mount: Element): PreferenceStore {
  * `null` on a page with no layout — the preview before paint, a jsdom spec — which leaves the
  * renderer on its inherited allowance rather than on a zero.
  */
-function measureLabelMargin(mount: Element, board: Element, panelShown: boolean): number | null {
-  const box = mount.getBoundingClientRect();
+function measureLabelMargin(
+  mount: Element,
+  board: Element,
+  statusLine: Element | null,
+  panelShown: boolean
+): number | null {
+  const dialBox = mount.getBoundingClientRect();
+  const boardBox = board.getBoundingClientRect();
 
   /**
    * The viewport, or the row — and which one it is decides whether a card can land on the panel.
@@ -324,19 +328,17 @@ function measureLabelMargin(mount: Element, board: Element, panelShown: boolean)
    * line for any margin at or above 75.4, and `panelFitsBoard` will not show a panel that leaves
    * less — so 16:9 goes **300.8 → 244.1** and 16:10 **231.7 → 175.0**, both still saturated.
    *
-   * **Those were 234.5 → 183.2 and 172.1 → 120.8 until #213, measured before ADR 0008's bar.** The
-   * arithmetic never changed; the *scale* did. A margin is a count of viewBox units, so it moves
-   * inversely with the dial's rendered size, and the bar took that from 922.3 px to 833.8 — which
-   * makes every unit figure here 8.4% larger than the number it replaced. `?panel=0` (#185) is what
-   * put the panel-off half of this pair on screen for the first time, and both halves were re-read off
-   * this function's own `?check=1` row rather than re-derived. `docs/DESIGN.md`'s ADR 0009 fourth
-   * amendment carried the same stale pair and is corrected with it.
+   * Compensate for a visible `#status` row before measuring (`noticeFreeDialBox`, #138 Q1.4) so
+   * card widths and `bandClearingLocus` stay invariant across notice states.
    */
-  const available = panelShown
-    ? board.getBoundingClientRect().width
-    : document.documentElement.clientWidth;
+  const statusBottom =
+    statusLine && !statusLine.hasAttribute("hidden")
+      ? statusLine.getBoundingClientRect().bottom
+      : null;
+  const stableBox = noticeFreeDialBox(dialBox, boardBox.bottom, statusBottom);
+  const available = panelShown ? boardBox.width : document.documentElement.clientWidth;
 
-  return labelMarginUnits(box, available, DIAL_VIEWBOX_SIZE);
+  return labelMarginUnits(stableBox, available, DIAL_VIEWBOX_SIZE);
 }
 
 /**
@@ -390,6 +392,7 @@ function trackBoardLayout(
   board: Element,
   mount: Element,
   panelHost: Element | null,
+  statusLine: Element | null,
   clock: AnalogClockHandle
 ): void {
   const apply = (): void => {
@@ -398,7 +401,7 @@ function trackBoardLayout(
     // settled would hand the renderer the wrong allowance for a frame.
     const shown = showPanel(board);
     panelHost?.toggleAttribute("hidden", !shown);
-    clock.setLabelMargin(measureLabelMargin(mount, board, shown));
+    clock.setLabelMargin(measureLabelMargin(mount, board, statusLine, shown));
   };
 
   apply();
@@ -479,6 +482,7 @@ function startDisplay(): void {
   const panelNames = (): ReadonlySet<string> =>
     panel && panelHost && !panelHost.hasAttribute("hidden") ? panel.namedIds() : new Set<string>();
 
+  const labelPlacement = chosenLabelPlacement(mount);
   const clock = analogClock({
     events: [],
     showSeconds: preferences.get().showSeconds,
@@ -486,8 +490,8 @@ function startDisplay(): void {
     scale: currentScale,
     showDurations,
     namedElsewhere: panelNames,
-    labelPlacement: chosenLabelPlacement(mount),
-    labelLocus: chosenLabelLocus(mount)
+    labelPlacement,
+    labelLocus: chosenLabelLocus(mount, labelPlacement)
   });
   mount.append(clock.element);
 
@@ -504,7 +508,7 @@ function startDisplay(): void {
   if (panel && panelHost) panelHost.append(panel.element);
 
   // After the append, so the box being measured is the one the drawing is laid out in.
-  trackBoardLayout(board ?? mount, mount, panelHost, clock);
+  trackBoardLayout(board ?? mount, mount, panelHost, statusLine, clock);
 
   // Hands before data. A google.script.run round trip runs 0.5–2s and the server cache does not
   // help a cold start, so the wall shows a working clock rather than an empty panel.
@@ -813,7 +817,7 @@ async function renderDiagnostics(list: Element): Promise<void> {
   const board = document.querySelector("#board");
   if (mount && board) {
     const shown = showPanel(board);
-    const margin = measureLabelMargin(mount, board, shown);
+    const margin = measureLabelMargin(mount, board, document.querySelector("#status"), shown);
     const { width, height } = mount.getBoundingClientRect();
 
     addRow(

@@ -7,10 +7,9 @@
  * at three and nine they separate fastest and there is no width. Confining cards to the sides spends
  * the budget that exists where it exists.
  *
- * **This is a spike.** #138's three decisions — sector assignment, the angular range, and the gap
- * term — are answered by looking at what this draws, not by this module. What is implemented here is
- * the issue's own stated *default* for each, so the pictures show the proposal rather than a variant
- * of it.
+ * Promoted to the default placement alongside `bandClearingLocus` (#138 Decision #1): right-half
+ * arcs go right, left-half go left in angular order over [45°, 135°] and its mirror, with
+ * `displaceVertically` kept downstream as a rare-path safety net.
  *
  * Angles are the dial's own: degrees, 0° at twelve o'clock, increasing clockwise.
  */
