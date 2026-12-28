@@ -171,3 +171,233 @@ export function shouldPlayCompletionCue(previous: TimerState | undefined, next: 
 export function effectiveShowSeconds(preference: boolean, status: TimerStatus | undefined): boolean {
   return status === 'running' || status === 'paused' || preference;
 }
+
+export const TIMER_STYLES = ['bands', 'pie'] as const;
+export type TimerStyle = (typeof TIMER_STYLES)[number];
+
+export const TIMER_DIRECTIONS = ['empties', 'fills'] as const;
+export type TimerDirection = (typeof TIMER_DIRECTIONS)[number];
+
+export const TIMER_PRESET_MINUTES = [1, 2, 5, 10, 20] as const;
+
+/** Default timer canvas radii inside the 600×600 viewBox (Decision #7, #46). */
+export const TIMER_INNER_RADIUS = 52;
+export const TIMER_OUTER_RADIUS = 240;
+
+const BAND_CAP = 12;
+const MINUTE_SECONDS = 60;
+
+export type TimerBandState = 'full' | 'active' | 'empty';
+
+export interface TimerBand {
+  readonly index: number;
+  readonly innerRadius: number;
+  readonly outerRadius: number;
+  readonly fillFraction: number;
+  readonly state: TimerBandState;
+}
+
+export interface PlanTimerBandsOptions {
+  readonly innerRadius?: number;
+  readonly outerRadius?: number;
+  readonly gap?: number;
+}
+
+export interface TimerPiePlan {
+  readonly fraction: number;
+  readonly sweepDegrees: number;
+  readonly remainingFraction: number;
+  readonly elapsedFraction: number;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+function clamp01(value: number): number {
+  return clamp(value, 0, 1);
+}
+
+function pad2(value: number): string {
+  const s = String(value);
+  return s.length < 2 ? `0${s}` : s;
+}
+
+function finiteOr(value: number | undefined, fallback: number): number {
+  return Number.isFinite(value) ? (value as number) : fallback;
+}
+
+function splitDuration(totalSeconds: number): { hours: number; minutes: number; seconds: number } {
+  return {
+    hours: Math.floor(totalSeconds / 3600),
+    minutes: Math.floor((totalSeconds % 3600) / 60),
+    seconds: totalSeconds % 60
+  };
+}
+
+/**
+ * Duration (in seconds) represented by each concentric band for a timer of `durationSeconds`.
+ *
+ * - `<= 9 min`: 1 min/band (`60s`), up to 9 bands
+ * - `<= 45 min`: 5 min/band (`300s`), up to 9 bands
+ * - `<= 120 min`: 10 min/band (`600s`), up to 12 bands (6 bands at 60 min)
+ * - `> 120 min`: smallest whole-minute multiple keeping total bands `<= 12` (reaching `3600s` at 12h)
+ */
+export function timerBandStepSeconds(durationSeconds: number): number {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 9 * MINUTE_SECONDS) {
+    return MINUTE_SECONDS;
+  }
+  if (durationSeconds <= 45 * MINUTE_SECONDS) {
+    return 5 * MINUTE_SECONDS;
+  }
+  if (durationSeconds <= 120 * MINUTE_SECONDS) {
+    return 10 * MINUTE_SECONDS;
+  }
+  return Math.ceil(durationSeconds / (BAND_CAP * MINUTE_SECONDS)) * MINUTE_SECONDS;
+}
+
+/**
+ * Plan equal-area concentric rings from innermost (`index = 0`) to outermost (`bandCount - 1`).
+ *
+ * Radii divide the annulus area `(rOuter^2 - rInner^2)` equally across bands so visual area tracks
+ * time linearly rather than exaggerating outer bands. When `gap > 0`, interior boundaries are
+ * inset symmetrically (capped below each band's thickness) while preserving ordering.
+ *
+ * Progress conventions:
+ * - `'empties'`: inner bands stay `1` (`'full'`), the outermost non-empty band drains `1 -> 0`
+ *   (`'active'`), and spent outer bands are `0` (`'empty'`). Odd remainder seconds sit in the
+ *   outermost band and drain first so the final band is a full unit.
+ * - `'fills'`: innermost bands fill `0 -> 1` first (`'active'` -> `'full'`) while outer bands stay
+ *   `0` (`'empty'`), progressing monotonically outward from `t = 0` to `t = durationSeconds`.
+ */
+export function planTimerBands(
+  durationSeconds: number,
+  remainingSecs: number,
+  direction: TimerDirection,
+  options?: PlanTimerBandsOptions
+): TimerBand[] {
+  const safeDuration = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0;
+  const bandSeconds = timerBandStepSeconds(safeDuration);
+  const bandCount = Math.max(1, Math.ceil(safeDuration / bandSeconds));
+
+  const rInner = Math.max(0, finiteOr(options?.innerRadius, TIMER_INNER_RADIUS));
+  const rOuter = Math.max(rInner, finiteOr(options?.outerRadius, TIMER_OUTER_RADIUS));
+  const requestedGap = Math.max(0, finiteOr(options?.gap, 0));
+
+  const rInnerSq = rInner * rInner;
+  const areaSpan = Math.max(0, rOuter * rOuter - rInnerSq);
+
+  const clampedRemaining = clamp(remainingSecs, 0, safeDuration);
+  const clampedElapsed = safeDuration - clampedRemaining;
+
+  const bands: TimerBand[] = [];
+  for (let k = 0; k < bandCount; k += 1) {
+    const rawR0 = Math.sqrt(rInnerSq + (k / bandCount) * areaSpan);
+    const rawR1 = Math.sqrt(rInnerSq + ((k + 1) / bandCount) * areaSpan);
+    const rawWidth = rawR1 - rawR0;
+    const halfGap = Math.min(requestedGap / 2, rawWidth * 0.4);
+
+    const innerRadius = k > 0 ? rawR0 + halfGap : rawR0;
+    const outerRadius = k < bandCount - 1 ? rawR1 - halfGap : rawR1;
+
+    const bandProgressSeconds =
+      direction === 'empties'
+        ? clamp(clampedRemaining - k * bandSeconds, 0, bandSeconds)
+        : clamp(clampedElapsed - k * bandSeconds, 0, bandSeconds);
+    const fillFraction = safeDuration > 0 ? clamp01(bandProgressSeconds / bandSeconds) : 0;
+    const state: TimerBandState =
+      fillFraction <= 0 ? 'empty' : fillFraction >= 1 ? 'full' : 'active';
+
+    bands.push({
+      index: k,
+      innerRadius,
+      outerRadius,
+      fillFraction,
+      state
+    });
+  }
+
+  return bands;
+}
+
+/**
+ * Plan a solid-pie countdown sector clamped to `[0, 1]` and `[0, 360]`.
+ *
+ * `fraction` and `sweepDegrees` reflect `remainingFraction` in `'empties'` mode and
+ * `elapsedFraction` in `'fills'` mode.
+ */
+export function planTimerPie(
+  durationSeconds: number,
+  remainingSecs: number,
+  direction: TimerDirection
+): TimerPiePlan {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    return { fraction: 0, sweepDegrees: 0, remainingFraction: 0, elapsedFraction: 0 };
+  }
+
+  const clampedRemaining = clamp(remainingSecs, 0, durationSeconds);
+  const remainingFraction = clamp01(clampedRemaining / durationSeconds);
+  const elapsedFraction = clamp01(1 - remainingFraction);
+  const fraction = direction === 'empties' ? remainingFraction : elapsedFraction;
+
+  return {
+    fraction,
+    sweepDegrees: clamp(fraction * 360, 0, 360),
+    remainingFraction,
+    elapsedFraction
+  };
+}
+
+/**
+ * Whether the digital countdown readout should be shown: honours `preference`, and auto-enables
+ * whenever bands are scaled (`> 60s/band`) or the timer is in its final minute (`<= 60s`).
+ */
+export function effectiveTimerShowDigital(
+  preference: boolean,
+  durationSeconds: number,
+  remainingSecs: number
+): boolean {
+  if (preference) return true;
+  if (timerBandStepSeconds(durationSeconds) > MINUTE_SECONDS) return true;
+  return Number.isFinite(remainingSecs) && remainingSecs <= MINUTE_SECONDS;
+}
+
+function ceilWholeSeconds(remainingSecs: number): number {
+  if (!Number.isFinite(remainingSecs) || remainingSecs <= 0) return 0;
+  return Math.ceil(remainingSecs);
+}
+
+/**
+ * Format remaining seconds for the dial readout (`MM:SS` under 1h, `H:MM:SS` at `>= 1h`),
+ * rounding fractional seconds upward so `0.2s` renders `00:01` and `0` renders `00:00`.
+ */
+export function formatTimerReadout(remainingSecs: number): string {
+  const { hours, minutes, seconds } = splitDuration(ceilWholeSeconds(remainingSecs));
+
+  if (hours > 0) {
+    return `${hours}:${pad2(minutes)}:${pad2(seconds)}`;
+  }
+  return `${pad2(minutes)}:${pad2(seconds)}`;
+}
+
+/**
+ * Format remaining seconds for the compact top-bar Skylight pill (`00:00` at 0, `:SS` under 1m,
+ * `M:SS` under 1h, `H:MM:SS` at `>= 1h`).
+ */
+export function formatTimerPillReadout(remainingSecs: number): string {
+  const total = ceilWholeSeconds(remainingSecs);
+  if (total === 0) return '00:00';
+  if (total < 60) return `:${pad2(total)}`;
+
+  const { hours, minutes, seconds } = splitDuration(total);
+  if (hours > 0) {
+    return `${hours}:${pad2(minutes)}:${pad2(seconds)}`;
+  }
+  return `${minutes}:${pad2(seconds)}`;
+}
+
+/** Restart a timer from the full `state.durationSeconds` anchored to `now`. */
+export function restartTimer(state: TimerState, now: Date): TimerState {
+  return startTimer(state.durationSeconds, now);
+}

@@ -243,20 +243,38 @@ export {
   type TimeSource
 } from './time-source';
 export {
+  TIMER_DIRECTIONS,
+  TIMER_INNER_RADIUS,
+  TIMER_OUTER_RADIUS,
+  TIMER_PRESET_MINUTES,
+  TIMER_STYLES,
   drainEdgeDegrees,
   effectiveShowSeconds,
+  effectiveTimerShowDigital,
   elapsedSeconds,
+  formatTimerPillReadout,
+  formatTimerReadout,
   pauseTimer,
+  planTimerBands,
+  planTimerPie,
   remainingBandCount,
   remainingSeconds,
+  restartTimer,
   resumeTimer,
   shouldPlayCompletionCue,
   startTimer,
   stopTimer,
   tick,
+  timerBandStepSeconds,
+  type PlanTimerBandsOptions,
+  type TimerBand,
+  type TimerBandState,
   type TimerCompletionReason,
+  type TimerDirection,
+  type TimerPiePlan,
   type TimerState,
-  type TimerStatus
+  type TimerStatus,
+  type TimerStyle
 } from './timer';
 export type {
   ArcAngles,

@@ -1,16 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
+  TIMER_DIRECTIONS,
+  TIMER_INNER_RADIUS,
+  TIMER_OUTER_RADIUS,
+  TIMER_PRESET_MINUTES,
+  TIMER_STYLES,
   drainEdgeDegrees,
   effectiveShowSeconds,
+  effectiveTimerShowDigital,
   elapsedSeconds,
+  formatTimerPillReadout,
+  formatTimerReadout,
   pauseTimer,
+  planTimerBands,
+  planTimerPie,
   remainingBandCount,
   remainingSeconds,
+  restartTimer,
   resumeTimer,
   shouldPlayCompletionCue,
   startTimer,
   stopTimer,
   tick,
+  timerBandStepSeconds,
   type TimerState
 } from './timer';
 
@@ -236,5 +248,331 @@ describe('effectiveShowSeconds', () => {
     [true, undefined, true]
   ])('preference=%s, status=%s -> %s', (preference, status, expected) => {
     expect(effectiveShowSeconds(preference, status)).toBe(expected);
+  });
+});
+
+describe('timer geometry constants', () => {
+  it('exposes expected styles, directions, presets, and dial-slot radii', () => {
+    expect(TIMER_STYLES).toEqual(['bands', 'pie']);
+    expect(TIMER_DIRECTIONS).toEqual(['empties', 'fills']);
+    expect(TIMER_PRESET_MINUTES).toEqual([1, 2, 5, 10, 20]);
+    expect(TIMER_INNER_RADIUS).toBe(52);
+    expect(TIMER_OUTER_RADIUS).toBe(240);
+  });
+});
+
+describe('timerBandStepSeconds', () => {
+  it.each([
+    [0, 60],
+    [60, 60],
+    [9 * 60, 60],
+    [9 * 60 + 1, 300],
+    [10 * 60, 300],
+    [45 * 60, 300],
+    [45 * 60 + 1, 600],
+    [60 * 60, 600],
+    [120 * 60, 600],
+    [120 * 60 + 1, 660],
+    [180 * 60, 900],
+    [12 * 3600, 3600],
+    [24 * 3600, 7200],
+    [Number.NaN, 60]
+  ])('duration %ss -> %ss per band', (durationSeconds, expectedStep) => {
+    expect(timerBandStepSeconds(durationSeconds)).toBe(expectedStep);
+  });
+
+  it('keeps total band count at or below 12 for any duration up to 24 hours', () => {
+    for (let minutes = 1; minutes <= 24 * 60; minutes += 7) {
+      const duration = minutes * 60;
+      const step = timerBandStepSeconds(duration);
+      expect(step % 60).toBe(0);
+      expect(Math.ceil(duration / step)).toBeLessThanOrEqual(12);
+    }
+  });
+});
+
+describe('planTimerBands', () => {
+  it.each([60, 120, 300, 540, 2700, 3600, 7200, 43200])(
+    'produces strictly equal-area rings for %ss when gap is 0',
+    (durationSeconds) => {
+      const bands = planTimerBands(durationSeconds, durationSeconds / 2, 'empties');
+      const expectedArea =
+        (TIMER_OUTER_RADIUS * TIMER_OUTER_RADIUS - TIMER_INNER_RADIUS * TIMER_INNER_RADIUS) /
+        bands.length;
+
+      expect(bands[0]?.innerRadius).toBeCloseTo(TIMER_INNER_RADIUS, 8);
+      expect(bands[bands.length - 1]?.outerRadius).toBeCloseTo(TIMER_OUTER_RADIUS, 8);
+
+      for (let i = 0; i < bands.length; i += 1) {
+        const band = bands[i]!;
+        expect(band.index).toBe(i);
+        const area = band.outerRadius * band.outerRadius - band.innerRadius * band.innerRadius;
+        expect(area).toBeCloseTo(expectedArea, 6);
+        if (i > 0) {
+          expect(band.innerRadius).toBeCloseTo(bands[i - 1]!.outerRadius, 8);
+        }
+      }
+    }
+  );
+
+  it('applies radial gap insets between bands without breaking ordering', () => {
+    const bands = planTimerBands(300, 150, 'empties', { innerRadius: 60, outerRadius: 200, gap: 3 });
+    expect(bands).toHaveLength(5);
+    expect(bands[0]!.innerRadius).toBe(60);
+    expect(bands[4]!.outerRadius).toBe(200);
+    for (let i = 0; i < bands.length; i += 1) {
+      expect(bands[i]!.innerRadius).toBeLessThan(bands[i]!.outerRadius);
+      if (i > 0) {
+        expect(bands[i]!.innerRadius - bands[i - 1]!.outerRadius).toBeCloseTo(3, 6);
+      }
+    }
+
+    // Even an oversized gap clamps safely rather than inverting radii.
+    const tight = planTimerBands(540, 270, 'empties', { gap: 100 });
+    for (let i = 0; i < tight.length; i += 1) {
+      expect(tight[i]!.innerRadius).toBeLessThan(tight[i]!.outerRadius);
+      if (i > 0) {
+        expect(tight[i]!.innerRadius).toBeGreaterThanOrEqual(tight[i - 1]!.outerRadius);
+      }
+    }
+  });
+
+  it('empties outside-in and handles partial outermost remainder bands', () => {
+    const full = planTimerBands(180, 180, 'empties');
+    expect(full.map((b) => [b.fillFraction, b.state])).toEqual([
+      [1, 'full'],
+      [1, 'full'],
+      [1, 'full']
+    ]);
+
+    const drainingOuter = planTimerBands(180, 150, 'empties');
+    expect(drainingOuter.map((b) => [b.fillFraction, b.state])).toEqual([
+      [1, 'full'],
+      [1, 'full'],
+      [0.5, 'active']
+    ]);
+
+    const drainingMiddle = planTimerBands(180, 90, 'empties');
+    expect(drainingMiddle.map((b) => [b.fillFraction, b.state])).toEqual([
+      [1, 'full'],
+      [0.5, 'active'],
+      [0, 'empty']
+    ]);
+
+    const done = planTimerBands(180, 0, 'empties');
+    expect(done.map((b) => [b.fillFraction, b.state])).toEqual([
+      [0, 'empty'],
+      [0, 'empty'],
+      [0, 'empty']
+    ]);
+
+    // 2:05 (125s): odd 5s sits on the outermost band and spends first.
+    const oddStart = planTimerBands(125, 125, 'empties');
+    expect(oddStart.map((b) => b.state)).toEqual(['full', 'full', 'active']);
+    expect(oddStart[2]!.fillFraction).toBeCloseTo(5 / 60, 8);
+
+    const afterOdd = planTimerBands(125, 120, 'empties');
+    expect(afterOdd.map((b) => [b.fillFraction, b.state])).toEqual([
+      [1, 'full'],
+      [1, 'full'],
+      [0, 'empty']
+    ]);
+  });
+
+  it('fills inside-out monotonically from t=0 to t=duration', () => {
+    const start = planTimerBands(180, 180, 'fills');
+    expect(start.map((b) => [b.fillFraction, b.state])).toEqual([
+      [0, 'empty'],
+      [0, 'empty'],
+      [0, 'empty']
+    ]);
+
+    const firstBandHalf = planTimerBands(180, 150, 'fills');
+    expect(firstBandHalf.map((b) => [b.fillFraction, b.state])).toEqual([
+      [0.5, 'active'],
+      [0, 'empty'],
+      [0, 'empty']
+    ]);
+
+    const secondBandHalf = planTimerBands(180, 90, 'fills');
+    expect(secondBandHalf.map((b) => [b.fillFraction, b.state])).toEqual([
+      [1, 'full'],
+      [0.5, 'active'],
+      [0, 'empty']
+    ]);
+
+    const done = planTimerBands(180, 0, 'fills');
+    expect(done.map((b) => [b.fillFraction, b.state])).toEqual([
+      [1, 'full'],
+      [1, 'full'],
+      [1, 'full']
+    ]);
+  });
+
+  it.each(['empties', 'fills'] as const)(
+    'progresses monotonically from t=0 to t=duration in %s mode',
+    (direction) => {
+      const duration = 300;
+      let prev = planTimerBands(duration, duration, direction).map((b) => b.fillFraction);
+      for (let elapsed = 15; elapsed <= duration; elapsed += 15) {
+        const curr = planTimerBands(duration, duration - elapsed, direction).map(
+          (b) => b.fillFraction
+        );
+        for (let i = 0; i < curr.length; i += 1) {
+          if (direction === 'empties') {
+            expect(curr[i]!).toBeLessThanOrEqual(prev[i]!);
+          } else {
+            expect(curr[i]!).toBeGreaterThanOrEqual(prev[i]!);
+          }
+        }
+        prev = curr;
+      }
+    }
+  );
+
+  it('clamps out-of-range remainingSeconds and zero/negative durations safely', () => {
+    const over = planTimerBands(120, 999, 'empties');
+    expect(over.map((b) => b.fillFraction)).toEqual([1, 1]);
+
+    const under = planTimerBands(120, -10, 'empties');
+    expect(under.map((b) => b.fillFraction)).toEqual([0, 0]);
+
+    const zero = planTimerBands(0, 0, 'empties');
+    expect(zero).toHaveLength(1);
+    expect(zero[0]!.fillFraction).toBe(0);
+    expect(zero[0]!.state).toBe('empty');
+  });
+});
+
+describe('planTimerPie', () => {
+  it('computes remaining, elapsed, fraction, and sweepDegrees for empties and fills', () => {
+    expect(planTimerPie(120, 120, 'empties')).toEqual({
+      fraction: 1,
+      sweepDegrees: 360,
+      remainingFraction: 1,
+      elapsedFraction: 0
+    });
+    expect(planTimerPie(120, 30, 'empties')).toEqual({
+      fraction: 0.25,
+      sweepDegrees: 90,
+      remainingFraction: 0.25,
+      elapsedFraction: 0.75
+    });
+    expect(planTimerPie(120, 30, 'fills')).toEqual({
+      fraction: 0.75,
+      sweepDegrees: 270,
+      remainingFraction: 0.25,
+      elapsedFraction: 0.75
+    });
+    expect(planTimerPie(120, 0, 'fills')).toEqual({
+      fraction: 1,
+      sweepDegrees: 360,
+      remainingFraction: 0,
+      elapsedFraction: 1
+    });
+  });
+
+  it('clamps out-of-range inputs and degenerate durations cleanly', () => {
+    expect(planTimerPie(120, 200, 'empties')).toEqual({
+      fraction: 1,
+      sweepDegrees: 360,
+      remainingFraction: 1,
+      elapsedFraction: 0
+    });
+    expect(planTimerPie(120, -5, 'empties')).toEqual({
+      fraction: 0,
+      sweepDegrees: 0,
+      remainingFraction: 0,
+      elapsedFraction: 1
+    });
+    expect(planTimerPie(0, 10, 'empties')).toEqual({
+      fraction: 0,
+      sweepDegrees: 0,
+      remainingFraction: 0,
+      elapsedFraction: 0
+    });
+    expect(planTimerPie(120, Number.NaN, 'empties')).toEqual({
+      fraction: 0,
+      sweepDegrees: 0,
+      remainingFraction: 0,
+      elapsedFraction: 1
+    });
+  });
+});
+
+describe('effectiveTimerShowDigital', () => {
+  it.each([
+    [true, 300, 250, true],
+    [false, 300, 61, false],
+    [false, 300, 60, true],
+    [false, 300, 0.5, true],
+    [false, 300, 0, true],
+    [false, 540, 500, false],
+    [false, 541, 500, true],
+    [false, 600, 500, true],
+    [false, 3600, 3500, true]
+  ])('pref=%s, duration=%ss, remaining=%ss -> %s', (pref, duration, remaining, expected) => {
+    expect(effectiveTimerShowDigital(pref, duration, remaining)).toBe(expected);
+  });
+});
+
+describe('formatTimerReadout', () => {
+  it.each([
+    [0, '00:00'],
+    [-3, '00:00'],
+    [0.2, '00:01'],
+    [1, '00:01'],
+    [49, '00:49'],
+    [59.1, '01:00'],
+    [300, '05:00'],
+    [3599, '59:59'],
+    [3599.2, '1:00:00'],
+    [3600, '1:00:00'],
+    [3665, '1:01:05'],
+    [43200, '12:00:00'],
+    [Number.NaN, '00:00']
+  ])('%ss -> %s', (remaining, expected) => {
+    expect(formatTimerReadout(remaining)).toBe(expected);
+  });
+});
+
+describe('formatTimerPillReadout', () => {
+  it.each([
+    [0, '00:00'],
+    [-2, '00:00'],
+    [0.2, ':01'],
+    [9, ':09'],
+    [49, ':49'],
+    [59, ':59'],
+    [59.2, '1:00'],
+    [60, '1:00'],
+    [272, '4:32'],
+    [725, '12:05'],
+    [3600, '1:00:00'],
+    [3900, '1:05:00'],
+    [Number.NaN, '00:00']
+  ])('%ss -> %s', (remaining, expected) => {
+    expect(formatTimerPillReadout(remaining)).toBe(expected);
+  });
+});
+
+describe('restartTimer', () => {
+  it('restarts at full durationSeconds anchored to now from paused or finished state', () => {
+    const start = at(14, 0, 10);
+    const paused = pauseTimer(startTimer(300, start), at(14, 1, 0));
+    const restartAt = at(14, 5, 25);
+    const restarted = restartTimer(paused, restartAt);
+
+    expect(restarted).toEqual(startTimer(300, restartAt));
+    expect(restarted.status).toBe('running');
+    expect(restarted.completionReason).toBeNull();
+    expect(restarted.bankedSeconds).toBe(0);
+    expect(remainingSeconds(restarted, restartAt)).toBe(300);
+
+    const expired = tick(restarted, at(14, 10, 25));
+    const restartAfterExpiry = at(14, 11, 3);
+    expect(restartTimer(expired, restartAfterExpiry)).toEqual(
+      startTimer(300, restartAfterExpiry)
+    );
   });
 });

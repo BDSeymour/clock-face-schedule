@@ -22,7 +22,13 @@
  * rather than read from `DIAL_SCALES`, and `preferences.test.ts` compares the two so a third scale
  * cannot be added to one without the other.
  */
-import type { AgendaSide, DialScaleId, TimeFormat } from "./clock";
+import type {
+  AgendaSide,
+  DialScaleId,
+  TimeFormat,
+  TimerDirection,
+  TimerStyle
+} from "./clock";
 
 /**
  * One preference.
@@ -106,14 +112,20 @@ const TIME_FORMATS_LOCAL: readonly TimeFormat[] = ["12h", "24h"];
 /** Restated locally rather than read from `AGENDA_SIDES` for the same ADR 0003 bundle rule. */
 const AGENDA_SIDES_LOCAL: readonly AgendaSide[] = ["auto", "right", "left"];
 
+/** Restated locally rather than read from `TIMER_STYLES` for the same ADR 0003 bundle rule. */
+const TIMER_STYLES_LOCAL: readonly TimerStyle[] = ["bands", "pie"];
+
+/** Restated locally rather than read from `TIMER_DIRECTIONS` for the same ADR 0003 bundle rule. */
+const TIMER_DIRECTIONS_LOCAL: readonly TimerDirection[] = ["empties", "fills"];
+
 /**
  * Every preference there is. Insertion order is the wire order, which makes an encoded string
  * deterministic and therefore comparable in a test.
  *
- * Deliberately short. A key here is a promise that something reads it, so #46's timer display mode
- * and #48's readout are registered by those issues rather than guessed at now; a colour-scheme
- * override waits on a light palette that clears contrast (see #27's table). #34's scale arrived that
- * way — registered by #85, the issue that gave the display a control to write it with.
+ * Deliberately short. A key here is a promise that something reads it; a colour-scheme override
+ * waits on a light palette that clears contrast (see #27's table). #34's scale arrived that way —
+ * registered by #85, the issue that gave the display a control to write it with — and #46/#48's
+ * timer display preferences arrived with the timer geometry and controls.
  */
 export const PREFERENCES = {
   /**
@@ -204,7 +216,21 @@ export const PREFERENCES = {
    * (clock arithmetic is the hard part) can say so, and turning both off leaves title-only cards.
    * Settings-only, no top-bar switch, for the same reason as `showAgendaPanel`.
    */
-  showDigitalTimes: flag(true)
+  showDigitalTimes: flag(true),
+
+  /** Timer visual style (#46): concentric equal-area `'bands'` or solid `'pie'`. */
+  timerStyle: oneOf<TimerStyle>("bands", TIMER_STYLES_LOCAL),
+
+  /** Timer sweep direction (#46): `'empties'` (remaining) or `'fills'` (elapsed). */
+  timerDirection: oneOf<TimerDirection>("empties", TIMER_DIRECTIONS_LOCAL),
+
+  /**
+   * Whether the digital countdown readout is shown over the dial (#48).
+   *
+   * Scaled-band timers and the final minute (`<= 60s`) auto-enable the readout via
+   * `effectiveTimerShowDigital` regardless of this preference.
+   */
+  timerShowDigital: flag(true)
 };
 
 /**

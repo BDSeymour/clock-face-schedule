@@ -122,13 +122,13 @@ describe("reading", () => {
 describe("the wire form doGet templates", () => {
   it("is the encoded resolved set", () => {
     expect(preferencesWire(from(stores({ "pref.showSeconds": "0" })))).toBe(
-      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1"
+      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
     );
   });
 
   it("is the encoded defaults when nothing is stored", () => {
     expect(preferencesWire(from(stores()))).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
     );
   });
 });
@@ -141,13 +141,13 @@ describe("the wire form doGet templates", () => {
 describe("the deployment's own wire form", () => {
   it("is the encoded defaults when nothing is stored anywhere", () => {
     expect(deploymentPreferencesWire(from(stores()))).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
     );
   });
 
   it("takes the deployment's value from the script store", () => {
     expect(deploymentPreferencesWire(from(stores({}, { "pref.showSeconds": "0" })))).toBe(
-      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1"
+      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
     );
   });
 
@@ -287,9 +287,27 @@ describe("saving", () => {
     const batched = vi.spyOn(live.user, "setProperties");
 
     expect(savePreferences("", from(live))).toBe(
-      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1"
+      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
     );
     expect(batched).not.toHaveBeenCalled();
+  });
+
+  it("round-trips timer display preferences in PropertiesService", () => {
+    const live = stores();
+
+    const echo = savePreferences("timerStyle=pie;timerDirection=fills;timerShowDigital=0", from(live));
+
+    expect(live.user.stored).toEqual({
+      "pref.timerStyle": "pie",
+      "pref.timerDirection": "fills",
+      "pref.timerShowDigital": "0"
+    });
+    expect(echo).toContain("timerStyle=pie;timerDirection=fills;timerShowDigital=0");
+    expect(readStoredPreferences(from(live))).toMatchObject({
+      timerStyle: "pie",
+      timerDirection: "fills",
+      timerShowDigital: false
+    });
   });
 
   it("stores the schema's own encoding rather than the string it was sent", () => {
