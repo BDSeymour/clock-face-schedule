@@ -160,19 +160,21 @@ Before classifying an existing remote branch as a resume, check its PR history:
 gh pr list --state all --head "<the branch the claim named>" --json number,state,mergedAt,closedAt
 ```
 
-- **A `MERGED` PR exists for that head branch** — a completed partial slice whose branch
-  was not deleted: the prior run finished its slice and did NOT crash mid-flight. Do NOT
-  post the resume marker and do NOT merge that branch; treat the remaining work on the
-  issue as unclaimed (branch fresh from `origin/main` with a normal claim comment, if the
-  remaining work is eligible and unblocked).
-- **A `CLOSED` (unmerged) PR exists for that head branch** (and no `OPEN` PR): re-read the
-  issue comments for any superseding or redirect decision (e.g. #141 / #175) before
-  proceeding, and do NOT blindly merge the closed PR's branch as a resume.
-- **The branch exists on `origin` with NO `MERGED` or `CLOSED` PR** (and no `OPEN` PR, per
-  filter 4): genuine unmerged/crashed run — proceed with the resume path below and post the
-  resume marker + `Branch:` line before touching it.
+Evaluate in order (a single head branch can carry multiple historical PRs):
 
-**The branch exists → this is a resume, not a death.** The branch says that run got
+- **Any `OPEN` PR exists** — already excluded by filter 4; skip the issue.
+- **Any `MERGED` PR exists for that head branch** — a completed partial slice whose branch
+  was not deleted: the prior run finished its slice and did NOT crash mid-flight. Do NOT
+  post the resume marker and do NOT merge that branch; treat remaining work as unclaimed
+  (claim normally from `origin/main` if still eligible and unblocked).
+- **Only `CLOSED` (unmerged) PR(s) exist for that head branch** — re-read the issue
+  comments for any superseding or redirect decision (e.g. #141 / #175) and do NOT blindly
+  merge the closed PR's branch; follow the redirect if one exists, otherwise treat the
+  branch as dead and start a fresh claim from `origin/main`.
+- **No PR exists for that head branch** — genuine unmerged/crashed run; follow the resume
+  path below.
+
+**The branch exists with no `MERGED` or `CLOSED` PR → this is a resume, not a death.** The branch says that run got
 as far as pushing, which is evidence rather than an inference from the clock (and
 filter 4 above has already ruled out its having opened a PR). Continue the work
 that is on it rather than starting again; if your driver has pinned you to a
