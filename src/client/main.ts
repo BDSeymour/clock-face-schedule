@@ -6,6 +6,7 @@
  * emoji font and a working bridge, and that check has to happen on the device.
  */
 import {
+  type AgendaMode,
   type AgendaSide,
   type ClockEventInput,
   type DialScaleId,
@@ -53,7 +54,7 @@ import {
   analogClock,
 } from "./render/analog-clock";
 import { type ScheduleStatus, describeStatus, nextStatus } from "./schedule-status";
-import { scaleSwapper, withScaleParam } from "./scale-swap";
+import { scaleSwapper, withAgendaModeParam, withScaleParam } from "./scale-swap";
 import { teacherBar } from "./teacher-bar";
 
 const TICK_INTERVAL_MS = 1_000;
@@ -243,6 +244,34 @@ function chosenAgendaSide(mount: Element | null, stored: AgendaSide): AgendaSide
   const query = new URLSearchParams(window.location.search).get("agendaSide");
 
   return resolveOverride(PREFERENCES.agendaSide, [templated, query], stored);
+}
+
+/**
+ * Resolves `agendaMode` (#41) from URL/template ONLY (session-only, never stored in
+ * `PropertiesService`). Defaults fail-closed to `"scrolling"`.
+ */
+function chosenAgendaMode(mount: Element | null): AgendaMode {
+  const templated = mount instanceof HTMLElement ? mount.dataset["agendaMode"] : undefined;
+  const query = new URLSearchParams(window.location.search).get("agendaMode");
+
+  for (const raw of [templated, query]) {
+    if (raw === "day" || raw === "scrolling") return raw;
+  }
+  return "scrolling";
+}
+
+function recordAgendaMode(mount: Element, mode: AgendaMode): void {
+  if (mount instanceof HTMLElement) mount.dataset["agendaMode"] = mode;
+
+  try {
+    window.history.replaceState(
+      window.history.state,
+      "",
+      withAgendaModeParam(window.location.search, mode) + window.location.hash
+    );
+  } catch (error) {
+    console.warn(`agendaMode not written to the URL — ${(error as Error).message}`);
+  }
 }
 
 /**
@@ -486,6 +515,7 @@ function startDisplay(): void {
   const showDurations = chosenDurations(mount, preferences);
   const timeFormat = chosenTimeFormat(mount, preferences.get().timeFormat);
   const agendaSidePreference = chosenAgendaSide(mount, preferences.get().agendaSide);
+  let currentAgendaMode = chosenAgendaMode(mount);
   let currentAgendaSide: ResolvedAgendaSide =
     agendaSidePreference === "left" ? "left" : "right";
   let currentEvents: ClockEventInput[] = [];
@@ -550,7 +580,14 @@ function startDisplay(): void {
    * because `trackBoardLayout` decides that from `#board`'s box and hides the host either way.
    */
   panel = panelHost
-    ? agendaPanel({ events: [], time: loadedAt, showDurations, timeFormat })
+    ? agendaPanel({
+        events: [],
+        time: loadedAt,
+        showDurations,
+        timeFormat,
+        agendaSide: currentAgendaSide,
+        agendaMode: currentAgendaMode,
+      })
     : null;
   if (panel && panelHost) panelHost.append(panel.element);
 
@@ -573,6 +610,7 @@ function startDisplay(): void {
       upcomingAngles
     });
     currentAgendaSide = nextSide;
+    panel?.setAgendaSide(nextSide);
     if (board instanceof HTMLElement && board.dataset["agendaSide"] !== nextSide) {
       board.dataset["agendaSide"] = nextSide;
     }
@@ -710,8 +748,25 @@ function startDisplay(): void {
     swapDial(next);
   }
 
+  function changeAgendaMode(next: AgendaMode): void {
+    if (next === currentAgendaMode) return;
+    currentAgendaMode = next;
+    recordAgendaMode(dial, next);
+    panel?.setAgendaMode(next);
+    lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
+    updateAgendaSide(lastTickAt);
+    clock.setTime(lastTickAt);
+  }
+
   if (barHost) {
-    barHost.append(teacherBar({ scale: currentScale, onScaleChange: changeScale }).element);
+    barHost.append(
+      teacherBar({
+        scale: currentScale,
+        onScaleChange: changeScale,
+        agendaMode: currentAgendaMode,
+        onAgendaModeChange: changeAgendaMode
+      }).element
+    );
   }
 
   if (showingFixture) {

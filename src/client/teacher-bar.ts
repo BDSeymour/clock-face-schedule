@@ -16,7 +16,7 @@
  * HTML rather than SVG, which is why this sits outside `render/`: the bar is chrome around the
  * drawing, not part of it.
  */
-import type { DialScaleId } from "../shared/clock";
+import type { AgendaMode, DialScaleId } from "../shared/clock";
 
 /**
  * The scales the switch offers, in the order it lays them out.
@@ -30,8 +30,14 @@ const SCALE_OPTIONS: readonly { id: DialScaleId; label: string }[] = [
   { id: "1h", label: "1 hour" }
 ];
 
-/** The radio group's name. Shared by both inputs, which is what makes them one control. */
+const AGENDA_MODE_OPTIONS: readonly { id: AgendaMode; label: string }[] = [
+  { id: "scrolling", label: "Upcoming" },
+  { id: "day", label: "Full day" }
+];
+
+/** The radio group names. Shared by each pair, which is what makes each one control. */
 const SCALE_INPUT_NAME = "dial-scale";
+const AGENDA_MODE_INPUT_NAME = "agenda-mode";
 
 export interface TeacherBarParams {
   /** Which scale the dial opened on — the switch shows it rather than deciding it. */
@@ -44,66 +50,120 @@ export interface TeacherBarParams {
    * broken to someone standing at the board.
    */
   onScaleChange(scale: DialScaleId): void;
+  /** Which agenda display mode opened (`"scrolling"` default or `"day"`). Session-only, never persisted. */
+  agendaMode?: AgendaMode;
+  /** Called with the agenda mode a press selected, and never with the one already showing. */
+  onAgendaModeChange?(mode: AgendaMode): void;
 }
 
 export interface TeacherBarHandle {
   element: HTMLElement;
 }
 
-export function teacherBar({ scale, onScaleChange }: TeacherBarParams): TeacherBarHandle {
-  // A `div` with `role="group"`, not a `<nav>`: ADR 0008 says *navigation-bar-style*, which is a
-  // statement about where the bar sits and how it looks, and a `<nav>` publishes a navigation
-  // landmark for a bar that navigates nowhere. Not `role="toolbar"` either — that promises arrow
-  // keys move between the toolbar's items, and here they belong to the radio group inside it.
-  // #47 adding a second control is when `toolbar` starts being the true one.
-  const element = document.createElement("div");
-  element.className = "bar-controls";
-  element.setAttribute("role", "group");
-  element.setAttribute("aria-label", "Display controls");
+interface SegmentedSwitchConfig<T extends string> {
+  groupClass: string;
+  thumbClass: string;
+  optionClass: string;
+  textClass: string;
+  ariaLabel: string;
+  datasetKey: string;
+  inputName: string;
+  options: readonly { id: T; label: string }[];
+  initialValue: T;
+  onChange(value: T): void;
+}
 
+function buildSegmentedSwitch<T extends string>({
+  groupClass,
+  thumbClass,
+  optionClass,
+  textClass,
+  ariaLabel,
+  datasetKey,
+  inputName,
+  options,
+  initialValue,
+  onChange
+}: SegmentedSwitchConfig<T>): HTMLElement {
   const group = document.createElement("div");
-  group.className = "scale-switch";
+  group.className = `segmented-switch ${groupClass}`;
   group.setAttribute("role", "radiogroup");
-  group.setAttribute("aria-label", "Dial scale");
-  // The stylesheet slides the thumb off this, and a spec reads the state off it.
-  group.dataset["scale"] = scale;
+  group.setAttribute("aria-label", ariaLabel);
+  group.dataset[datasetKey] = initialValue;
 
   const thumb = document.createElement("span");
-  thumb.className = "scale-switch-thumb";
-  // The lit segment is already announced by the checked input; the thumb is the same fact, drawn.
+  thumb.className = `segmented-switch-thumb ${thumbClass}`;
   thumb.setAttribute("aria-hidden", "true");
   group.append(thumb);
 
-  for (const option of SCALE_OPTIONS) {
+  for (const option of options) {
     const label = document.createElement("label");
-    label.className = "scale-option";
+    label.className = `segmented-option ${optionClass}`;
 
     // Native radios, not buttons with `role="radio"`: arrow keys, roving focus and the one-checked
-    // invariant all come free, and a re-implementation of them is a place for this to be subtly
-    // wrong on a device nobody tests with a keyboard.
+    // invariant all come free.
     const input = document.createElement("input");
     input.type = "radio";
-    input.name = SCALE_INPUT_NAME;
+    input.name = inputName;
     input.value = option.id;
-    input.checked = option.id === scale;
+    input.checked = option.id === initialValue;
 
     const text = document.createElement("span");
-    text.className = "scale-option-text";
+    text.className = `segmented-option-text ${textClass}`;
     text.textContent = option.label;
 
     input.addEventListener("change", () => {
-      // `change` fires on the input being *selected*; the one being cleared stays quiet. Guarded
-      // anyway, so a caller cannot be handed the scale it is already drawing.
       if (!input.checked) return;
-
-      group.dataset["scale"] = option.id;
-      onScaleChange(option.id);
+      group.dataset[datasetKey] = option.id;
+      onChange(option.id);
     });
 
     label.append(input, text);
     group.append(label);
   }
 
-  element.append(group);
+  return group;
+}
+
+export function teacherBar({
+  scale,
+  onScaleChange,
+  agendaMode = "scrolling",
+  onAgendaModeChange
+}: TeacherBarParams): TeacherBarHandle {
+  // `role="toolbar"` now that ADR 0008's bar carries two controls (the agenda-mode switch and the
+  // dial-scale switch) rather than a single radiogroup.
+  const element = document.createElement("div");
+  element.className = "bar-controls";
+  element.setAttribute("role", "toolbar");
+  element.setAttribute("aria-label", "Display controls");
+
+  const agendaGroup = buildSegmentedSwitch({
+    groupClass: "agenda-mode-switch",
+    thumbClass: "agenda-mode-switch-thumb",
+    optionClass: "agenda-mode-option",
+    textClass: "agenda-mode-option-text",
+    ariaLabel: "Agenda mode",
+    datasetKey: "agendaMode",
+    inputName: AGENDA_MODE_INPUT_NAME,
+    options: AGENDA_MODE_OPTIONS,
+    initialValue: agendaMode,
+    onChange: (next) => onAgendaModeChange?.(next)
+  });
+
+  const scaleGroup = buildSegmentedSwitch({
+    groupClass: "scale-switch",
+    thumbClass: "scale-switch-thumb",
+    optionClass: "scale-option",
+    textClass: "scale-option-text",
+    ariaLabel: "Dial scale",
+    datasetKey: "scale",
+    inputName: SCALE_INPUT_NAME,
+    options: SCALE_OPTIONS,
+    initialValue: scale,
+    onChange: onScaleChange
+  });
+
+  element.append(agendaGroup, scaleGroup);
   return { element };
 }

@@ -10,6 +10,16 @@ export {
   type Point
 } from './agenda-leaders';
 export {
+  eventProgress,
+  findConcurrentGroups,
+  findCurrentEventGap,
+  formatRemainingDuration,
+  type ConcurrentGroup,
+  type EventGap,
+  type EventProgress,
+  type TimestampInput
+} from './agenda-playhead';
+export {
   AGENDA_SIDES,
   AGENDA_SIDE_HYSTERESIS,
   agendaUpcomingMidpointAngles,
@@ -137,6 +147,8 @@ export {
   type DrawingBox
 } from './label-margin';
 export {
+  AGENDA_MODES,
+  EVENT_GAP_CARD_ID,
   PANEL_CARD_FONT_SIZE,
   PANEL_CARD_GAP,
   PANEL_CARD_MAX_TITLE_LINES,
@@ -144,17 +156,21 @@ export {
   PANEL_CARD_STROKE,
   PANEL_MODE_WIDTH,
   PANEL_NARROW_WIDTH_UNITS,
+  PANEL_PROGRESS_BAR_HEIGHT,
+  PANEL_SPINE_GUTTER,
   PANEL_WIDE_MIN_MARGIN_UNITS,
   PANEL_WIDE_WIDTH_UNITS,
   PANEL_WIDTH_UNITS,
   agendaEntries,
   choosePanelMode,
+  eventGapEntry,
   panelAllowed,
   panelFitsBoard,
   planAgendaCards,
   type AgendaCard,
   type AgendaCardPlan,
   type AgendaEntry,
+  type AgendaMode,
   type PanelBoard,
   type PanelMode,
   type PanelModeConfig

@@ -154,7 +154,7 @@ function panelAnchorsKey(anchors: ReadonlyMap<string, AgendaCardAnchor> | null):
   if (!anchors || anchors.size === 0) return "";
   return [...anchors.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([id, box]) => `${id}:${box.x},${box.y},${box.width},${box.height}`)
+    .map(([id, box]) => `${id}:${box.x},${box.y},${box.width},${box.height},${box.panelWidth ?? ""}`)
     .join("\n");
 }
 /** Which calendar minute `time` falls in — the arcs' rebuild granularity now the window rolls. */
@@ -605,8 +605,14 @@ export function analogClock({
       if (edgeX === null || !anchors) return null;
       const card = anchors.get(id);
       if (!card) return null;
+      const offsetX =
+        currentAgendaSide === "right"
+          ? card.x
+          : card.panelWidth !== undefined
+            ? card.panelWidth - (card.x + card.width)
+            : card.x;
       return {
-        x: currentAgendaSide === "right" ? edgeX + card.x : edgeX - card.x,
+        x: currentAgendaSide === "right" ? edgeX + offsetX : edgeX - offsetX,
         y: card.y + card.height / 2,
       };
     };

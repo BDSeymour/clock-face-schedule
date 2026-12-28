@@ -19,18 +19,23 @@
  */
 import {
   type AgendaCard,
+  type AgendaMode,
   type AllDayBandPlan,
   type ClockEventInput,
   type PanelMode,
   type Rect,
+  type ResolvedAgendaSide,
   type TimeFormat,
   ALL_DAY_FONT_SIZE,
+  DURATION_MIN_FONT_SIZE,
   PANEL_CARD_FONT_SIZE,
   PANEL_CARD_GAP,
   PANEL_MODE_WIDTH,
   PANEL_WIDTH_UNITS,
   agendaEntries,
   allDayEntries,
+  eventGapEntry,
+  findConcurrentGroups,
   planAgendaCards,
   planAllDayBand,
   roundCoord,
@@ -47,6 +52,8 @@ import {
 } from "./event-card";
 
 const ID_PREFIX = "agenda-card";
+const SPINE_STROKE_WIDTH = 2.5;
+const SPINE_CORNER_RADIUS = 2;
 
 /** Default narrow column viewBox width, in the dial's own units. */
 export const PANEL_VIEWBOX_WIDTH = PANEL_WIDTH_UNITS;
@@ -65,9 +72,16 @@ export interface AgendaPanelParams {
   timeFormat?: TimeFormat;
   /** Adaptive layout mode (`"wide"` `252u` shared trailing line, or `"narrow"` `183u` separate lines). */
   mode?: PanelMode;
+  /** Resolved dial side for mirroring the G1 concurrency spine toward the clock face (#40). */
+  agendaSide?: ResolvedAgendaSide;
+  /** Display mode (`"scrolling"` upcoming + gap card, or `"day"` whole local day with elapsed dimmed) (#41). */
+  agendaMode?: AgendaMode;
 }
 
-export type AgendaCardAnchor = Rect;
+export interface AgendaCardAnchor extends Rect {
+  /** Active column viewBox width so `analog-clock` resolves mirrored right-edge borders on left side. */
+  panelWidth?: number;
+}
 
 export interface AgendaPanelHandle {
   element: SVGSVGElement;
@@ -76,32 +90,105 @@ export interface AgendaPanelHandle {
   /**
    * Advance the panel's clock.
    *
-   * Rebuilds only when the set of cards actually changes, which is what an event ending looks like
-   * from here.
+   * Rebuilds only when the set of cards or live playhead state actually changes.
    */
   setTime(time: Date): void;
   /** Switch the column's adaptive width and trailing-line layout (`"wide"` 252u vs `"narrow"` 183u). */
   setMode(mode: PanelMode): void;
+  /** Update the clock-facing side (`"right"` or `"left"`) for the G1 concurrency spine (#40). */
+  setAgendaSide(side: ResolvedAgendaSide): void;
+  /** Switch between `"scrolling"` and whole-day `"day"` agenda modes (#41). */
+  setAgendaMode(mode: AgendaMode): void;
   /**
-   * The event ids the column is currently naming (#172).
+   * The event ids the column is currently naming (#172), excluding synthetic gap cards.
    */
   namedIds(): Set<string>;
   /**
-   * Geometry of every visible agenda card in panel viewBox units, keyed by event id (#172).
+   * Geometry of every visible timed agenda card in panel viewBox units, keyed by event id (#172).
    * Single source of truth for cross-SVG agenda leader endpoints (`y + height / 2`, border `x`).
    */
   cardAnchors(): Map<string, AgendaCardAnchor>;
 }
 
 /**
- * Which all-day pills and timed cards are up, cheaply comparable — the rebuild trigger.
+ * Which all-day pills, timed/gap cards, and playhead state are up — the rebuild trigger.
+ * Quantizes `progressRemaining` to 0.5% steps (`Math.round(p * 200)`) so live progress bars
+ * repaint smoothly without rebuilding on idle ticks.
  */
-function cardKey(band: AllDayBandPlan, cards: AgendaCard[]): string {
+function cardKey(
+  band: AllDayBandPlan,
+  cards: AgendaCard[],
+  mode: PanelMode,
+  agendaMode: AgendaMode,
+  agendaSide: ResolvedAgendaSide
+): string {
   const allDayPart = `${band.overflowCount}:${band.pills
     .map((pill) => `${pill.id}:${pill.text}:${pill.width}`)
     .join("|")}`;
-  const cardsPart = cards.map((card) => `${card.id}@${card.y}`).join("\n");
-  return `${allDayPart}\n---\n${cardsPart}`;
+  const cardsPart = cards
+    .map((card) => {
+      const progressStep =
+        card.progressRemaining !== undefined && Number.isFinite(card.progressRemaining)
+          ? Math.round(card.progressRemaining * 200)
+          : "";
+      return [
+        card.id,
+        card.x,
+        card.y,
+        card.width,
+        card.height,
+        card.isActive ? "1" : "0",
+        card.isElapsed ? "1" : "0",
+        card.duration ?? "",
+        card.subtitle ?? "",
+        progressStep,
+      ].join(":");
+    })
+    .join("\n");
+  return `${mode}:${agendaMode}:${agendaSide}\n${allDayPart}\n---\n${cardsPart}`;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function concurrencySpinePath(
+  firstCard: AgendaCard,
+  lastCard: AgendaCard,
+  side: ResolvedAgendaSide,
+  panelWidth: number
+): string {
+  const topY = roundCoord(firstCard.y + RECT_CORNER_RADIUS);
+  const bottomY = roundCoord(lastCard.y + lastCard.height - RECT_CORNER_RADIUS);
+  const r = SPINE_CORNER_RADIUS;
+
+  if (side === "right") {
+    const spineX = 2.5;
+    const tickX = 6.5;
+    return [
+      `M ${tickX} ${topY}`,
+      `L ${spineX + r} ${topY}`,
+      `Q ${spineX} ${topY} ${spineX} ${topY + r}`,
+      `L ${spineX} ${bottomY - r}`,
+      `Q ${spineX} ${bottomY} ${spineX + r} ${bottomY}`,
+      `L ${tickX} ${bottomY}`,
+    ].join(" ");
+  }
+
+  const spineX = roundCoord(panelWidth - 2.5);
+  const tickX = roundCoord(panelWidth - 6.5);
+  return [
+    `M ${tickX} ${topY}`,
+    `L ${spineX - r} ${topY}`,
+    `Q ${spineX} ${topY} ${spineX} ${topY + r}`,
+    `L ${spineX} ${bottomY - r}`,
+    `Q ${spineX} ${bottomY} ${spineX - r} ${bottomY}`,
+    `L ${tickX} ${bottomY}`,
+  ].join(" ");
 }
 
 export function agendaPanel({
@@ -110,8 +197,12 @@ export function agendaPanel({
   showDurations = true,
   timeFormat = "12h",
   mode = "narrow",
+  agendaSide = "right",
+  agendaMode = "scrolling",
 }: AgendaPanelParams): AgendaPanelHandle {
   let currentMode: PanelMode = mode;
+  let currentAgendaSide: ResolvedAgendaSide = agendaSide;
+  let currentAgendaMode: AgendaMode = agendaMode;
   let currentWidth = PANEL_MODE_WIDTH[currentMode];
 
   const element = svg("svg", {
@@ -123,16 +214,17 @@ export function agendaPanel({
 
   const allDayLayer = svg("g", { "data-testid": "agenda-allday-layer" });
   const layer = svg("g", { "data-testid": "agenda-cards-layer" });
-  element.append(allDayLayer, layer);
+  const concurrencyLayer = svg("g", { "data-testid": "agenda-concurrency-layer" });
+  element.append(allDayLayer, layer, concurrencyLayer);
 
   let currentEvents = events;
   let currentTime = time;
   let renderedKey: string | null = null;
-  /** What the column is naming, for the dial's leader/anchor rule (#172). */
+  let previousCardYs = new Map<string, number>();
   let namedIds = new Set<string>();
   let anchors = new Map<string, AgendaCardAnchor>();
 
-  function render(): void {
+  function render(animateAdvance = false): void {
     const allDayStroke = cardStrokeWidth(ALL_DAY_FONT_SIZE);
     const band = planAllDayBand(allDayEntries(currentEvents, currentTime), {
       width: currentWidth,
@@ -141,33 +233,51 @@ export function agendaPanel({
     });
     const topOffset = band.bandHeight > 0 ? roundCoord(band.bandHeight + PANEL_CARD_GAP) : 0;
 
-    const { cards } = planAgendaCards(
-      agendaEntries(currentEvents, currentTime, showDurations, timeFormat),
-      {
-        width: currentWidth,
-        height: Math.max(0, PANEL_VIEWBOX_HEIGHT - topOffset),
-        fontSize: PANEL_CARD_FONT_SIZE,
-        padding: { x: RECT_PADDING_X, y: RECT_PADDING_Y },
-        strokeWidth: cardStrokeWidth(PANEL_CARD_FONT_SIZE),
-        sharedTrailingLine: currentMode === "wide",
-      }
+    const baseEntries = agendaEntries(
+      currentEvents,
+      currentTime,
+      showDurations,
+      timeFormat,
+      currentAgendaMode
     );
+    const gapEntry =
+      currentAgendaMode === "scrolling" ? eventGapEntry(currentEvents, currentTime) : null;
+    const entries = gapEntry ? [gapEntry, ...baseEntries] : baseEntries;
+
+    const { cards } = planAgendaCards(entries, {
+      width: currentWidth,
+      height: Math.max(0, PANEL_VIEWBOX_HEIGHT - topOffset),
+      fontSize: PANEL_CARD_FONT_SIZE,
+      padding: { x: RECT_PADDING_X, y: RECT_PADDING_Y },
+      strokeWidth: cardStrokeWidth(PANEL_CARD_FONT_SIZE),
+      sharedTrailingLine: currentMode === "wide",
+      agendaSide: currentAgendaSide,
+    });
     const shiftedCards =
       topOffset > 0
         ? cards.map((card) => ({ ...card, y: roundCoord(card.y + topOffset) }))
         : cards;
 
+    // Exclude synthetic gap cards from dial leader anchors & label suppression (#40).
+    const timedCards = shiftedCards.filter((card) => !card.isGap);
+
     // Set before the early return, not after it: the ids and anchors are what the column is
     // naming whether or not this call had to repaint, and the dial reads them on its own schedule.
-    namedIds = new Set(shiftedCards.map((card) => card.id));
+    namedIds = new Set(timedCards.map((card) => card.id));
     anchors = new Map(
-      shiftedCards.map((card) => [
+      timedCards.map((card) => [
         card.id,
-        { x: card.x, y: card.y, width: card.width, height: card.height },
+        {
+          x: card.x,
+          y: card.y,
+          width: card.width,
+          height: card.height,
+          panelWidth: currentWidth,
+        },
       ])
     );
 
-    const key = cardKey(band, shiftedCards);
+    const key = cardKey(band, shiftedCards, currentMode, currentAgendaMode, currentAgendaSide);
     if (key === renderedKey) return;
     renderedKey = key;
 
@@ -219,36 +329,117 @@ export function agendaPanel({
       );
     }
 
+    const reducedMotion = prefersReducedMotion();
+    const shouldAnimate =
+      animateAdvance && currentAgendaMode === "scrolling" && !reducedMotion;
+    const animatedWrappers: SVGGElement[] = [];
+
     layer.textContent = "";
-    for (const card of shiftedCards) {
+    if (shiftedCards.length === 0) {
       layer.append(
-        ...eventCardNodes({
-          idPrefix: ID_PREFIX,
-          id: card.id,
-          x: card.x,
-          y: card.y,
-          width: card.width,
-          height: card.height,
-          color: card.color,
-          lines: card.styledLines,
-          fontSize: PANEL_CARD_FONT_SIZE,
+        svg(
+          "text",
+          {
+            "data-testid": "agenda-empty-state",
+            x: roundCoord(currentWidth / 2),
+            y: roundCoord(topOffset + (PANEL_VIEWBOX_HEIGHT - topOffset) / 2),
+            "text-anchor": "middle",
+            "dominant-baseline": "central",
+            "font-size": DURATION_MIN_FONT_SIZE,
+            "font-family": CARD_FONT_STACK,
+            fill: "var(--muted-foreground)",
+          },
+          ["All done for today"]
+        )
+      );
+    } else {
+      for (const card of shiftedCards) {
+        const wrapperAttrs: Record<string, string | number> = {
+          class: "agenda-card-group",
+          "data-testid": card.isGap ? "agenda-card-gap" : `agenda-card-group-${card.id}`,
+        };
+        if (card.isElapsed) {
+          wrapperAttrs["data-elapsed"] = "true";
+          wrapperAttrs["opacity"] = "0.55";
+        }
+
+        const wrapper = svg("g", wrapperAttrs);
+        wrapper.append(
+          ...eventCardNodes({
+            idPrefix: ID_PREFIX,
+            id: card.id,
+            x: card.x,
+            y: card.y,
+            width: card.width,
+            height: card.height,
+            color: card.color,
+            lines: card.styledLines,
+            fontSize: PANEL_CARD_FONT_SIZE,
+            variant: card.isGap ? "gap" : "single",
+            progressRemaining: card.progressRemaining,
+          })
+        );
+
+        if (shouldAnimate && !card.isGap) {
+          const prevY = previousCardYs.get(card.id);
+          const deltaY = prevY !== undefined ? roundCoord(prevY - card.y) : 0;
+          if (deltaY > 0.5) {
+            wrapper.style.transition = "none";
+            wrapper.style.transform = `translateY(${deltaY}px)`;
+            animatedWrappers.push(wrapper);
+          }
+        }
+
+        layer.append(wrapper);
+      }
+    }
+
+    if (animatedWrappers.length > 0 && typeof requestAnimationFrame === "function") {
+      if (typeof animatedWrappers[0].getBoundingClientRect === "function") {
+        void animatedWrappers[0].getBoundingClientRect();
+      }
+      requestAnimationFrame(() => {
+        for (const wrapper of animatedWrappers) {
+          wrapper.style.transition = "";
+          wrapper.style.transform = "translateY(0)";
+        }
+      });
+    }
+
+    concurrencyLayer.textContent = "";
+    const groups = findConcurrentGroups(timedCards);
+    groups.forEach((group, idx) => {
+      const firstCard = timedCards[group.startIndex];
+      const lastCard = timedCards[group.endIndex];
+      concurrencyLayer.append(
+        svg("path", {
+          "data-testid": `agenda-concurrency-spine-${idx}`,
+          d: concurrencySpinePath(firstCard, lastCard, currentAgendaSide, currentWidth),
+          fill: "none",
+          stroke: "var(--muted-foreground)",
+          "stroke-width": SPINE_STROKE_WIDTH,
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
         })
       );
-    }
+    });
+
+    previousCardYs = new Map(timedCards.map((card) => [card.id, card.y]));
   }
 
-  render();
+  render(false);
 
   return {
     element,
     setEvents(next: ClockEventInput[]): void {
       currentEvents = next;
       renderedKey = null;
-      render();
+      previousCardYs.clear();
+      render(false);
     },
     setTime(next: Date): void {
       currentTime = next;
-      render();
+      render(true);
     },
     setMode(next: PanelMode): void {
       if (next === currentMode) return;
@@ -257,7 +448,22 @@ export function agendaPanel({
       element.setAttribute("viewBox", `0 0 ${currentWidth} ${PANEL_VIEWBOX_HEIGHT}`);
       element.setAttribute("width", String(currentWidth));
       renderedKey = null;
-      render();
+      previousCardYs.clear();
+      render(false);
+    },
+    setAgendaSide(next: ResolvedAgendaSide): void {
+      if (next === currentAgendaSide) return;
+      currentAgendaSide = next;
+      renderedKey = null;
+      previousCardYs.clear();
+      render(false);
+    },
+    setAgendaMode(next: AgendaMode): void {
+      if (next === currentAgendaMode) return;
+      currentAgendaMode = next;
+      renderedKey = null;
+      previousCardYs.clear();
+      render(false);
     },
     namedIds(): Set<string> {
       return new Set(namedIds);

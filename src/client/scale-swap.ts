@@ -7,7 +7,7 @@
  * permanently invisible — was in exactly the code that could not be tested, and was found by a
  * reviewer driving the preview rather than by the suite.
  */
-import type { DialScaleId } from "../shared/clock";
+import type { AgendaMode, DialScaleId } from "../shared/clock";
 
 /**
  * How long the switch takes to move and the dial takes to fade, in milliseconds.
@@ -25,6 +25,16 @@ export const SWAPPING_ATTRIBUTE = "data-swapping";
 
 /** The parameter the dial's scale has always been selectable by (#34), and still is. */
 const SCALE_PARAM = "scale";
+const AGENDA_MODE_PARAM = "agendaMode";
+
+function withQueryParam(search: string, param: string, value: string): string {
+  const kept = search
+    .replace(/^\?/, "")
+    .split("&")
+    .filter((pair) => pair !== "" && pair !== param && !pair.startsWith(`${param}=`));
+
+  return `?${[...kept, `${param}=${value}`].join("&")}`;
+}
 
 /**
  * `search` with `?scale=` set to `scale`, and every other parameter's text left alone.
@@ -48,12 +58,11 @@ const SCALE_PARAM = "scale";
  * it reads the first, and leaving a second behind would make the URL say two things.
  */
 export function withScaleParam(search: string, scale: DialScaleId): string {
-  const kept = search
-    .replace(/^\?/, "")
-    .split("&")
-    .filter((pair) => pair !== "" && pair !== SCALE_PARAM && !pair.startsWith(`${SCALE_PARAM}=`));
+  return withQueryParam(search, SCALE_PARAM, scale);
+}
 
-  return `?${[...kept, `${SCALE_PARAM}=${scale}`].join("&")}`;
+export function withAgendaModeParam(search: string, mode: AgendaMode): string {
+  return withQueryParam(search, AGENDA_MODE_PARAM, mode);
 }
 
 export interface ScaleSwapOptions {
