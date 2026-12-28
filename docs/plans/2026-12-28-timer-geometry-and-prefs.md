@@ -1,6 +1,6 @@
 # Plan: timer geometry and display preferences (#46, #42, #48)
 
-**Status:** in progress — tracked in #46
+**Status:** done — shipped in #253
 **Issue:** #46, #42
 **Docs:** [../brainstorms/2026-08-17-class-timer.md](../brainstorms/2026-08-17-class-timer.md), ADR 0003 in `docs/DESIGN.md`
 

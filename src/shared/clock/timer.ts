@@ -224,6 +224,18 @@ function pad2(value: number): string {
   return s.length < 2 ? `0${s}` : s;
 }
 
+function finiteOr(value: number | undefined, fallback: number): number {
+  return Number.isFinite(value) ? (value as number) : fallback;
+}
+
+function splitDuration(totalSeconds: number): { hours: number; minutes: number; seconds: number } {
+  return {
+    hours: Math.floor(totalSeconds / 3600),
+    minutes: Math.floor((totalSeconds % 3600) / 60),
+    seconds: totalSeconds % 60
+  };
+}
+
 /**
  * Duration (in seconds) represented by each concentric band for a timer of `durationSeconds`.
  *
@@ -269,16 +281,9 @@ export function planTimerBands(
   const bandSeconds = timerBandStepSeconds(safeDuration);
   const bandCount = Math.max(1, Math.ceil(safeDuration / bandSeconds));
 
-  const rInner =
-    options?.innerRadius !== undefined && Number.isFinite(options.innerRadius)
-      ? Math.max(0, options.innerRadius)
-      : TIMER_INNER_RADIUS;
-  const rOuter =
-    options?.outerRadius !== undefined && Number.isFinite(options.outerRadius)
-      ? Math.max(rInner, options.outerRadius)
-      : TIMER_OUTER_RADIUS;
-  const requestedGap =
-    options?.gap !== undefined && Number.isFinite(options.gap) ? Math.max(0, options.gap) : 0;
+  const rInner = Math.max(0, finiteOr(options?.innerRadius, TIMER_INNER_RADIUS));
+  const rOuter = Math.max(rInner, finiteOr(options?.outerRadius, TIMER_OUTER_RADIUS));
+  const requestedGap = Math.max(0, finiteOr(options?.gap, 0));
 
   const rInnerSq = rInner * rInner;
   const areaSpan = Math.max(0, rOuter * rOuter - rInnerSq);
@@ -368,10 +373,7 @@ function ceilWholeSeconds(remainingSecs: number): number {
  * rounding fractional seconds upward so `0.2s` renders `00:01` and `0` renders `00:00`.
  */
 export function formatTimerReadout(remainingSecs: number): string {
-  const total = ceilWholeSeconds(remainingSecs);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
+  const { hours, minutes, seconds } = splitDuration(ceilWholeSeconds(remainingSecs));
 
   if (hours > 0) {
     return `${hours}:${pad2(minutes)}:${pad2(seconds)}`;
@@ -388,10 +390,7 @@ export function formatTimerPillReadout(remainingSecs: number): string {
   if (total === 0) return '00:00';
   if (total < 60) return `:${pad2(total)}`;
 
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-
+  const { hours, minutes, seconds } = splitDuration(total);
   if (hours > 0) {
     return `${hours}:${pad2(minutes)}:${pad2(seconds)}`;
   }
