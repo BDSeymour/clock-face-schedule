@@ -25,6 +25,7 @@ import {
   dialScale,
   dialWindow,
   effectiveShowSeconds,
+  formatClockTime,
   formatTimerPillReadout,
   getFetchWindow,
   LABEL_MARGIN_KNEE_UNITS,
@@ -80,6 +81,10 @@ import {
 
 const TICK_INTERVAL_MS = 1_000;
 const POLL_INTERVAL_MS = 5 * 60 * 1_000;
+const ABANDONED_WRITE_NOTICE_MS = 8_000;
+const ABANDONED_WRITE_NOTICE =
+  "Couldn't save setting — display will keep using it until reload";
+const PREFERENCE_PROBE_DEADLINE_MS = 10_000;
 
 /**
  * Events are fetched for the dial's rolling window (#25) and the whole calendar day (#37, for
@@ -356,7 +361,10 @@ function chosenLabelLocus(mount: Element, placement: LabelPlacement): LabelLocus
  * promise that only ever resolves would report a refused write as a stored one — and #84's other
  * remedy, reconciling against the wire `savePreferences` echoes back, needs the truth.
  */
-function displayPreferences(mount: Element): PreferenceStore {
+function displayPreferences(
+  mount: Element,
+  onWriteAbandoned?: (count: number) => void
+): PreferenceStore {
   return preferenceStore({
     wire: readPreferenceWire(mount),
     // The layer beneath the viewer's own, so a reset shows its result without a round trip (#157).
@@ -372,7 +380,8 @@ function displayPreferences(mount: Element): PreferenceStore {
       callServer<string>("resetPreferences", keysWire).catch((error: Error) => {
         console.warn(`preference not reset — ${error.message}`);
         throw error;
-      })
+      }),
+    onWriteAbandoned
   });
 }
 
@@ -527,7 +536,7 @@ function trackBoardLayout(
   return apply;
 }
 
-function startDisplay(): void {
+function startDisplay(): PreferenceStore | null {
   const statusLine = document.querySelector("#status");
   const panelHost = document.querySelector("#panel");
   // The teacher's controls (ADR 0008). Absent only on a jsdom fixture that mounts a bare `#dial`;
@@ -537,7 +546,7 @@ function startDisplay(): void {
   // page always has one and the fallback below is only reached by a jsdom fixture that mounts a bare
   // `#dial`. Falling back to the mount keeps such a page working with no panel, rather than throwing.
   const board = document.querySelector("#board");
-  if (!mount) return;
+  if (!mount) return null;
 
   /**
    * The mount, past the guard above.
@@ -549,7 +558,42 @@ function startDisplay(): void {
    */
   const dial = mount;
 
-  const preferences = displayPreferences(mount);
+  let notices: string[] = [];
+  let baseStatusText: string | null = null;
+  let transientNotice: string | null = null;
+  let transientNoticeTimer: number | null = null;
+
+  function renderStatusLine(): void {
+    if (!statusLine) return;
+    const parts = [...notices];
+    if (baseStatusText !== null) parts.push(baseStatusText);
+    if (transientNotice !== null) parts.push(transientNotice);
+    statusLine.textContent = parts.join(" · ");
+    statusLine.toggleAttribute("hidden", parts.length === 0);
+  }
+
+  function setStatusText(text: string | null): void {
+    baseStatusText = text;
+    renderStatusLine();
+  }
+
+  function showTransientStatusNotice(text: string): void {
+    if (transientNoticeTimer !== null) {
+      window.clearTimeout(transientNoticeTimer);
+      transientNoticeTimer = null;
+    }
+    transientNotice = text;
+    renderStatusLine();
+    transientNoticeTimer = window.setTimeout(() => {
+      transientNoticeTimer = null;
+      transientNotice = null;
+      renderStatusLine();
+    }, ABANDONED_WRITE_NOTICE_MS);
+  }
+
+  const preferences = displayPreferences(mount, () =>
+    showTransientStatusNotice(ABANDONED_WRITE_NOTICE)
+  );
   /**
    * The scale the switch is showing, which the dial follows rather than leads.
    *
@@ -566,6 +610,12 @@ function startDisplay(): void {
   const showDurations = chosenDurations(mount, preferences);
   const showDigitalTimes = chosenDigitalTimes(mount, preferences.get().showDigitalTimes);
   const timeFormat = chosenTimeFormat(mount, preferences.get().timeFormat);
+  /**
+   * Standing notices, ahead of whatever the schedule has to say. A pinned clock has to announce
+   * itself for the reason demo mode does: a wall showing a time that is not the time is worse than
+   * one showing invented events, and worse still if it looks ordinary.
+   */
+  notices = clockPin ? [describeClockPin(clockPin, new Date(), timeFormat)] : [];
   const agendaSidePreference = chosenAgendaSide(mount, preferences.get().agendaSide);
   let currentAgendaMode = chosenAgendaMode(mount);
   let currentAgendaSide: ResolvedAgendaSide =
@@ -979,20 +1029,6 @@ function startDisplay(): void {
   }, TICK_INTERVAL_MS);
 
   /**
-   * Standing notices, ahead of whatever the schedule has to say. A pinned clock has to announce
-   * itself for the reason demo mode does: a wall showing a time that is not the time is worse than
-   * one showing invented events, and worse still if it looks ordinary.
-   */
-  const notices = clockPin ? [describeClockPin(clockPin, new Date(), timeFormat)] : [];
-
-  function setStatusText(text: string | null): void {
-    if (!statusLine) return;
-    const parts = text === null ? notices : notices.concat([text]);
-    statusLine.textContent = parts.join(" · ");
-    statusLine.toggleAttribute("hidden", parts.length === 0);
-  }
-
-  /**
    * Sample events instead of a calendar, for judging legibility on the display itself.
    *
    * Set by `?demo=1` on the deployed app, and always on in the local preview, which has no server
@@ -1093,7 +1129,7 @@ function startDisplay(): void {
     setStatusText("Sample events — not a real calendar");
     seatFixture(currentScale);
     window.setInterval(() => refreshFixture?.(), POLL_INTERVAL_MS);
-    return;
+    return preferences;
   }
 
   let status: ScheduleStatus = { kind: "loading" };
@@ -1121,6 +1157,7 @@ function startDisplay(): void {
   showStatus();
   void refresh();
   window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
+  return preferences;
 }
 
 // ---------------------------------------------------------------------------
@@ -1170,17 +1207,84 @@ function browserTimeZone(): string {
  * the only check that the generated name is the one `google.script.run` actually resolves. Every
  * other property of these two functions a spec settles; that one it cannot.
  */
-async function checkPreferences(list: Element): Promise<void> {
+function callServerWithDeadline<T>(
+  name: string,
+  deadlineMs: number,
+  ...args: unknown[]
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`timed out after ${deadlineMs} ms — no answer`));
+    }, deadlineMs);
+
+    callServer<T>(name, ...args).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+function formatAbandonedTimestamp(at: Date, timeFormat: TimeFormat): string {
+  return timeFormat === "24h" ? formatClockTime(at, "24h") : at.toLocaleTimeString();
+}
+
+function addPreferenceWritesRow(
+  list: Element,
+  preferences: PreferenceStore | null,
+  timeFormat: TimeFormat,
+  probeFailures: readonly string[]
+): void {
+  const abandonedCount = preferences?.abandonedWriteCount() ?? 0;
+  const lastAbandonedAt = preferences?.lastAbandonedWriteAt() ?? null;
+  const probeNote =
+    probeFailures.length > 0 ? `live probe failed (${probeFailures.join("; ")})` : null;
+
+  if (abandonedCount === 0) {
+    addRow(
+      list,
+      "preference writes",
+      probeNote ? `0 abandoned; ${probeNote}` : "0 abandoned",
+      probeNote ? "fail" : "ok"
+    );
+    return;
+  }
+
+  const when = lastAbandonedAt
+    ? formatAbandonedTimestamp(lastAbandonedAt, timeFormat)
+    : "unknown time";
+  const summary = `${abandonedCount} abandoned (last at ${when})`;
+  addRow(list, "preference writes", probeNote ? `${summary}; ${probeNote}` : summary, "fail");
+}
+
+async function checkPreferences(
+  list: Element,
+  preferences: PreferenceStore | null
+): Promise<void> {
   const dial = document.querySelector("#dial");
   const wire = readPreferenceWire(dial);
 
   if (wire === null) {
     // The attribute is emitted whatever the conditions are, so its absence means templating broke.
     addRow(list, "preferences", "no data-preferences on the mount", "fail");
+    addPreferenceWritesRow(list, preferences, chosenTimeFormat(dial, "12h"), []);
     return;
   }
+  const timeFormat = chosenTimeFormat(dial, decodePreferences(wire).timeFormat);
   addRow(list, "preferences", wire === "" ? "none stored — using defaults" : wire, "ok");
-  addRow(list, "time format", chosenTimeFormat(dial, decodePreferences(wire).timeFormat), "ok");
+  addRow(list, "time format", timeFormat, "ok");
   addRow(list, "agenda side", chosenAgendaSide(dial, decodePreferences(wire).agendaSide), "ok");
   addRow(
     list,
@@ -1215,8 +1319,13 @@ async function checkPreferences(list: Element): Promise<void> {
   }
 
   const templated = encodePreferences(decodePreferences(wire));
+  const probeFailures: string[] = [];
   try {
-    const resolved = await callServer<string>("savePreferences", "");
+    const resolved = await callServerWithDeadline<string>(
+      "savePreferences",
+      PREFERENCE_PROBE_DEADLINE_MS,
+      ""
+    );
     // A mismatch is worth seeing rather than hiding: the page and the store disagreeing means the
     // display is showing something other than what a reload would give it.
     addRow(
@@ -1226,11 +1335,17 @@ async function checkPreferences(list: Element): Promise<void> {
       resolved === templated ? "ok" : "note"
     );
   } catch (error) {
-    addRow(list, "preference store", `unreachable — ${(error as Error).message}`, "fail");
+    const reason = (error as Error).message;
+    probeFailures.push(`savePreferences: ${reason}`);
+    addRow(list, "preference store", `unreachable — ${reason}`, "fail");
   }
 
   try {
-    const resolved = await callServer<string>("resetPreferences", "");
+    const resolved = await callServerWithDeadline<string>(
+      "resetPreferences",
+      PREFERENCE_PROBE_DEADLINE_MS,
+      ""
+    );
     addRow(
       list,
       "preference reset",
@@ -1238,11 +1353,18 @@ async function checkPreferences(list: Element): Promise<void> {
       resolved === templated ? "ok" : "note"
     );
   } catch (error) {
-    addRow(list, "preference reset", `unreachable — ${(error as Error).message}`, "fail");
+    const reason = (error as Error).message;
+    probeFailures.push(`resetPreferences: ${reason}`);
+    addRow(list, "preference reset", `unreachable — ${reason}`, "fail");
   }
+
+  addPreferenceWritesRow(list, preferences, timeFormat, probeFailures);
 }
 
-async function renderDiagnostics(list: Element): Promise<void> {
+async function renderDiagnostics(
+  list: Element,
+  preferences: PreferenceStore | null
+): Promise<void> {
   list.textContent = "";
   const localZone = browserTimeZone();
 
@@ -1325,10 +1447,10 @@ async function renderDiagnostics(list: Element): Promise<void> {
     addRow(list, "calendar", `unavailable — ${(error as Error).message}`, "fail");
   }
 
-  await checkPreferences(list);
+  await checkPreferences(list, preferences);
 }
 
-startDisplay();
+const livePreferences = startDisplay();
 
 const diagnostics = document.querySelector("#bridge-results");
-if (diagnostics) void renderDiagnostics(diagnostics);
+if (diagnostics) void renderDiagnostics(diagnostics, livePreferences);
