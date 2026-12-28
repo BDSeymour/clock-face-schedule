@@ -1,6 +1,6 @@
 # Plan: unified flush-left swatch and dark-mode vivid colour cards
 
-**Status:** in progress — tracked in #176
+**Status:** done — shipped in #239
 **Issue:** #176
 **Docs:** #161 (dark-mode card colour fidelity), #118 (prior inset swatch), #180 (future light-mode combined-list variant), ADR 0009 in `docs/DESIGN.md`
 
