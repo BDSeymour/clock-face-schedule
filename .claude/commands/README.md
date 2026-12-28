@@ -6,10 +6,9 @@ Code from the repo root.
 | Command            | What it does |
 | ------------------ | ------------ |
 | `/implement-issue` | Picks one eligible open GitHub issue and delivers it end-to-end: plan → phased implementation (in an isolated git worktree, where the run created its own branch) → tests → **visual verification** → draft PR → self-review → ready-for-review. Designed to run unattended; safe to invoke manually too. |
-| `/review-issues`   | Grooms the open-issue backlog: analyses blockers, synergies and readiness, writes a dependency analysis to `docs/`, and cross-references + labels issues so `/implement-issue` sequences work sensibly. |
 
-Read `CLAUDE.md` at the repo root before either. It carries the conventions
-these commands assume — in particular that **a claim about the rendered dial is
+Read `CLAUDE.md` at the repo root before running it. It carries the conventions
+this command assumes — in particular that **a claim about the rendered dial is
 not credible until it has been measured or looked at**, which is the single
 lesson this project has re-learned the most.
 
@@ -38,7 +37,7 @@ concluding that an unattended run has misbehaved; it is likelier to be following
 a policy the command file does not carry. The mirror can drift from the live
 Routine and nothing offline can check it, which that file says plainly.
 
-One consequence is worth knowing before reading either command: **a driven run
+One consequence is worth knowing before reading the command: **a driven run
 does not choose its own branch.** It is handed one — `claude/funny-curie-…`,
 `claude/focused-cray-…` — with an instruction not to push anywhere else. Measured
 2026-08-22 over the 54 branches on the remote, excluding `main` and the branch
