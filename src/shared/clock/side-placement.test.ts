@@ -417,6 +417,16 @@ describe('sideCardAngles', () => {
       expect(sectorTarget(180, 350, 297.84)).toBe(LEFT.start);
     });
 
+    it('falls back cleanly to clamped angle when anchorRadius or locusRadius is non-finite or invalid', () => {
+      expect(sectorTarget(60, NaN, CLEAR_LOCUS)).toBe(60);
+      expect(sectorTarget(60, -10, CLEAR_LOCUS)).toBe(60);
+      expect(sectorTarget(60, Infinity, CLEAR_LOCUS)).toBe(60);
+      expect(sectorTarget(60, ANCHOR_RADIUS, 0)).toBe(60);
+      expect(sectorTarget(60, ANCHOR_RADIUS, -400)).toBe(60);
+      expect(sectorTarget(60, ANCHOR_RADIUS, NaN)).toBe(60);
+      expect(sectorTarget(15, -10, CLEAR_LOCUS)).toBe(RIGHT.start);
+    });
+
     it('keeps |card.y - anchor.y| ≈ 0 for uncrowded cards across both sides', () => {
       const anchors = [30, 90, 150, 210, 270, 330];
       const angles = sideCardAngles(

@@ -515,7 +515,8 @@ export function analogClock({
       const fullDurationDegrees = event.durationMinutes * (360 / scale.periodMinutes);
       const isOverflow =
         layout.fit.didOverflow &&
-        (arcSpan >= EMOJI_MIN_SPAN_DEGREES || fullDurationDegrees < EMOJI_MIN_SPAN_DEGREES);
+        (arcSpan >= EMOJI_MIN_SPAN_DEGREES ||
+          (fullDurationDegrees > 0 && fullDurationDegrees < EMOJI_MIN_SPAN_DEGREES));
 
       arcsLayer.append(
         eventArc({

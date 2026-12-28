@@ -1,6 +1,6 @@
 # Plan: short sliver label promotion (#146) and horizontal-connector targeting
 
-**Status:** in progress — tracked in #146
+**Status:** done — shipped in #243
 **Issue:** #146
 **Docs:** `docs/plans/2026-12-27-promote-side-placement.md`, `docs/brainstorms/2026-08-21-label-placement-fork.md`, ADR 0009 in `docs/DESIGN.md`
 

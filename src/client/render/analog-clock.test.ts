@@ -454,9 +454,7 @@ describe("analogClock", () => {
       expect(element.querySelector('[data-testid="event-title-a"]')).not.toBeNull();
     });
 
-    it("promotes a truly short overflowing sliver (< EMOJI_MIN_SPAN_DEGREES) on both 12h and 1h scales (#146)", () => {
-      // 10 min on 12h = 5° (< 10° / < 15°), widened to 7.5°; 6 min = 3°. Both are promoted and
-      // suppress any on-arc title so short events are never anonymous colour slivers.
+    it("promotes a truly short overflowing sliver (< EMOJI_MIN_SPAN_DEGREES = 10°) on both 12h and 1h scales (#146)", () => {
       const twelveHour = build([
         input("short12", 8, 8 + 10 / 60, { title: "📚 Reading" }),
         input("tiny12", 2, 2.1, { title: LONG_TITLE }),
@@ -471,7 +469,6 @@ describe("analogClock", () => {
           .join(" ")
       ).toContain("Reading");
 
-      // 1 min on 1h = 6° (< 10° / < 15°), widened to 7.5° — also promoted on the 1-hour dial.
       const oneHour = build([input("short1h", 4 + 31 / 60, 4 + 32 / 60, { title: "🟠 Bell" })], {
         scale: "1h",
       });
@@ -479,23 +476,44 @@ describe("analogClock", () => {
       expect(oneHour.element.querySelector('[data-testid="event-title-short1h"]')).toBeNull();
     });
 
-    it("does not promote a longer event merely clipped to a sliver at the window edge (#146)", () => {
-      // 60 min event (30° full duration >= 10°) clipped to 10 min (5°, widened to 7.5°) at the
-      // rolling window's leading and trailing edges on 12h: must NOT flicker into a floating label.
+    it("does not promote a longer event (including exact 10° EMOJI_MIN_SPAN_DEGREES boundary) clipped to a sliver at the window edge (#146)", () => {
       const twelveHour = build([
         input("leading12", 0 + 10 / 60, 1 + 10 / 60, { title: LONG_TITLE }),
         input("trailing12", 11 + 50 / 60, 12 + 50 / 60, { title: LONG_TITLE }),
+        // Exact boundary: 20 min = 10° === EMOJI_MIN_SPAN_DEGREES, clipped to 5 min (7.5° drawn).
+        input("boundary12", 0 + 45 / 60, 1 + 5 / 60, { title: LONG_TITLE }),
       ]);
       expect(twelveHour.element.querySelector('[data-testid="floating-label-leading12"]')).toBeNull();
       expect(twelveHour.element.querySelector('[data-testid="floating-label-trailing12"]')).toBeNull();
+      expect(twelveHour.element.querySelector('[data-testid="floating-label-boundary12"]')).toBeNull();
 
-      // 10 min event (60° full duration >= 10°) clipped to 1 min (6°, widened to 7.5°) at the 1h
-      // rolling window edge ([03:55, 04:50)): also stays unpromoted.
       const oneHour = build(
-        [input("leading1h", 3 + 46 / 60, 3 + 56 / 60, { title: LONG_TITLE })],
+        [
+          input("leading1h", 3 + 46 / 60, 3 + 56 / 60, { title: LONG_TITLE }),
+          // Exact boundary: 100 s = 10° === EMOJI_MIN_SPAN_DEGREES on 1h, clipped to 1 min (7.5° drawn).
+          {
+            ...input("boundary1h", 3.9, 3.95, { title: LONG_TITLE }),
+            startDate: new Date(2026, 7, 15, 3, 54, 20).toISOString(),
+            endDate: new Date(2026, 7, 15, 3, 56, 0).toISOString(),
+          },
+        ],
         { scale: "1h" }
       );
       expect(oneHour.element.querySelector('[data-testid="floating-label-leading1h"]')).toBeNull();
+      expect(oneHour.element.querySelector('[data-testid="floating-label-boundary1h"]')).toBeNull();
+    });
+
+    it("does not promote a zero- or negative-duration sliver (#146)", () => {
+      const zero = input("zero", 2, 2, { title: LONG_TITLE });
+      const negative = {
+        ...input("neg", 2, 2.5, { title: LONG_TITLE }),
+        startDate: new Date(2026, 7, 15, 2, 30, 0).toISOString(),
+        endDate: new Date(2026, 7, 15, 2, 10, 0).toISOString(),
+      };
+      const { element } = build([zero, negative]);
+
+      expect(element.querySelector('[data-testid="floating-label-zero"]')).toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-neg"]')).toBeNull();
     });
 
     it("orders labels clockwise regardless of input order", () => {
@@ -1985,8 +2003,6 @@ describe("analogClock's side placement default (#138)", () => {
 
     const rawClear = measure(345.0, "clear");
     const stableClear = measure(SIXTEEN_NINE, "clear");
-    // Notice-on inflation at raw 345.0u still inflates card width above notice-free 244.1u,
-    // while horizontal targeting pulls upper/lower cards inside the vertical viewBox on both.
     expect(rawClear.maxWidth).toBeGreaterThan(400);
     expect(rawClear.maxWidth).toBeGreaterThan(stableClear.maxWidth);
     expect(rawClear.maxVerticalReach).toBeLessThan(55);
@@ -1996,7 +2012,6 @@ describe("analogClock's side placement default (#138)", () => {
     expect(stableClear.maxWidth).toBeLessThan(400);
   });
 
-  /** Decision #4: horizontal-connector targeting draws horizontal connectors on uncrowded arcs. */
   it("targets horizontal connectors (y1 ≈ y2) for uncrowded side cards on 16:9", () => {
     const { element } = build(
       [

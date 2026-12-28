@@ -67,7 +67,14 @@ export function sectorTarget(
   const normalised = normalise(angle);
 
   let ideal = normalised;
-  if (anchorRadius !== undefined && locusRadius !== undefined && locusRadius > 0) {
+  if (
+    anchorRadius !== undefined &&
+    Number.isFinite(anchorRadius) &&
+    anchorRadius >= 0 &&
+    locusRadius !== undefined &&
+    Number.isFinite(locusRadius) &&
+    locusRadius > 0
+  ) {
     const cosTarget = Math.min(
       Math.max((anchorRadius / locusRadius) * Math.cos((normalised * Math.PI) / 180), -1),
       1
