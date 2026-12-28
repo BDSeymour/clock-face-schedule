@@ -20,6 +20,8 @@ import {
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
   PANEL_RESERVE_UNITS,
+  SWATCH_GAP,
+  SWATCH_WIDTH,
   computeArcTitleLayout,
   labelMarginUnits,
   panelFitsBoard,
@@ -30,6 +32,7 @@ import {
   agendaPanel,
 } from "./agenda-panel";
 import { ARC_BAND_RATIO, DIAL_VIEWBOX_SIZE, EDGE_MARGIN } from "./analog-clock";
+import { ARC_FILL_OPACITY, BAND_BACKGROUND, arcFillColor, arcOutlineColor } from "./event-arc";
 import { RECT_PADDING_X, RECT_PADDING_Y, cardStrokeWidth } from "./event-card";
 
 const NOW = new Date(2026, 7, 22, 9, 0, 0);
@@ -412,5 +415,32 @@ describe("agendaPanel", () => {
 
     panel.setTime(new Date(NOW.getTime() + 1_000));
     expect(panel.element.querySelector('[data-testid="agenda-card-rect-a"]')).toBe(first);
+  });
+
+  it("renders cards on the dark-mode flush-left swatch surface with left-aligned text (#176, #161)", () => {
+    const { element } = agendaPanel({
+      events: [event("dark", "\u26AB Assembly", 0, 45)],
+      time: NOW,
+    });
+    const base = element.querySelector('[data-testid="agenda-card-rect-dark"]');
+    const wash = element.querySelector('[data-testid="agenda-card-wash-dark"]');
+    const swatch = element.querySelector('[data-testid="agenda-card-swatch-dark"]');
+    const seam = element.querySelector('[data-testid="agenda-card-swatch-seam-dark"]');
+    const border = element.querySelector('[data-testid="agenda-card-border-dark"]');
+    const text = element.querySelector('[data-testid="agenda-card-text-dark-0"]');
+
+    expect(base?.getAttribute("fill")).toBe(BAND_BACKGROUND);
+    expect(wash?.getAttribute("fill")).toBe(arcFillColor("#1F2937"));
+    expect(Number(wash?.getAttribute("fill-opacity"))).toBe(ARC_FILL_OPACITY);
+    expect(swatch?.tagName.toLowerCase()).toBe("path");
+    expect(swatch?.getAttribute("fill")).toBe(arcOutlineColor("#1F2937"));
+    expect(seam?.tagName.toLowerCase()).toBe("line");
+    expect(border?.getAttribute("stroke")).toBe(arcOutlineColor("#1F2937"));
+    expect(Number(border?.getAttribute("stroke-opacity"))).toBe(1);
+    expect(text?.getAttribute("text-anchor")).toBe("start");
+    expect(Number(text?.getAttribute("x"))).toBeCloseTo(
+      Number(base?.getAttribute("x")) + SWATCH_WIDTH + SWATCH_GAP,
+      4
+    );
   });
 });

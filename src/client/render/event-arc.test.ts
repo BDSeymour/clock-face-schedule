@@ -16,7 +16,14 @@ import {
   polarToCartesian,
 } from "../../shared/clock";
 import { ARC_BAND_RATIO, RING_GAP_MIN, RING_GAP_RATIO } from "./analog-clock";
-import { BAND_BACKGROUND, arcEdgeStrokeWidth, arcFillColor, eventArc } from "./event-arc";
+import {
+  ARC_FILL_OPACITY,
+  BAND_BACKGROUND,
+  arcEdgeStrokeWidth,
+  arcFillColor,
+  arcOutlineColor,
+  eventArc,
+} from "./event-arc";
 
 const CX = 300;
 const CY = 300;
@@ -1844,5 +1851,34 @@ describe("eventArc while the event is draining", () => {
       node.getAttribute("id")
     );
     expect(ids).toEqual(["arc-fade-e1-end", "arc-fade-e1-drain"]);
+  });
+});
+
+describe("shared arc colour exports (#176, #161)", () => {
+  it("exports ARC_FILL_OPACITY matching rendered live arc fill-opacity", () => {
+    const path = render().querySelector('[data-testid="event-arc-e1"]');
+    expect(ARC_FILL_OPACITY).toBe(0.85);
+    expect(Number(path?.getAttribute("fill-opacity"))).toBe(ARC_FILL_OPACITY);
+  });
+
+  it.each([
+    ["⚫ gray-800", "#1F2937", "#747b83"],
+    ["🟤 amber-800", "#92400E", "#aa6b44"],
+    ["🟢 green-500", "#22C55E", "#22C55E"],
+    ["⚪ gray-100", "#F3F4F6", "#F3F4F6"],
+  ])("exports arcOutlineColor(%s) matching elapsed outline at >= 4.5:1 against BAND_BACKGROUND", (_label, color, expected) => {
+    const elapsed = eventArc({
+      event: makeEvent({ color }),
+      cx: CX,
+      cy: CY,
+      innerRadius: INNER,
+      outerRadius: OUTER,
+      isElapsed: true,
+    });
+    const stroke = elapsed.querySelector('[data-testid="event-arc-outline-e1"]')?.getAttribute("stroke");
+
+    expect(arcOutlineColor(color)).toBe(expected);
+    expect(stroke).toBe(arcOutlineColor(color));
+    expect(contrastRatio(arcOutlineColor(color), BAND_BACKGROUND)!).toBeGreaterThanOrEqual(4.5);
   });
 });

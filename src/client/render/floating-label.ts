@@ -118,9 +118,8 @@ export interface FloatingLabelParams {
   /** Radius of the circle the label centre sits on, before the vertical clamp. */
   labelRadius: number;
   /**
-   * Event colour, washed over the card and used for the border, and — floored by `connectorColor`
-   * — for the connector. The card's two uses keep the authored value: they sit on the light
-   * `--card-foreground` field rather than on the page, so the floor the page needs does not apply.
+   * Event colour, mapped onto the card's dark arc-matched surface (`eventCardNodes`) and — floored
+   * by `connectorColor` — for the connector.
    */
   color: string;
   cx: number;
@@ -213,8 +212,9 @@ export function floatingLabelGeometry({
   // about the card's contents.
   //
   // The exception is the empty chip `clamp-label.ts` already documents: where the budget floors to
-  // zero characters the card is its padding alone, which the reserve makes 24 units rather than 12,
-  // both past a `maxWidth` of 12 or less. Only reachable at dial sizes and allowances no board has.
+  // zero characters the card is its horizontal overhead alone, which the reserve makes 18 units
+  // rather than 12, both past a `maxWidth` of 12 or less. Only reachable at dial sizes and
+  // allowances no board has.
   //
   // A taller card passes closer to the face from the side, so the clearance has to be taken against
   // a height the card will not exceed. Taking it against the tallest the card *may* become is the

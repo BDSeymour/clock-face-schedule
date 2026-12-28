@@ -363,13 +363,11 @@ export function planAgendaCards(
 
   for (const entry of entries) {
     /**
-     * The swatch's reserve comes out of the *text*, not the card (#160).
+     * The flush-left swatch's extra reserve comes out of the *text*, not the card (#160, #176).
      *
-     * `eventCardNodes` draws the patch unconditionally and `cardSwatchLayout` is explicit that it is
-     * only clear of the text if the caller sized the card with `SWATCH_RESERVE` included — otherwise
-     * "a line's ink [sits] 2 units over the patch and hard against the far border". `floatingLabel`
-     * keeps the contract by fitting to `maxWidth − reserve` and adding it back to the card; here the
-     * card's width is the column's and cannot grow, so only the subtraction applies.
+     * `fitLabelToWidth` already charges `2 × padding.x = 12u`; subtracting `SWATCH_RESERVE` (6u)
+     * brings total horizontal overhead to 18u (6u swatch + 6u gap + 6u right padding) so left-aligned
+     * text stays clear of the swatch and keeps its trailing padding.
      */
     const fit = fitLabelToWidth(
       entry.title,
