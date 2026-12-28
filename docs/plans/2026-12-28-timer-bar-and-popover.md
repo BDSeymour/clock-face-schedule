@@ -1,6 +1,6 @@
 # Top-Bar Timer Pill, Setup Popover, and Clear Confirmation Dialog (Wave 1)
 
-**Status:** in progress — tracked in #47
+**Status:** done — shipped in #254
 **Issue:** #47, #48
 **Docs:** ADR 0008 (teacher bar), ADR 0009 (bar height allocation), `docs/brainstorms/2026-08-17-class-timer.md`
 
