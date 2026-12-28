@@ -226,3 +226,76 @@ export function checkPlans(plans) {
     .map((plan) => ({ name: plan.name, problems: checkPlan(plan) }))
     .filter((result) => result.problems.length > 0);
 }
+
+/**
+ * The three states a brainstorm may open with once it lands in `docs/archive/brainstorms/`.
+ * An archived document is past work: whatever it proposed is resolved, promoted, or replaced,
+ * and the status is what tells a cold reader which of those happened.
+ */
+export const ARCHIVED_BRAINSTORM_STATES = ["archived", "retired", "superseded"];
+
+/**
+ * A plan in `docs/archive/plans/` on top of everything `checkPlan` requires. Archiving is the
+ * claim that the work is settled, so a status that still says `in progress` is the plan
+ * contradicting its own address — the fix is to stay in `docs/plans/` until it is `done` or
+ * `superseded`.
+ */
+export function checkArchivedPlan({ name, markdown }) {
+  const problems = checkPlan({ name, markdown });
+
+  const status = readStatus(markdown);
+  if (readState(status) === "in progress") {
+    problems.push(
+      "is still `in progress`, so it may not be archived in `docs/archive/plans/`. " +
+        "Keep active plans in `docs/plans/` until `done` or `superseded`.",
+    );
+  }
+
+  return problems;
+}
+
+export function checkArchivedPlans(plans) {
+  return plans
+    .map((plan) => ({ name: plan.name, problems: checkArchivedPlan(plan) }))
+    .filter((result) => result.problems.length > 0);
+}
+
+/**
+ * The opening line of a brainstorm in `docs/archive/brainstorms/`. Unlike plans, an archived
+ * brainstorm owes no `**Issue:**` or `**Docs:**` header — the archive is where finished
+ * documents go — but it must say which of the three settled states it reached, because a
+ * brainstorm left reading `open` in the archive is exactly the stale claim this repo keeps
+ * tripping over. `readStatus` already drops fenced and commented examples, so a document that
+ * quotes this rule in a fence cannot satisfy it with the example.
+ */
+export function checkArchivedBrainstorm({ name, markdown }) {
+  const status = readStatus(markdown);
+
+  if (status === null) {
+    return [
+      "carries no `**Status:**` header — archived brainstorms in `docs/archive/brainstorms/` " +
+        "must open with `archived`, `retired`, or `superseded`.",
+    ];
+  }
+
+  const normalised = normalise(status);
+  const opensWith = ARCHIVED_BRAINSTORM_STATES.some((state) =>
+    new RegExp(`^${state}(?![a-z])`).test(normalised),
+  );
+
+  if (!opensWith) {
+    const known = ARCHIVED_BRAINSTORM_STATES.map((state) => `\`${state}\``).join(", ");
+    return [
+      `is \`${status}\`, which is not an archived state. An archived brainstorm must open with ` +
+        `one of ${known}.`,
+    ];
+  }
+
+  return [];
+}
+
+export function checkArchivedBrainstorms(docs) {
+  return docs
+    .map((doc) => ({ name: doc.name, problems: checkArchivedBrainstorm(doc) }))
+    .filter((result) => result.problems.length > 0);
+}
