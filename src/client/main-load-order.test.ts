@@ -223,8 +223,7 @@ describe("main.ts's load path", () => {
 
   it.each([
     ["the tick", /window\.setInterval\(\(\) => \{[\s\S]*?\n\s*\}, TICK_INTERVAL_MS\)/],
-    ["the fixture refresher", /setEvents:\s*\(events\) => \{[\s\S]*?\n\s*\}/],
-    ["the calendar poll", /const events = await fetchWindow\(\);[\s\S]*?clock\.setEvents\(events\);/]
+    ["applyEvents", /function applyEvents\([\s\S]*?\n\s*\}/]
   ])("updates the panel before the dial in %s", (_seam, pattern) => {
     const [seam] = sourceSays(pattern, "that seam no longer looks like this");
     const panelAt = (seam as string).search(/panel\?\.set(Time|Events)\(/);
@@ -233,6 +232,20 @@ describe("main.ts's load path", () => {
     expect(panelAt).toBeGreaterThanOrEqual(0);
     expect(clockAt).toBeGreaterThanOrEqual(0);
     expect(panelAt).toBeLessThan(clockAt);
+  });
+
+  it("routes both the fixture refresher and calendar poll through applyEvents", () => {
+    const [refresher] = sourceSays(
+      /setEvents:\s*\(events\)\s*=>\s*applyEvents\([^\n]+\)/,
+      "`fixtureRefresher` no longer routes `setEvents` through `applyEvents`"
+    );
+    const [poll] = sourceSays(
+      /const events = await fetchWindow\(\);[\s\S]*?applyEvents\(events,\s*at\);/,
+      "calendar poll no longer routes through `applyEvents`"
+    );
+
+    expect(refresher).toBeDefined();
+    expect(poll).toBeDefined();
   });
 
   it("compensates for a visible #status row before computing the label margin (#138 Q1.4)", () => {
@@ -327,9 +340,9 @@ describe("main.ts's load path", () => {
     );
     expect(tickSeam).toMatch(/updateAgendaSide\(/);
     const [scaleSeam] = sourceSays(
-      /function drawScale\([\s\S]*?\n\s*\}/,
+      /function drawScale\([\s\S]*?\n  \}/,
       "`drawScale` no longer matches"
     );
-    expect(scaleSeam).toMatch(/updateAgendaSide\(/);
+    expect(scaleSeam).toMatch(/else updateAgendaSide\(/);
   });
 });

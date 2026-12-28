@@ -28,6 +28,7 @@ import {
   labelMarginUnits,
   noticeFreeDialBox,
   panelAllowed,
+  panelNamedKey,
 } from "../shared/clock";
 import {
   PREFERENCES,
@@ -557,6 +558,15 @@ function startDisplay(): void {
     }
   }
 
+  function applyEvents(events: ClockEventInput[], at: Date): void {
+    currentEvents = events;
+    // Panel first, for the reason the tick is: the dial's suppression pass reads the column (#172).
+    panel?.setEvents(events);
+    clock.setEvents(events);
+    lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
+    updateAgendaSide(at);
+  }
+
   // After the append, so the box being measured is the one the drawing is laid out in.
   trackBoardLayout(board ?? mount, mount, panelHost, statusLine, clock, panel, () => {
     updateAgendaSide(lastTickAt);
@@ -581,7 +591,7 @@ function startDisplay(): void {
     panel?.setTime(at);
     clock.setTime(at);
     const minuteNow = Math.floor(at.getTime() / 60_000);
-    const namesNow = panel ? Array.from(panel.namedIds()).join("\n") : "";
+    const namesNow = panel ? panelNamedKey(panel.namedIds()) : "";
     if (minuteNow !== lastAgendaMinute || namesNow !== lastAgendaNamesKey) {
       lastAgendaMinute = minuteNow;
       lastAgendaNamesKey = namesNow;
@@ -636,14 +646,7 @@ function startDisplay(): void {
       pin: clockPin,
       loadedAt,
       now,
-      // Panel first, for the reason the tick is: the dial's suppression pass reads the column.
-      setEvents: (events) => {
-        currentEvents = events;
-        panel?.setEvents(events);
-        clock.setEvents(events);
-        lastAgendaNamesKey = panel ? Array.from(panel.namedIds()).join("\n") : "";
-        updateAgendaSide(lastTickAt);
-      }
+      setEvents: (events) => applyEvents(events, lastTickAt)
     });
     refreshFixture();
   }
@@ -655,7 +658,7 @@ function startDisplay(): void {
   function drawScale(next: DialScaleId): void {
     clock.setScale(next);
     if (showingFixture) seatFixture(next);
-    updateAgendaSide(lastTickAt);
+    else updateAgendaSide(lastTickAt);
   }
 
   /** The fade, and the clearing of it on every path out — `scale-swap.ts` owns both. */
@@ -706,20 +709,10 @@ function startDisplay(): void {
   async function refresh(): Promise<void> {
     try {
       const events = await fetchWindow();
-      // The same set both drawings, so a card and an arc can never name different events. The dial
-      // narrows it to the rolling window itself; the panel keeps the whole fetch, which is what #37
-      // widened the request for.
-      //
-      // Panel first, for the reason the tick is: the dial's suppression pass reads the column, so a
-      // dial rebuilt before it would drop labels against the *previous* fetch's card set (#172).
-      currentEvents = events;
-      panel?.setEvents(events);
-      clock.setEvents(events);
       const at = now();
       lastTickAt = at;
       lastAgendaMinute = Math.floor(at.getTime() / 60_000);
-      lastAgendaNamesKey = panel ? Array.from(panel.namedIds()).join("\n") : "";
-      updateAgendaSide(at);
+      applyEvents(events, at);
       status = nextStatus(status, { ok: true, at });
     } catch (error) {
       // Deliberately does not touch the dial: whatever it is showing stays up, marked old.

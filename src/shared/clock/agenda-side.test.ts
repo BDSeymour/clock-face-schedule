@@ -183,4 +183,46 @@ describe("agendaUpcomingMidpointAngles", () => {
 
     expect(angles).toEqual([120, 300]);
   });
+
+  it("maps an event crossing 12:00 (11:30–12:30) to 0° in the right semicircle", () => {
+    const now = new Date(2026, 0, 12, 11, 0, 0, 0);
+    const scale = dialScale("12h");
+    const periodStart = dialOrigin(now, scale);
+    const { windowStart, windowEnd } = dialWindow(now, scale);
+
+    const crossing = event(
+      "noon",
+      new Date(2026, 0, 12, 11, 30).toISOString(),
+      new Date(2026, 0, 12, 12, 30).toISOString()
+    );
+    const angles = agendaUpcomingMidpointAngles(
+      [crossing],
+      now,
+      new Set(["noon"]),
+      periodStart,
+      scale.periodMinutes,
+      windowStart,
+      windowEnd
+    );
+
+    expect(angles).toEqual([0]);
+    expect(chooseAgendaSide({ preference: "auto", currentSide: "left", upcomingAngles: angles })).toBe("left");
+    expect(chooseAgendaSide({ preference: "auto", currentSide: "right", upcomingAngles: angles })).toBe("right");
+  });
+
+  it("returns empty for non-positive periodMinutes and skips invalid dates", () => {
+    const now = new Date(2026, 0, 12, 9, 0, 0, 0);
+    const scale = dialScale("12h");
+    const periodStart = dialOrigin(now, scale);
+    const visibleIds = new Set(["bad", "good"]);
+    const events: ClockEventInput[] = [
+      event("bad", "not-a-date", new Date(2026, 0, 12, 10, 0).toISOString()),
+      event("good", new Date(2026, 0, 12, 9, 30).toISOString(), new Date(2026, 0, 12, 10, 30).toISOString())
+    ];
+
+    expect(agendaUpcomingMidpointAngles(events, now, visibleIds, periodStart, 0)).toEqual([]);
+    expect(agendaUpcomingMidpointAngles(events, now, visibleIds, periodStart, -60)).toEqual([]);
+    expect(agendaUpcomingMidpointAngles(events, now, visibleIds, periodStart, Number.NaN)).toEqual([]);
+    expect(agendaUpcomingMidpointAngles(events, now, visibleIds, periodStart, scale.periodMinutes)).toEqual([300]);
+  });
 });

@@ -28,13 +28,7 @@ export interface ChooseAgendaSideParams {
   upcomingAngles: readonly number[];
 }
 
-/**
- * Choose which side of the dial (`'right'` or `'left'`) the agenda panel occupies.
- *
- * Explicit `'right'` and `'left'` preferences always win. In `'auto'` mode, midpoint bearings
- * are normalised into `[0°, 180°)` (right) and `[180°, 360°)` (left), flipping from `currentSide`
- * (default `'right'`) only when `oppositeCount - currentCount >= AGENDA_SIDE_HYSTERESIS`.
- */
+/** Choose which side of the dial (`'right'` or `'left'`) the agenda panel occupies. */
 export function chooseAgendaSide({
   preference,
   currentSide = 'right',
@@ -76,7 +70,11 @@ export function agendaUpcomingMidpointAngles(
   windowStart?: Date,
   windowEnd?: Date
 ): number[] {
+  if (!Number.isFinite(periodMinutes) || !(periodMinutes > 0)) return [];
+
   const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs) || !Number.isFinite(periodStart.getTime())) return [];
+
   const upcomingVisible = events.filter(
     (event) =>
       !event.isAllDay &&
@@ -88,14 +86,26 @@ export function agendaUpcomingMidpointAngles(
 
   if (windowStart !== undefined && windowEnd !== undefined) {
     const inWindow = filterEventsForPeriod(upcomingVisible, windowStart, windowEnd);
-    return eventsToClockEvents(inWindow, periodStart, windowStart, windowEnd, periodMinutes).map(
-      (event) => normaliseAngle((event.startAngle + event.endAngle) / 2)
-    );
+    const angles: number[] = [];
+    for (const event of eventsToClockEvents(
+      inWindow,
+      periodStart,
+      windowStart,
+      windowEnd,
+      periodMinutes
+    )) {
+      const mid = (event.startAngle + event.endAngle) / 2;
+      if (Number.isFinite(mid)) angles.push(normaliseAngle(mid));
+    }
+    return angles;
   }
 
-  return upcomingVisible.map((event) => {
+  const angles: number[] = [];
+  for (const event of upcomingVisible) {
     const startAngle = angleForTime(new Date(event.startDate), periodStart, periodMinutes);
     const endAngle = angleForTime(new Date(event.endDate), periodStart, periodMinutes);
-    return normaliseAngle((startAngle + endAngle) / 2);
-  });
+    const mid = (startAngle + endAngle) / 2;
+    if (Number.isFinite(mid)) angles.push(normaliseAngle(mid));
+  }
+  return angles;
 }
