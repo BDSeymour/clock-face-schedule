@@ -23,6 +23,7 @@ import {
   dialWindow,
   getFetchWindow,
   LABEL_MARGIN_KNEE_UNITS,
+  PANEL_BOTTOM_HEIGHT_UNITS,
   PANEL_RESERVE_UNITS,
   choosePanelMode,
   getPeriodBounds,
@@ -459,16 +460,36 @@ function trackBoardLayout(
   const apply = (): void => {
     const layout = resolvePanelLayout(board, panelHost, statusLine);
     const shown = layout !== null;
-    if (panelHost instanceof HTMLElement && layout) {
+    if (board instanceof HTMLElement) {
+      const nextMode = layout?.mode ?? "";
+      if (board.dataset["panelMode"] !== nextMode) {
+        board.dataset["panelMode"] = nextMode;
+      }
+    }
+    if (panelHost instanceof HTMLElement && layout && layout.mode !== "bottom") {
       const nextUnits = String(layout.widthUnits);
       if (panelHost.style.getPropertyValue("--panel-units") !== nextUnits) {
         panelHost.style.setProperty("--panel-units", nextUnits);
       }
     }
     panelHost?.toggleAttribute("hidden", !shown);
-    if (layout) panel?.setMode(layout.mode);
+    if (layout) {
+      let bottomWidthUnits: number | undefined;
+      if (layout.mode === "bottom" && panelHost) {
+        const panelBox = panelHost.getBoundingClientRect();
+        if (panelBox.width > 0 && panelBox.height > 0) {
+          bottomWidthUnits = (panelBox.width / panelBox.height) * PANEL_BOTTOM_HEIGHT_UNITS;
+        }
+      }
+      panel?.setMode(layout.mode, bottomWidthUnits);
+    }
     clock.setLabelMargin(
-      measureLabelMargin(mount, board, statusLine, layout ? layout.widthUnits : null)
+      measureLabelMargin(
+        mount,
+        board,
+        statusLine,
+        layout ? (layout.mode === "bottom" ? 0 : layout.widthUnits) : null
+      )
     );
     onLayoutChange?.();
   };
@@ -621,7 +642,12 @@ function startDisplay(): void {
     if (board instanceof HTMLElement && board.dataset["agendaSide"] !== nextSide) {
       board.dataset["agendaSide"] = nextSide;
     }
-    clock.setAgendaLayout(nextSide, measurePanelEdgeX(dial, panelHost, nextSide));
+    clock.setAgendaLayout(
+      nextSide,
+      board instanceof HTMLElement && board.dataset["panelMode"] === "bottom"
+        ? null
+        : measurePanelEdgeX(dial, panelHost, nextSide)
+    );
   }
 
   function applyEvents(events: ClockEventInput[], at: Date): void {
@@ -984,7 +1010,7 @@ async function renderDiagnostics(list: Element): Promise<void> {
       mount,
       board,
       statusLine,
-      layout ? layout.widthUnits : null
+      layout ? (layout.mode === "bottom" ? 0 : layout.widthUnits) : null
     );
     const { width, height } = mount.getBoundingClientRect();
     const activeSide = board.getAttribute("data-agenda-side") ?? "right";

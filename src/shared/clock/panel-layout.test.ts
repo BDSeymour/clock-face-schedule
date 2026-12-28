@@ -3,11 +3,15 @@ import { DURATION_MIN_FONT_SIZE, LINE_HEIGHT_RATIO, labelCardHeight } from './fi
 import {
   AGENDA_MODES,
   EVENT_GAP_CARD_ID,
+  PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS,
+  PANEL_BOTTOM_DEFAULT_WIDTH_UNITS,
+  PANEL_BOTTOM_HEIGHT_UNITS,
   PANEL_CARD_FONT_SIZE,
   PANEL_CARD_GAP,
   PANEL_CARD_MAX_TITLE_LINES,
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
+  PANEL_MODE_WIDTH,
   PANEL_NARROW_WIDTH_UNITS,
   PANEL_PROGRESS_BAR_HEIGHT,
   PANEL_SPINE_GUTTER,
@@ -20,10 +24,18 @@ import {
   eventGapEntry,
   panelAllowed,
   panelFitsBoard,
-  planAgendaCards
+  planAgendaCards,
+  planBottomAllDayBand,
+  planBottomStripCards
 } from './panel-layout';
+import {
+  ALL_DAY_PILL_GAP,
+  ALL_DAY_PILL_HEIGHT,
+  ALL_DAY_PILL_STROKE,
+  type AllDayEntry
+} from './all-day';
 import { SWATCH_RESERVE } from './card-swatch';
-import { LABEL_MARGIN_KNEE_UNITS, PANEL_RESERVE_UNITS } from './label-margin';
+import { LABEL_MARGIN_KNEE_UNITS, PANEL_RESERVE_UNITS, noticeFreeDialBox } from './label-margin';
 import { visualWidth } from './emoji';
 import { CHAR_WIDTH_RATIO, charBudget } from './pack-lines';
 import {
@@ -157,12 +169,13 @@ describe('panelFitsBoard', () => {
   });
 });
 
-describe('choosePanelMode (#174 × #169)', () => {
+describe('choosePanelMode (#174 × #169, #171)', () => {
   /**
    * Exact `#board` aspect thresholds:
    * - Wide (`252u`, shared trailing line): `(600 + 252 + 2 × 145) / 600 = 1.9033...`
    * - Narrow (`183u`, separate lines): `(600 + 183 + 2 × 75.4) / 600 = 1.5563...`
-   * - Below `1.5563`: `null` (hidden)
+   * - Below `1.5563` with positive dimensions: `'bottom'` (`0u` side reserve, Option N2 strip)
+   * - Non-positive dimensions (`width <= 0` or `height <= 0`): `null`
    */
   it.each([
     ['16:9 rendered #board with #bar (aspect 2.1136)', 1762.32, 833.76, 'wide', 252],
@@ -187,13 +200,23 @@ describe('choosePanelMode (#174 × #169)', () => {
     ['4:3 no-bar #board (aspect 1.390)', 912, 656],
     ['1330×1000 no-bar #board', 1184, 854],
     ['square board', 1000, 1000],
-    ['portrait board', 1080, 1920],
-    ['unlaid-out zero board', 0, 0]
-  ])('hides the panel on %s', (_label, width, height) => {
+    ['portrait board', 1080, 1920]
+  ])('selects Option N2 bottom strip on %s', (_label, width, height) => {
+    expect(choosePanelMode({ width, height }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)).toEqual({
+      mode: 'bottom',
+      widthUnits: 0
+    });
+  });
+
+  it.each([
+    ['unlaid-out zero board', 0, 0],
+    ['zero width board', 0, 768],
+    ['negative height board', 1024, -10]
+  ])('returns null on non-positive dimensions (%s)', (_label, width, height) => {
     expect(choosePanelMode({ width, height }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)).toBeNull();
   });
 
-  it('switches cleanly at the exact mathematical wide and narrow boundaries', () => {
+  it('switches cleanly at the exact mathematical wide, narrow, and bottom boundaries', () => {
     const wideNeeded = DIAL_SIZE + PANEL_WIDE_WIDTH_UNITS + 2 * PANEL_WIDE_MIN_MARGIN_UNITS;
     const narrowNeeded = DIAL_SIZE + PANEL_NARROW_WIDTH_UNITS + 2 * LABEL_MARGIN_KNEE_UNITS;
 
@@ -208,7 +231,29 @@ describe('choosePanelMode (#174 × #169)', () => {
     ).toBe('narrow');
     expect(
       choosePanelMode({ width: narrowNeeded - 0.1, height: DIAL_SIZE }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)
-    ).toBeNull();
+    ).toEqual({
+      mode: 'bottom',
+      widthUnits: 0
+    });
+    expect(PANEL_MODE_WIDTH.bottom).toBe(PANEL_BOTTOM_DEFAULT_WIDTH_UNITS);
+  });
+
+  it('remains notice-invariant on 4:3 (1024x768) and 1410x1000 when #status toggles', () => {
+    // 1024x768 (#board without notice = 911.872 x 592.896, aspect 1.538 -> bottom).
+    // Even if a visible #status row shrinks #board height by 82px (911.872 x 510.896 -> 1.785),
+    // noticeFreeDialBox restores the notice-free height so mode stays 'bottom'.
+    const board43Hidden = { width: 911.872, height: 592.896 };
+    const board43Visible = noticeFreeDialBox({ width: 911.872, height: 510.896 }, 629.96, 711.96);
+    expect(choosePanelMode(board43Hidden, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode).toBe('bottom');
+    expect(choosePanelMode(board43Visible, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode).toBe('bottom');
+
+    // 1410x1000 (#board without notice = 1264 x 772, aspect 1.637 -> narrow).
+    // A visible #status row shrinks #board height (e.g. 1264 x 660 -> aspect 1.915, past wide!).
+    // noticeFreeDialBox restores 772px so mode stays 'narrow'.
+    const board1410Hidden = { width: 1264, height: 772 };
+    const board1410Visible = noticeFreeDialBox({ width: 1264, height: 660 }, 815, 927);
+    expect(choosePanelMode(board1410Hidden, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode).toBe('narrow');
+    expect(choosePanelMode(board1410Visible, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode).toBe('narrow');
   });
 });
 
@@ -940,6 +985,147 @@ describe('planAgendaCards', () => {
     expect(planAgendaCards(entries(3), { width: 0, height: PANEL_HEIGHT })).toEqual({
       cards: [],
       dropped: 3
+    });
+  });
+});
+
+describe('planBottomAllDayBand (#171)', () => {
+  const pill = (id: string, title: string): AllDayEntry => ({ id, title, color: '#a855f7' });
+
+  it('returns an empty band when no all-day events are active', () => {
+    expect(planBottomAllDayBand([])).toEqual({
+      pills: [],
+      overflowCount: 0,
+      overflowBadge: null,
+      bandHeight: 0
+    });
+  });
+
+  it('vertically centers a single compact pill inside the 152x124 prefix slot', () => {
+    const band = planBottomAllDayBand([pill('a1', '🏫 Spirit Day')]);
+    expect(band.pills).toHaveLength(1);
+    expect(band.overflowBadge).toBeNull();
+    expect(band.overflowCount).toBe(0);
+    expect(band.pills[0].text).toBe('🏫 Spirit Day');
+    expect(band.pills[0].width).toBeCloseTo(PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS - ALL_DAY_PILL_STROKE, 4);
+    expect(band.pills[0].height).toBe(ALL_DAY_PILL_HEIGHT);
+    expect(band.pills[0].y).toBeCloseTo((PANEL_BOTTOM_HEIGHT_UNITS - ALL_DAY_PILL_HEIGHT) / 2, 2);
+  });
+
+  it('stacks two pills cleanly without overlapping', () => {
+    const band = planBottomAllDayBand([pill('a1', '🏫 Spirit Day'), pill('a2', '📚 Book Fair')]);
+    expect(band.pills).toHaveLength(2);
+    expect(band.overflowBadge).toBeNull();
+    expect(band.pills[1].y).toBeCloseTo(band.pills[0].y + ALL_DAY_PILL_HEIGHT + ALL_DAY_PILL_GAP, 4);
+  });
+
+  it('collapses 3+ all-day events into 1 pill + +N more overflow badge stacked cleanly', () => {
+    const band = planBottomAllDayBand([
+      pill('a1', '🏫 Spirit Day'),
+      pill('a2', '📚 Book Fair'),
+      pill('a3', '🧪 Science Fair')
+    ]);
+    expect(band.pills).toHaveLength(1);
+    expect(band.overflowCount).toBe(2);
+    expect(band.overflowBadge?.text).toBe('+2 more');
+    expect(band.overflowBadge?.y).toBeCloseTo(band.pills[0].y + ALL_DAY_PILL_HEIGHT + ALL_DAY_PILL_GAP, 4);
+  });
+});
+
+describe('planBottomStripCards (#171)', () => {
+  const sampleTime = formatClockTimeRangeSegments(
+    new Date(2026, 7, 22, 9, 0, 0),
+    new Date(2026, 7, 22, 9, 30, 0),
+    '12h'
+  );
+
+  function entry(overrides: Partial<AgendaEntry> & Pick<AgendaEntry, 'id' | 'title'>): AgendaEntry {
+    return {
+      color: '#3b82f6',
+      timeSegments: sampleTime,
+      startMs: 0,
+      endMs: 100,
+      isActive: false,
+      isElapsed: false,
+      ...overrides
+    };
+  }
+
+  it('orders cards L->R by nearest end time, breaking ties by startMs then id, with Now · Free first', () => {
+    const plan = planBottomStripCards(
+      [
+        entry({ id: 'late-end', title: 'Debrief', startMs: 100, endMs: 400 }),
+        entry({ id: 'tie-b', title: 'Tie B', startMs: 150, endMs: 300 }),
+        entry({ id: 'tie-a', title: 'Tie A', startMs: 150, endMs: 300 }),
+        entry({ id: 'early-start-later-end', title: 'Earlier Start', startMs: 120, endMs: 300 }),
+        entry({
+          id: EVENT_GAP_CARD_ID,
+          title: 'Now \u00b7 Free',
+          subtitle: '15 min until next',
+          timeSegments: [],
+          startMs: 0,
+          endMs: 100,
+          progressRemaining: 0.5,
+          isGap: true
+        })
+      ],
+      { width: 1015, height: PANEL_BOTTOM_HEIGHT_UNITS }
+    );
+
+    expect(plan.cards.map((c) => c.id)).toEqual([
+      EVENT_GAP_CARD_ID,
+      'early-start-later-end',
+      'tie-a',
+      'tie-b',
+      'late-end'
+    ]);
+    for (let i = 1; i < plan.cards.length; i += 1) {
+      expect(plan.cards[i].x).toBeGreaterThan(plan.cards[i - 1].x + plan.cards[i - 1].width);
+    }
+  });
+
+  it('keeps every card border inside [startX, width] × [0, height] and accommodates 4-line + progress cards', () => {
+    const half = PANEL_CARD_STROKE / 2;
+    const startX = PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS + PANEL_CARD_GAP + half;
+    const inputs = [
+      entry({
+        id: 'active',
+        title: 'Parent Teacher Conference Planning Committee',
+        duration: '14m left',
+        isActive: true,
+        progressRemaining: 0.35,
+        startMs: 0,
+        endMs: 60
+      }),
+      entry({ id: 'next', title: 'Assembly', duration: '45 min', startMs: 60, endMs: 120 }),
+      entry({ id: 'third', title: 'Reading and Snacks', duration: '1 hr', startMs: 120, endMs: 180 }),
+      entry({ id: 'fourth', title: 'Aftercare', duration: '1 hr', startMs: 180, endMs: 240 })
+    ];
+
+    const plan = planBottomStripCards(inputs, {
+      width: 1015,
+      height: PANEL_BOTTOM_HEIGHT_UNITS,
+      startX
+    });
+
+    expect(plan.cards).toHaveLength(4);
+    expect(plan.dropped).toBe(0);
+    for (const card of plan.cards) {
+      expect(card.x).toBeGreaterThanOrEqual(startX - 1e-6);
+      expect(card.x + card.width + half).toBeLessThanOrEqual(1015 + 1e-6);
+      expect(card.y - half).toBeGreaterThanOrEqual(0);
+      expect(card.y + card.height + half).toBeLessThanOrEqual(PANEL_BOTTOM_HEIGHT_UNITS + 1e-6);
+    }
+    // Uniform row height aligns bottom progress bars across cards.
+    expect(plan.cards[0].height).toBe(plan.cards[1].height);
+    expect(plan.cards[0].lines.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('returns empty on empty entries or strips too narrow for one card', () => {
+    expect(planBottomStripCards([], { width: 900 })).toEqual({ cards: [], dropped: 0 });
+    expect(planBottomStripCards([entry({ id: 'a', title: 'Yoga' })], { width: 120 })).toEqual({
+      cards: [],
+      dropped: 1
     });
   });
 });
