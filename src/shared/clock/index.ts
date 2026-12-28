@@ -149,6 +149,9 @@ export {
 export {
   AGENDA_MODES,
   EVENT_GAP_CARD_ID,
+  PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS,
+  PANEL_BOTTOM_DEFAULT_WIDTH_UNITS,
+  PANEL_BOTTOM_HEIGHT_UNITS,
   PANEL_CARD_FONT_SIZE,
   PANEL_CARD_GAP,
   PANEL_CARD_MAX_TITLE_LINES,
@@ -167,6 +170,8 @@ export {
   panelAllowed,
   panelFitsBoard,
   planAgendaCards,
+  planBottomAllDayBand,
+  planBottomStripCards,
   type AgendaCard,
   type AgendaCardPlan,
   type AgendaEntry,

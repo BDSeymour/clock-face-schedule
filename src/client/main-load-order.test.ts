@@ -356,7 +356,7 @@ describe("main.ts's load path", () => {
     );
   });
 
-  it("wires timeFormat into agendaPanel and updates --panel-units + panel.setMode in trackBoardLayout (#169, #174)", () => {
+  it("wires timeFormat into agendaPanel, sets data-panel-mode, and updates --panel-units + panel.setMode in trackBoardLayout (#169, #174, #171)", () => {
     const [panelCall] = sourceSays(
       /agendaPanel\(\{[\s\S]*?\}\)/,
       "`agendaPanel` call no longer present in `startDisplay`"
@@ -367,9 +367,18 @@ describe("main.ts's load path", () => {
       /function trackBoardLayout\([\s\S]*?\n\}/,
       "`trackBoardLayout` is no longer a top-level function"
     );
+    expect(trackFn).toMatch(/board\.dataset\["panelMode"\]/);
     expect(trackFn).toMatch(/setProperty\(\s*["']--panel-units["']/);
     expect(trackFn).toMatch(/panel\?\.setMode\(/);
-    expect(trackFn).toMatch(/measureLabelMargin\(\s*mount,\s*board,\s*statusLine,\s*layout\s*\?\s*layout\.widthUnits\s*:\s*null\s*\)/);
+    expect(trackFn).toMatch(
+      /measureLabelMargin\(\s*mount,\s*board,\s*statusLine,\s*layout\s*\?\s*\(layout\.mode === ["']bottom["'] \? 0 : layout\.widthUnits\)\s*:\s*null\s*\)/
+    );
+
+    const [updateSideFn] = sourceSays(
+      /function updateAgendaSide\([\s\S]*?\n  \}/,
+      "`updateAgendaSide` is no longer present in `startDisplay`"
+    );
+    expect(updateSideFn).toMatch(/board\.dataset\["panelMode"\]\s*===\s*["']bottom["']/);
   });
 
   it("keeps timeFormat preference-only with no top-bar toggle (#169)", () => {

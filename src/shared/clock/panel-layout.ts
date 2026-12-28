@@ -16,6 +16,18 @@ import {
   formatRemainingDuration
 } from './agenda-playhead';
 import type { ResolvedAgendaSide } from './agenda-side';
+import {
+  ALL_DAY_FONT_SIZE,
+  ALL_DAY_PILL_GAP,
+  ALL_DAY_PILL_HEIGHT,
+  ALL_DAY_PILL_PADDING,
+  ALL_DAY_PILL_STROKE,
+  type AllDayBandPlan,
+  type AllDayEntry,
+  type AllDayOverflowBadge,
+  type AllDayPill,
+  planAllDayBand
+} from './all-day';
 import { SWATCH_RESERVE } from './card-swatch';
 import { combineTitleWithEmoji, getDayStart, parseEventTitle, roundCoord } from './clock-utils';
 import { formatEventDuration } from './duration';
@@ -61,12 +73,22 @@ export const PANEL_WIDTH_UNITS = PANEL_NARROW_WIDTH_UNITS;
  */
 export const PANEL_WIDE_MIN_MARGIN_UNITS = 145;
 
-export type PanelMode = 'wide' | 'narrow';
+export type PanelMode = 'wide' | 'narrow' | 'bottom';
+
+/** Canonical viewBox height (in dial units) for the Option N2 bottom horizontal strip (#171). */
+export const PANEL_BOTTOM_HEIGHT_UNITS = 124;
+
+/** Default fallback viewBox width (in dial units) when the strip has no measured CSS box yet. */
+export const PANEL_BOTTOM_DEFAULT_WIDTH_UNITS = 840;
+
+/** Width (in viewBox units) of the compact all-day prefix slot on the left of the bottom strip. */
+export const PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS = 152;
 
 /** Canonical column width (in viewBox units) for each adaptive panel mode. */
 export const PANEL_MODE_WIDTH: Record<PanelMode, number> = {
   wide: PANEL_WIDE_WIDTH_UNITS,
-  narrow: PANEL_NARROW_WIDTH_UNITS
+  narrow: PANEL_NARROW_WIDTH_UNITS,
+  bottom: PANEL_BOTTOM_DEFAULT_WIDTH_UNITS
 };
 
 export interface PanelModeConfig {
@@ -220,19 +242,23 @@ export function panelFitsBoard(
 }
 
 /**
- * Select the adaptive agenda panel mode for `board` (#174 × #169):
+ * Select the adaptive agenda panel mode for `board` (#174 × #169, #171):
  *
  * - `"wide"` (`252u`, shared trailing line) when the board clears `PANEL_WIDE_WIDTH_UNITS` with
  *   at least `max(minMarginUnits, PANEL_WIDE_MIN_MARGIN_UNITS)` per side (`#board` aspect >= `1.9033`).
  * - `"narrow"` (`183u`, separate lines) when the board clears `PANEL_NARROW_WIDTH_UNITS` with at
  *   least `minMarginUnits` per side (`#board` aspect >= `1.5563` at `LABEL_MARGIN_KNEE_UNITS`).
- * - `null` (hidden) otherwise.
+ * - `"bottom"` (Option N2 horizontal strip below the dial, `0u` side reserve) whenever `board`
+ *   has positive dimensions (`width > 0 && height > 0`) and side-by-side does not fit.
+ * - `null` only when `board` has non-positive dimensions (e.g. unmeasurable jsdom) or `size <= 0`.
  */
 export function choosePanelMode(
   board: PanelBoard,
   size: number,
   minMarginUnits = 0
 ): PanelModeConfig | null {
+  if (!(board.width > 0) || !(board.height > 0) || !(size > 0)) return null;
+
   if (
     panelFitsBoard(
       board,
@@ -252,7 +278,10 @@ export function choosePanelMode(
       widthUnits: PANEL_NARROW_WIDTH_UNITS
     };
   }
-  return null;
+  return {
+    mode: 'bottom',
+    widthUnits: 0
+  };
 }
 
 /**
@@ -508,6 +537,91 @@ function timeRunsForSegments(segments: readonly TimeSegment[], fontSize: number)
   );
 }
 
+function layoutEntryLines(
+  entry: AgendaEntry,
+  cardWidth: number,
+  fontSize: number,
+  durFontSize: number,
+  maxTitleLines: number,
+  padding: { x: number; y: number },
+  sharedTrailingLine: boolean
+): {
+  lines: string[];
+  styledLines: CardLine[];
+  height: number;
+  didOverflow: boolean;
+} {
+  const textAreaWidth = Math.max(0, cardWidth - SWATCH_RESERVE - padding.x * 2);
+  const titleBudget = charBudget(textAreaWidth, fontSize);
+  const durBudget = charBudget(textAreaWidth, durFontSize);
+
+  const titleFit = packLines(normaliseText(entry.title), titleBudget, maxTitleLines);
+  const lines: string[] = [...titleFit.lines];
+  const styledLines: CardLine[] = titleFit.lines.map((line) => ({
+    runs: [{ text: line }],
+    fontSize
+  }));
+
+  const hasTime = entry.timeSegments.length > 0;
+  const timeWidth = hasTime
+    ? timeSegmentsVisualWidth(entry.timeSegments) * fontSize * CHAR_WIDTH_RATIO
+    : 0;
+  const timeFits = hasTime && timeWidth <= textAreaWidth;
+  const dur = entry.duration && entry.duration.length > 0 ? entry.duration : undefined;
+  const durFitsAlone = dur !== undefined && visualWidth(dur) <= durBudget;
+  const inlineDuration = sharedTrailingLine && dur !== undefined ? ` ${dur}` : undefined;
+  const sharedFits =
+    timeFits &&
+    inlineDuration !== undefined &&
+    timeWidth + textWidth(inlineDuration, durFontSize) <= textAreaWidth;
+
+  if (sharedFits && inlineDuration !== undefined) {
+    lines.push(`${segmentsToPlainText(entry.timeSegments)}${inlineDuration}`);
+    styledLines.push({
+      runs: [
+        ...timeRunsForSegments(entry.timeSegments, fontSize),
+        { text: inlineDuration, fontSize: durFontSize }
+      ],
+      fontSize
+    });
+  } else {
+    if (timeFits) {
+      lines.push(segmentsToPlainText(entry.timeSegments));
+      styledLines.push({ runs: timeRunsForSegments(entry.timeSegments, fontSize), fontSize });
+    }
+    if (dur !== undefined && durFitsAlone) {
+      lines.push(dur);
+      styledLines.push({ runs: [{ text: dur }], fontSize: durFontSize });
+    }
+  }
+
+  if (entry.subtitle && entry.subtitle.length > 0) {
+    const subFit = packLines(normaliseText(entry.subtitle), durBudget, 2);
+    for (const subLine of subFit.lines) {
+      lines.push(subLine);
+      styledLines.push({ runs: [{ text: subLine }], fontSize: durFontSize });
+    }
+  }
+
+  const progressExtra =
+    entry.progressRemaining !== undefined && Number.isFinite(entry.progressRemaining)
+      ? PANEL_PROGRESS_BAR_HEIGHT
+      : 0;
+  const height =
+    cardHeightForLineSizes(
+      styledLines.map((line) => line.fontSize),
+      fontSize,
+      padding.y
+    ) + progressExtra;
+
+  return {
+    lines,
+    styledLines,
+    height,
+    didOverflow: titleFit.didOverflow
+  };
+}
+
 /**
  * Lay entries down the column, top first, while they fit.
  *
@@ -569,68 +683,15 @@ export function planAgendaCards(
       const cardWidth = Math.max(0, fullCardWidth - (hasGutter ? spineGutter : 0));
       const cardX = hasGutter && agendaSide === 'right' ? roundCoord(inset + spineGutter) : inset;
 
-      const textAreaWidth = Math.max(0, cardWidth - SWATCH_RESERVE - padding.x * 2);
-      const titleBudget = charBudget(textAreaWidth, fontSize);
-      const durBudget = charBudget(textAreaWidth, durFontSize);
-
-      const titleFit = packLines(normaliseText(entry.title), titleBudget, maxTitleLines);
-      const lines: string[] = [...titleFit.lines];
-      const styledLines: CardLine[] = titleFit.lines.map((line) => ({
-        runs: [{ text: line }],
-        fontSize
-      }));
-
-      const hasTime = entry.timeSegments.length > 0;
-      const timeWidth = hasTime
-        ? timeSegmentsVisualWidth(entry.timeSegments) * fontSize * CHAR_WIDTH_RATIO
-        : 0;
-      const timeFits = hasTime && timeWidth <= textAreaWidth;
-      const dur = entry.duration && entry.duration.length > 0 ? entry.duration : undefined;
-      const durFitsAlone = dur !== undefined && visualWidth(dur) <= durBudget;
-      const inlineDuration = sharedTrailingLine && dur !== undefined ? ` ${dur}` : undefined;
-      const sharedFits =
-        timeFits &&
-        inlineDuration !== undefined &&
-        timeWidth + textWidth(inlineDuration, durFontSize) <= textAreaWidth;
-
-      if (sharedFits && inlineDuration !== undefined) {
-        lines.push(`${segmentsToPlainText(entry.timeSegments)}${inlineDuration}`);
-        styledLines.push({
-          runs: [
-            ...timeRunsForSegments(entry.timeSegments, fontSize),
-            { text: inlineDuration, fontSize: durFontSize }
-          ],
-          fontSize
-        });
-      } else {
-        if (timeFits) {
-          lines.push(segmentsToPlainText(entry.timeSegments));
-          styledLines.push({ runs: timeRunsForSegments(entry.timeSegments, fontSize), fontSize });
-        }
-        if (dur !== undefined && durFitsAlone) {
-          lines.push(dur);
-          styledLines.push({ runs: [{ text: dur }], fontSize: durFontSize });
-        }
-      }
-
-      if (entry.subtitle && entry.subtitle.length > 0) {
-        const subFit = packLines(normaliseText(entry.subtitle), durBudget, 2);
-        for (const subLine of subFit.lines) {
-          lines.push(subLine);
-          styledLines.push({ runs: [{ text: subLine }], fontSize: durFontSize });
-        }
-      }
-
-      const progressExtra =
-        entry.progressRemaining !== undefined && Number.isFinite(entry.progressRemaining)
-          ? PANEL_PROGRESS_BAR_HEIGHT
-          : 0;
-      const height =
-        cardHeightForLineSizes(
-          styledLines.map((line) => line.fontSize),
-          fontSize,
-          padding.y
-        ) + progressExtra;
+      const { lines, styledLines, height, didOverflow } = layoutEntryLines(
+        entry,
+        cardWidth,
+        fontSize,
+        durFontSize,
+        maxTitleLines,
+        padding,
+        sharedTrailingLine
+      );
 
       if (y + height + inset > options.height) break;
 
@@ -642,7 +703,7 @@ export function planAgendaCards(
         y,
         width: roundCoord(cardWidth),
         height,
-        didOverflow: titleFit.didOverflow
+        didOverflow
       });
       entryIndices.push(i);
       y += height + gap;
@@ -684,4 +745,213 @@ export function planAgendaCards(
   }
 
   return { cards: pass.cards, dropped: entries.length - pass.cards.length };
+}
+
+/**
+ * Lay out today's all-day events as a compact left-side prefix block inside the Option N2 bottom
+ * horizontal strip (#171), stacking up to 2 rows cleanly within `height` without colliding with
+ * timed cards.
+ */
+export function planBottomAllDayBand(
+  entries: readonly AllDayEntry[],
+  options: {
+    width?: number;
+    height?: number;
+    fontSize?: number;
+    strokeWidth?: number;
+    pillHeight?: number;
+    gap?: number;
+    padding?: { x: number; y: number };
+  } = {}
+): AllDayBandPlan {
+  if (entries.length === 0) {
+    return { pills: [], overflowCount: 0, overflowBadge: null, bandHeight: 0 };
+  }
+
+  const width = options.width ?? PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS;
+  const height = options.height ?? PANEL_BOTTOM_HEIGHT_UNITS;
+  const fontSize = options.fontSize ?? ALL_DAY_FONT_SIZE;
+  const stroke = Math.max(0, options.strokeWidth ?? ALL_DAY_PILL_STROKE);
+  const pillHeight = options.pillHeight ?? ALL_DAY_PILL_HEIGHT;
+  const gap = options.gap ?? ALL_DAY_PILL_GAP;
+  const padding = options.padding ?? ALL_DAY_PILL_PADDING;
+
+  const usableWidth = Math.max(0, width - stroke);
+  const usableHeight = Math.max(0, height - stroke);
+  if (usableWidth <= 0 || usableHeight < pillHeight) {
+    return { pills: [], overflowCount: entries.length, overflowBadge: null, bandHeight: 0 };
+  }
+
+  const inset = stroke / 2;
+  const canStackTwo = pillHeight * 2 + gap <= usableHeight;
+
+  if (entries.length === 1 || !canStackTwo) {
+    const first = planAllDayBand([entries[0]], {
+      width,
+      fontSize,
+      strokeWidth: stroke,
+      pillHeight,
+      gap,
+      padding
+    });
+    const offsetY = roundCoord((usableHeight - pillHeight) / 2);
+    const pills = first.pills.map((pill) => ({ ...pill, y: roundCoord(pill.y + offsetY) }));
+    return {
+      pills,
+      overflowCount: Math.max(0, entries.length - pills.length),
+      overflowBadge: null,
+      bandHeight: roundCoord(pillHeight + stroke)
+    };
+  }
+
+  const totalBlockHeight = pillHeight * 2 + gap;
+  const startY = roundCoord(inset + (usableHeight - totalBlockHeight) / 2);
+
+  if (entries.length === 2) {
+    const first = planAllDayBand([entries[0]], {
+      width,
+      fontSize,
+      strokeWidth: stroke,
+      pillHeight,
+      gap,
+      padding
+    });
+    const second = planAllDayBand([entries[1]], {
+      width,
+      fontSize,
+      strokeWidth: stroke,
+      pillHeight,
+      gap,
+      padding
+    });
+    const pills: AllDayPill[] = [
+      ...first.pills.map((pill) => ({ ...pill, y: startY })),
+      ...second.pills.map((pill) => ({ ...pill, y: roundCoord(startY + pillHeight + gap) }))
+    ];
+    return {
+      pills,
+      overflowCount: 0,
+      overflowBadge: null,
+      bandHeight: roundCoord(totalBlockHeight + stroke)
+    };
+  }
+
+  const first = planAllDayBand([entries[0]], {
+    width,
+    fontSize,
+    strokeWidth: stroke,
+    pillHeight,
+    gap,
+    padding
+  });
+  const overflowCount = entries.length - 1;
+  const badgeText = `+${overflowCount} more`;
+  const badgeWidth = Math.min(usableWidth, textWidth(badgeText, fontSize) + padding.x * 2);
+  const overflowBadge: AllDayOverflowBadge = {
+    text: badgeText,
+    x: roundCoord(inset),
+    y: roundCoord(startY + pillHeight + gap),
+    width: roundCoord(badgeWidth),
+    height: roundCoord(pillHeight)
+  };
+  return {
+    pills: first.pills.map((pill) => ({ ...pill, y: startY })),
+    overflowCount,
+    overflowBadge,
+    bandHeight: roundCoord(totalBlockHeight + stroke)
+  };
+}
+
+/**
+ * Lay agenda entries horizontally along the Option N2 bottom strip (#171).
+ *
+ * Cards are ordered by nearest end time left-to-right (`a.endMs - b.endMs`, tie-breaking by
+ * `startMs` then `id`), with any `"Now · Free"` gap card pinned first on the left.
+ */
+export function planBottomStripCards(
+  entries: AgendaEntry[],
+  options: {
+    width: number;
+    height?: number;
+    fontSize?: number;
+    gap?: number;
+    maxTitleLines?: number;
+    padding?: { x: number; y: number };
+    strokeWidth?: number;
+    startX?: number;
+  }
+): AgendaCardPlan {
+  if (entries.length === 0) return { cards: [], dropped: 0 };
+
+  const height = options.height ?? PANEL_BOTTOM_HEIGHT_UNITS;
+  const fontSize = options.fontSize ?? PANEL_CARD_FONT_SIZE;
+  const gap = options.gap ?? PANEL_CARD_GAP;
+  const maxTitleLines = options.maxTitleLines ?? PANEL_CARD_MAX_TITLE_LINES;
+  const padding = options.padding ?? PANEL_CARD_PADDING;
+  const stroke = Math.max(0, options.strokeWidth ?? PANEL_CARD_STROKE);
+
+  const inset = stroke / 2;
+  const startX = Math.max(inset, options.startX ?? inset);
+  const rightLimit = options.width - inset;
+  const availableWidth = rightLimit - startX;
+  const usableHeight = Math.max(0, height - stroke);
+  if (availableWidth <= 0 || usableHeight <= 0) {
+    return { cards: [], dropped: entries.length };
+  }
+
+  const minCardWidth = Math.max(0, PANEL_NARROW_WIDTH_UNITS - stroke);
+  const maxCardWidth = Math.max(minCardWidth, PANEL_WIDE_WIDTH_UNITS - stroke);
+  if (minCardWidth <= 0) return { cards: [], dropped: entries.length };
+
+  const maxSlots = Math.floor((availableWidth + gap) / (minCardWidth + gap));
+  if (maxSlots <= 0) return { cards: [], dropped: entries.length };
+
+  // Floor at 4 decimals so summing slot widths + gaps never overflows `rightLimit` by rounding.
+  const rawCardWidth = Math.min(maxCardWidth, (availableWidth - gap * (maxSlots - 1)) / maxSlots);
+  const cardWidth = Math.floor(rawCardWidth * 10_000) / 10_000;
+  const durFontSize = durationFontSize(fontSize);
+
+  // Order nearest-end-time left-to-right; future RTL script locales should mirror this strip right-to-left.
+  const ordered = [...entries].sort((a, b) => {
+    if (Boolean(a.isGap) !== Boolean(b.isGap)) return a.isGap ? -1 : 1;
+    const byEnd = a.endMs - b.endMs;
+    if (byEnd !== 0) return byEnd;
+    const byStart = a.startMs - b.startMs;
+    if (byStart !== 0) return byStart;
+    return a.id.localeCompare(b.id);
+  });
+
+  const cards: AgendaCard[] = [];
+  const rowHeight = roundCoord(usableHeight);
+  const rowY = roundCoord(inset);
+
+  for (let i = 0; i < ordered.length && cards.length < maxSlots; i += 1) {
+    const entry = ordered[i];
+    const cardX = roundCoord(startX + cards.length * (cardWidth + gap));
+    if (cardX + cardWidth > rightLimit + 1e-6) break;
+
+    const { lines, styledLines, height: naturalHeight, didOverflow } = layoutEntryLines(
+      entry,
+      cardWidth,
+      fontSize,
+      durFontSize,
+      maxTitleLines,
+      padding,
+      true
+    );
+    if (naturalHeight > usableHeight + 1e-6) continue;
+
+    cards.push({
+      ...entry,
+      lines,
+      styledLines,
+      x: cardX,
+      y: rowY,
+      width: cardWidth,
+      height: rowHeight,
+      didOverflow
+    });
+  }
+
+  return { cards, dropped: entries.length - cards.length };
 }

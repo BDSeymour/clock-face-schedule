@@ -329,6 +329,10 @@
     flex-direction: row-reverse;
   }
 
+  #board[data-panel-mode="bottom"] {
+    flex-direction: column;
+  }
+
   /*
    * The remainder after the panel. The drawing inside it fits the shorter axis, so height binds on
    * anything wider than it is tall (every 16:9 and 16:10 board) and width binds on a portrait or
@@ -380,6 +384,20 @@
     flex: 0 0 auto;
     height: 100%;
     aspect-ratio: var(--panel-units, 183) / 600;
+  }
+
+  #board[data-panel-mode="bottom"] #dial {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    height: auto;
+  }
+
+  #board[data-panel-mode="bottom"] #panel {
+    width: 100%;
+    height: clamp(96px, 14.5vmin, 132px);
+    aspect-ratio: auto;
+    margin-top: var(--label-frame);
   }
 
   #panel[hidden] {
