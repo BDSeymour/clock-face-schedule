@@ -80,18 +80,9 @@ export function labelMarginUnits(
 /**
  * The dial's box as it would measure with no status notice on screen (#138 Q1.4).
  *
- * `#status` sits in its own grid row below `#board`, so showing a notice (`?demo=1`, a clock pin,
- * or a fetch error) shrinks `#dial` vertically without changing `#board`'s width. Measuring the
- * margin against that shrunken dial divides the same pixel width by fewer pixels per viewBox unit,
- * inflating the granted margin by ~101 u/side on 16:9 (`244.1 → 345.0`) and ~87 on 16:10
- * (`175.0 → 262.0`). That inflation widens cards by +53% (`339.4 → 518.1`), collapses band
- * clearance on fixed loci, and pushes `bandClearingLocus` outward past the vertical clamp where
- * cards drop durations and collide with `#bar` / `#status`.
- *
- * Adding the notice row's vertical share (`statusBottom − boardBottom`) back onto `height` recovers
- * the notice-free scale. Because the shrunken dial physically has *more* room beside it than the
- * notice-free grant, cards stay well inside the board and clear of `#panel`, while preserving
- * identical card geometry and band clearance across notice-on and notice-off states.
+ * Adding a visible `#status` row's vertical share (`statusBottom − boardBottom`) back onto `height`
+ * recovers the notice-free px/unit scale so showing a notice does not inflate `labelMarginUnits`
+ * and widen cards back into the band. Measured figures in `docs/plans/2026-12-27-promote-side-placement.md`.
  */
 export function noticeFreeDialBox(
   dialBox: DrawingBox,

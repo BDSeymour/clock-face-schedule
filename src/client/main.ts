@@ -328,11 +328,8 @@ function measureLabelMargin(
    * line for any margin at or above 75.4, and `panelFitsBoard` will not show a panel that leaves
    * less — so 16:9 goes **300.8 → 244.1** and 16:10 **231.7 → 175.0**, both still saturated.
    *
-   * **Notice-free dial height (#138 Q1.4).** Showing `#status` (`?demo=1`, a clock pin, or a fetch
-   * error) shrinks `#board` vertically without changing its width, which would otherwise divide the
-   * same pixel width by fewer pixels per viewBox unit and inflate the granted margin by +101 u/side
-   * on 16:9 (`244.1 → 345.0`). `noticeFreeDialBox` adds the notice row's vertical share back so card
-   * widths, `bandClearingLocus`, and `#bar`/`#status` clearance stay invariant across notice states.
+   * Compensate for a visible `#status` row before measuring (`noticeFreeDialBox`, #138 Q1.4) so
+   * card widths and `bandClearingLocus` stay invariant across notice states.
    */
   const statusBottom =
     statusLine && !statusLine.hasAttribute("hidden")
