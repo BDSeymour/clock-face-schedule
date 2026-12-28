@@ -19,19 +19,32 @@
  */
 import {
   type AgendaCard,
+  type AllDayBandPlan,
   type ClockEventInput,
   type PanelMode,
   type Rect,
   type TimeFormat,
+  ALL_DAY_FONT_SIZE,
   PANEL_CARD_FONT_SIZE,
+  PANEL_CARD_GAP,
   PANEL_MODE_WIDTH,
   PANEL_WIDTH_UNITS,
   agendaEntries,
+  allDayEntries,
   planAgendaCards,
+  planAllDayBand,
+  roundCoord,
 } from "../../shared/clock";
 import { svg } from "../svg";
 import { DIAL_VIEWBOX_SIZE } from "./analog-clock";
-import { RECT_PADDING_X, RECT_PADDING_Y, cardStrokeWidth, eventCardNodes } from "./event-card";
+import {
+  CARD_FONT_STACK,
+  RECT_CORNER_RADIUS,
+  RECT_PADDING_X,
+  RECT_PADDING_Y,
+  cardStrokeWidth,
+  eventCardNodes,
+} from "./event-card";
 
 const ID_PREFIX = "agenda-card";
 
@@ -81,10 +94,14 @@ export interface AgendaPanelHandle {
 }
 
 /**
- * Which cards are up, cheaply comparable — the rebuild trigger.
+ * Which all-day pills and timed cards are up, cheaply comparable — the rebuild trigger.
  */
-function cardKey(cards: AgendaCard[]): string {
-  return cards.map((card) => card.id).join("\n");
+function cardKey(band: AllDayBandPlan, cards: AgendaCard[]): string {
+  const allDayPart = `${band.overflowCount}:${band.pills
+    .map((pill) => `${pill.id}:${pill.text}:${pill.width}`)
+    .join("|")}`;
+  const cardsPart = cards.map((card) => `${card.id}@${card.y}`).join("\n");
+  return `${allDayPart}\n---\n${cardsPart}`;
 }
 
 export function agendaPanel({
@@ -104,8 +121,9 @@ export function agendaPanel({
     height: PANEL_VIEWBOX_HEIGHT,
   });
 
+  const allDayLayer = svg("g", { "data-testid": "agenda-allday-layer" });
   const layer = svg("g", { "data-testid": "agenda-cards-layer" });
-  element.append(layer);
+  element.append(allDayLayer, layer);
 
   let currentEvents = events;
   let currentTime = time;
@@ -115,34 +133,94 @@ export function agendaPanel({
   let anchors = new Map<string, AgendaCardAnchor>();
 
   function render(): void {
+    const allDayStroke = cardStrokeWidth(ALL_DAY_FONT_SIZE);
+    const band = planAllDayBand(allDayEntries(currentEvents, currentTime), {
+      width: currentWidth,
+      fontSize: ALL_DAY_FONT_SIZE,
+      strokeWidth: allDayStroke,
+    });
+    const topOffset = band.bandHeight > 0 ? roundCoord(band.bandHeight + PANEL_CARD_GAP) : 0;
+
     const { cards } = planAgendaCards(
       agendaEntries(currentEvents, currentTime, showDurations, timeFormat),
       {
         width: currentWidth,
-        height: PANEL_VIEWBOX_HEIGHT,
+        height: Math.max(0, PANEL_VIEWBOX_HEIGHT - topOffset),
         fontSize: PANEL_CARD_FONT_SIZE,
         padding: { x: RECT_PADDING_X, y: RECT_PADDING_Y },
         strokeWidth: cardStrokeWidth(PANEL_CARD_FONT_SIZE),
         sharedTrailingLine: currentMode === "wide",
       }
     );
+    const shiftedCards =
+      topOffset > 0
+        ? cards.map((card) => ({ ...card, y: roundCoord(card.y + topOffset) }))
+        : cards;
 
     // Set before the early return, not after it: the ids and anchors are what the column is
     // naming whether or not this call had to repaint, and the dial reads them on its own schedule.
-    namedIds = new Set(cards.map((card) => card.id));
+    namedIds = new Set(shiftedCards.map((card) => card.id));
     anchors = new Map(
-      cards.map((card) => [
+      shiftedCards.map((card) => [
         card.id,
         { x: card.x, y: card.y, width: card.width, height: card.height },
       ])
     );
 
-    const key = cardKey(cards);
+    const key = cardKey(band, shiftedCards);
     if (key === renderedKey) return;
     renderedKey = key;
 
+    allDayLayer.textContent = "";
+    for (const pill of band.pills) {
+      allDayLayer.append(
+        ...eventCardNodes({
+          idPrefix: "agenda-allday",
+          id: pill.id,
+          x: pill.x,
+          y: pill.y,
+          width: pill.width,
+          height: pill.height,
+          color: pill.color,
+          lines: pill.text.length > 0 ? [pill.text] : [],
+          fontSize: ALL_DAY_FONT_SIZE,
+        })
+      );
+    }
+    if (band.overflowBadge) {
+      const badge = band.overflowBadge;
+      allDayLayer.append(
+        svg("rect", {
+          "data-testid": "agenda-allday-overflow",
+          x: badge.x,
+          y: badge.y,
+          width: badge.width,
+          height: badge.height,
+          rx: RECT_CORNER_RADIUS,
+          ry: RECT_CORNER_RADIUS,
+          fill: "var(--card)",
+          stroke: "var(--border)",
+          "stroke-width": allDayStroke,
+        }),
+        svg(
+          "text",
+          {
+            "data-testid": "agenda-allday-overflow-text",
+            x: roundCoord(badge.x + badge.width / 2),
+            y: roundCoord(badge.y + badge.height / 2),
+            "text-anchor": "middle",
+            "dominant-baseline": "central",
+            "font-size": ALL_DAY_FONT_SIZE,
+            "font-family": CARD_FONT_STACK,
+            fill: "var(--card-foreground)",
+          },
+          [badge.text]
+        )
+      );
+    }
+
     layer.textContent = "";
-    for (const card of cards) {
+    for (const card of shiftedCards) {
       layer.append(
         ...eventCardNodes({
           idPrefix: ID_PREFIX,

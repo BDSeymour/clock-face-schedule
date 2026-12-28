@@ -20,6 +20,19 @@ export {
   type ResolvedAgendaSide
 } from './agenda-side';
 export {
+  ALL_DAY_FONT_SIZE,
+  ALL_DAY_PILL_GAP,
+  ALL_DAY_PILL_HEIGHT,
+  ALL_DAY_PILL_PADDING,
+  ALL_DAY_PILL_STROKE,
+  allDayEntries,
+  planAllDayBand,
+  type AllDayBandPlan,
+  type AllDayEntry,
+  type AllDayOverflowBadge,
+  type AllDayPill
+} from './all-day';
+export {
   INK_HEIGHT_RATIO,
   TITLE_EDGE_CLEARANCE,
   TITLE_FONT_SIZE_RATIO,
