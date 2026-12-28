@@ -26,8 +26,9 @@ import {
   FIXTURE_PERIOD_MINUTES,
   ONE_HOUR_FIXTURE,
   TWELVE_HOUR_FIXTURE,
+  UNIFIED_FIXTURE,
+  demoFixture,
   fixtureCopyIndices,
-  oneHourSampleEvents,
   recurringSampleEvents,
   sampleAllDayEvents,
   sampleEvents,
@@ -142,9 +143,9 @@ const LARGEST_INTERNAL_GAP_MINUTES = (() => {
 describe("the fixtures against the cap the dial actually applies", () => {
   const DIAL_BAND = (DIAL_VIEWBOX_SIZE / 2 - EDGE_MARGIN) * ARC_BAND_RATIO;
 
-  /** The 1-hour window at load, as that fixture's own suite below builds it. */
+  /** The 1-hour window at load (`now = anchor + 3h`, `[+2:55, +3:50)`). */
   const oneHourView = dialWindow(
-    new Date(ANCHOR.getTime() + ONE_HOUR_SCALE.lookbehindMinutes * MINUTE_MS),
+    new Date(ANCHOR.getTime() + 180 * MINUTE_MS),
     ONE_HOUR_SCALE
   );
 
@@ -155,11 +156,14 @@ describe("the fixtures against the cap the dial actually applies", () => {
     expect(AUTHORED_CLUSTER_DEPTH).toBe(maxRingsForBand(DIAL_BAND));
   });
 
-  it("keeps the 1-hour fixture inside it too", () => {
-    // A ceiling rather than an equality: that fixture is authored three deep for #90's boundary
-    // case, not to reach the cap. Its own depth is asserted downstream against `AUTHORED_DEPTH`;
-    // what is missing there, and here, is the tie to what the band can actually divide.
-    expect(peakClusterDepth(oneHourSampleEvents(ANCHOR), oneHourView, ONE_HOUR_SCALE)).toBeLessThanOrEqual(
+  it("keeps the unified fixture on the 1-hour scale inside the ring cap too", () => {
+    expect(peakClusterDepth(sampleEvents(ANCHOR), oneHourView, ONE_HOUR_SCALE)).toBeLessThanOrEqual(
+      maxRingsForBand(DIAL_BAND)
+    );
+    // At +2:00 (where the 4-deep cluster lands inside the 1h window), peak depth still hits
+    // exactly `maxRings` without exceeding it.
+    const clusterView = dialWindow(new Date(ANCHOR.getTime() + 120 * MINUTE_MS), ONE_HOUR_SCALE);
+    expect(peakClusterDepth(sampleEvents(ANCHOR), clusterView, ONE_HOUR_SCALE)).toBeLessThanOrEqual(
       maxRingsForBand(DIAL_BAND)
     );
   });
@@ -293,7 +297,7 @@ describe("recurringSampleEvents", () => {
     );
 
     expect(draining.map((event) => event.id)).toHaveLength(1);
-    expect(drawn).toHaveLength(16);
+    expect(drawn).toHaveLength(19);
     expect(drawn.filter((event) => new Date(event.endDate) <= now)).toHaveLength(5);
     // The rebuild cadence has to agree, or the drain is drawn once and then never moves (#28).
     expect(hasEventInProgress(drawn, now)).toBe(true);
@@ -409,168 +413,91 @@ describe("fixtureCopyIndices", () => {
 });
 
 /**
- * The 1-hour fixture tiles too (#34), and it is the fixture that needs to.
+ * The unified fixture on the 1-hour scale (#212).
  *
- * The 12-hour window is eleven hours wide against an 845-minute fixture, so one copy survives about
- * thirteen hours. The 1-hour window is **55 minutes** against a 78-minute fixture: a single copy
- * leaves the elapsed arc behind in about three minutes and empties the dial inside the hour. The
- * same battery, because none of the properties are cheaper here for being smaller.
+ * Instead of an unrelated 78-minute fictional schedule, the 1-hour dial zooms into the exact
+ * same unified day fixture anchored at the 12-hour reference instant (`now − 3h` at load, midnight
+ * when displaced-pinned). At load (`now = anchor + 3h`), `[+2:55, +3:50)` carries 6 sub-hour /
+ * edge arcs (`b, n, t, u, v, x`) that are a strict subset of the 12-hour dial's 19 arcs.
  */
-describe("the 1-hour fixture, recurring", () => {
-  /** The 1-hour anchor is `now − 5min`, so a phase of `t` puts `now` at anchor + 5 + t. */
-  function view(phaseMinutes: number): { windowStart: Date; windowEnd: Date } {
-    return dialWindow(
-      new Date(ANCHOR.getTime() + (ONE_HOUR_SCALE.lookbehindMinutes + phaseMinutes) * MINUTE_MS),
-      ONE_HOUR_SCALE
-    );
+describe("the unified fixture on the 1-hour scale (#212)", () => {
+  function view1h(phaseMinutes: number): { windowStart: Date; windowEnd: Date } {
+    return dialWindow(new Date(ANCHOR.getTime() + (180 + phaseMinutes) * MINUTE_MS), ONE_HOUR_SCALE);
   }
 
-  const events = (phase: number) => recurringSampleEvents(ONE_HOUR_FIXTURE, ANCHOR, view(phase));
+  const events1h = (phase: number) => recurringSampleEvents(demoFixture("1h"), ANCHOR, view1h(phase));
 
-  const AUTHORED_DEPTH = peakClusterDepth(
-    oneHourSampleEvents(ANCHOR),
-    view(0),
-    ONE_HOUR_SCALE
-  );
-
-  it("takes its period from its own span, not the other fixture's", () => {
-    const base = oneHourSampleEvents(ANCHOR);
-    const firstStart = Math.min(...base.map((event) => offsetMinutes(event.startDate)));
-    const lastEnd = Math.max(...base.map((event) => offsetMinutes(event.endDate)));
-
-    expect(ONE_HOUR_FIXTURE.periodMinutes).toBe(lastEnd - firstStart);
-    expect(ONE_HOUR_FIXTURE.periodMinutes).toBeGreaterThan(0);
-    expect(ONE_HOUR_FIXTURE.periodMinutes).not.toBe(FIXTURE_PERIOD_MINUTES);
+  it("returns the exact same unified DemoFixture for both scales", () => {
+    expect(demoFixture("1h")).toBe(demoFixture("12h"));
+    expect(ONE_HOUR_FIXTURE).toBe(UNIFIED_FIXTURE);
+    expect(TWELVE_HOUR_FIXTURE).toBe(UNIFIED_FIXTURE);
   });
 
-  it("abuts consecutive copies exactly — no gap, and no overlap", () => {
-    const drawn = events(40);
-    const copy = (suffix: string) =>
-      drawn.filter(
-        (event) =>
-          !event.isAllDay &&
-          (suffix === "" ? !event.id.includes("@") : event.id.endsWith(suffix))
-      );
+  it("zooms into a strict subset of the 12-hour events at load and across phases", () => {
+    for (const phase of [-120, -60, 0, 75, 135, 270, 330, 500, 660, 794, 1000, 1500]) {
+      const v12 = windowAtPhase(phase);
+      const v1 = view1h(phase);
+      const drawn12 = inWindow(recurringSampleEvents(demoFixture("12h"), ANCHOR, v12), v12);
+      const drawn1 = inWindow(recurringSampleEvents(demoFixture("1h"), ANCHOR, v1), v1);
 
-    expect(copy("").length).toBeGreaterThan(0);
-    expect(Math.min(...copy("@1").map((event) => offsetMinutes(event.startDate)))).toBe(
-      Math.max(...copy("").map((event) => offsetMinutes(event.endDate)))
-    );
-  });
-
-  it("draws exactly what a single copy drew at load, with the same ids", () => {
-    expect(inWindow(events(0), view(0))).toEqual(inWindow(oneHourSampleEvents(ANCHOR), view(0)));
-  });
-
-  /**
-   * How fast a single copy decays, measured rather than asserted from the period: nine arcs at
-   * load, eight three minutes later once the elapsed one has gone, **one** by fifty minutes, and
-   * none at seventy. That is the state a wall left in demo mode would sit in while still captioned
-   * "Sample events", and it is the reason this fixture recurs rather than being left anchored.
-   */
-  it.each([
-    [3, 8],
-    [50, 1],
-    [70, 0],
-    [24 * 60, 0],
-  ])("has %i-minute-old single copy down to %i arcs, where the tiling does not", (phase, left) => {
-    expect(inWindow(oneHourSampleEvents(ANCHOR), view(phase))).toHaveLength(left);
-    expect(inWindow(events(phase), view(phase)).length).toBeGreaterThan(3);
-  });
-
-  /**
-   * Tiling restores the *states*, not the individual arcs — `p` itself does not come back for
-   * another 78 minutes, and asserting that it did would have been asserting a thing this design
-   * does not do. What matters is that a viewer arriving at an arbitrary minute still finds the
-   * three states the fixture exists to show, rather than only someone who reloads.
-   *
-   * Measured across three whole periods: something is in view at every minute, an in-progress arc
-   * at 216 of 234, an elapsed one at 114 — never absent for longer than 17 minutes at a stretch.
-   */
-  it("keeps every state reachable, not just present at load", () => {
-    const states = (phase: number) => {
-      const now = new Date(ANCHOR.getTime() + (ONE_HOUR_SCALE.lookbehindMinutes + phase) * MINUTE_MS);
-      const drawn = inWindow(events(phase), view(phase));
-      return {
-        drawn: drawn.length,
-        elapsed: drawn.filter((event) => new Date(event.endDate) <= now).length,
-        running: drawn.filter(
-          (event) => new Date(event.startDate) <= now && now < new Date(event.endDate)
-        ).length,
-      };
-    };
-
-    // At load, all three states at once — #76 asks for the draining one, #66 for the trio together.
-    expect(states(0)).toMatchObject({ elapsed: 1, running: 1 });
-    expect(states(0).drawn).toBe(9);
-
-    const sampled = Array.from({ length: ONE_HOUR_FIXTURE.periodMinutes * 3 }, (_, phase) =>
-      states(phase)
-    );
-
-    expect(sampled.every((state) => state.drawn >= 4)).toBe(true);
-    expect(sampled.filter((state) => state.elapsed > 0).length).toBeGreaterThan(sampled.length / 3);
-    expect(sampled.filter((state) => state.running > 0).length).toBeGreaterThan(
-      (sampled.length * 3) / 4
-    );
-  });
-
-  /**
-   * `fixtureCopyIndices` returns candidate copies rather than claiming each is drawn, because a
-   * window narrower than a fixture's largest internal gap could be handed a copy with nothing in
-   * view. This fixture is the case that makes the caution concrete — 55-minute window — and then
-   * defuses it, its largest internal gap being one minute.
-   */
-  it("never returns a copy that misses the window entirely", () => {
-    for (const phase of [0, 20, 40, 78, 100, 156, 300, 1440]) {
-      for (const index of fixtureCopyIndices(ONE_HOUR_FIXTURE, ANCHOR, view(phase))) {
-        const copy = events(phase).filter((event) =>
-          index === 0 ? !event.id.includes("@") : event.id.endsWith(`@${index}`)
-        );
-        expect(inWindow(copy, view(phase)).length).toBeGreaterThan(0);
+      const byId12 = new Map(drawn12.map((event) => [event.id, event]));
+      for (const event of drawn1) {
+        expect(byId12.get(event.id), `phase ${phase}: ${event.id} missing from 12h`).toEqual(event);
       }
     }
   });
 
-  it.each([0, 20, 40, 60, 78, 100, 156, 300, 1440])(
-    "fills the window at phase %i, and never past the depth the fixture was designed for",
+  it("carries all 1-hour stress cases in the load window [+2:55, +3:50)", () => {
+    const now = new Date(ANCHOR.getTime() + 180 * MINUTE_MS);
+    const v1 = view1h(0);
+    const drawn = inWindow(events1h(0), v1);
+
+    expect(drawn.map((event) => event.id)).toEqual(["b", "n", "t", "u", "v", "x"]);
+    expect(drawn.filter((event) => new Date(event.endDate) <= now).map((e) => e.id)).toEqual(["b"]);
+    expect(
+      drawn
+        .filter((event) => new Date(event.startDate) < now && now < new Date(event.endDate))
+        .map((e) => e.id)
+    ).toEqual(["n"]);
+    // 1-min minimum span (t), 5-min readable (u), 2-min emoji-only (v), trailing-edge ⚫ (x).
+    const mins = (id: string) => {
+      const ev = drawn.find((e) => e.id === id)!;
+      return (new Date(ev.endDate).getTime() - new Date(ev.startDate).getTime()) / MINUTE_MS;
+    };
+    expect(mins("t")).toBe(1);
+    expect(mins("u")).toBe(5);
+    expect(mins("v")).toBe(2);
+    expect(new Date(drawn.find((e) => e.id === "x")!.endDate).getTime()).toBeGreaterThan(
+      v1.windowEnd.getTime()
+    );
+  });
+
+  it("keeps the 1-hour window populated a day after load, where a single copy has emptied it", () => {
+    const v1 = view1h(24 * 60);
+    expect(inWindow(sampleEvents(ANCHOR), v1)).toHaveLength(0);
+    expect(inWindow(events1h(24 * 60), v1).length).toBeGreaterThan(0);
+  });
+
+  it.each([-60, 0, 120, 400, 720, 1000, 1500])(
+    "never exceeds maxRings on the 1-hour dial at phase %i",
     (phase) => {
-      expect(inWindow(events(phase), view(phase)).length).toBeGreaterThanOrEqual(4);
-      expect(peakClusterDepth(events(phase), view(phase), ONE_HOUR_SCALE)).toBeLessThanOrEqual(
-        AUTHORED_DEPTH
+      expect(peakClusterDepth(events1h(phase), view1h(phase), ONE_HOUR_SCALE)).toBeLessThanOrEqual(
+        AUTHORED_CLUSTER_DEPTH
       );
     }
   );
-
-  it("gives every copy distinct ids, leaving copy 0's bare", () => {
-    const ids = events(ONE_HOUR_FIXTURE.periodMinutes).map((event) => event.id);
-
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toContain("p@1");
-    expect(events(0).map((event) => event.id)).toContain("p");
-  });
-
-  it("is stable between polls inside the two-copy regime", () => {
-    // fixture-refresh.ts re-emits only when this changes, and the 1-hour window crosses a seam
-    // every 78 minutes rather than every fourteen hours — so churn here would redraw every arc far
-    // more often than on the 12-hour dial.
-    expect(fixtureCopyIndices(ONE_HOUR_FIXTURE, ANCHOR, view(20))).toEqual(
-      fixtureCopyIndices(ONE_HOUR_FIXTURE, ANCHOR, view(40))
-    );
-  });
 });
 
 describe("all-day fixture stress case (#170)", () => {
   it("emits exactly one un-tiled all-day event covering now at every hour on both scales (#170)", () => {
     for (let hour = 0; hour < 24; hour += 1) {
       const now = new Date(2026, 7, 18, hour, 30, 0);
-      const anchor12 = new Date(now.getTime() - TWELVE_HOUR_SCALE.lookbehindMinutes * MINUTE_MS);
-      const anchor1 = new Date(now.getTime() - ONE_HOUR_SCALE.lookbehindMinutes * MINUTE_MS);
+      const anchor = new Date(now.getTime() - TWELVE_HOUR_SCALE.lookbehindMinutes * MINUTE_MS);
       const view12 = dialWindow(now, TWELVE_HOUR_SCALE);
       const view1 = dialWindow(now, ONE_HOUR_SCALE);
 
-      const events12 = recurringSampleEvents(TWELVE_HOUR_FIXTURE, anchor12, view12);
-      const events1 = recurringSampleEvents(ONE_HOUR_FIXTURE, anchor1, view1);
+      const events12 = recurringSampleEvents(demoFixture("12h"), anchor, view12);
+      const events1 = recurringSampleEvents(demoFixture("1h"), anchor, view1);
 
       expect(events12.filter((event) => event.isAllDay).map((event) => event.id)).toEqual(["allday-1"]);
       expect(events1.filter((event) => event.isAllDay).map((event) => event.id)).toEqual(["allday-1"]);

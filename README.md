@@ -275,10 +275,14 @@ them already had (#104).
 | `11:00` | 🟢 Aftercare **draining**, crossing the dial's noon seam, with copy 1 of the fixture already filling most of the band: the arc the window cuts off here is that copy's 🟡 🍽️ Lunch (copy 1) **clamped at the trailing edge**, not Aftercare's. |
 
 **The first row is a claim about arcs and their states, not about pixels** — the distinction matters
-and cost a review. The fixture is anchored to the rolling window's own start, so every event's offset
-from "now" is a constant: unpinned, the dial always draws the same 16 arcs, five of them elapsed and
-one draining, at the same ring thicknesses, whatever the wall clock says. `?now=03:00` is the pin
-that reproduces exactly that.
+and cost a review. The fixture is anchored to the 12-hour rolling window's own start, so every
+event's offset from "now" is a constant: unpinned, the dial always draws the same 19 arcs, five
+of them elapsed and one draining, at the same ring thicknesses, whatever the wall clock says.
+`?now=03:00` is the pin that reproduces exactly that. Toggling `?scale=1h` keeps the exact same
+day schedule and anchor, zooming into `[now − 5m, now + 50m)` as a strict subset (six arcs at
+`?now=03:00`: elapsed leading-edge 🔴 Deadline, draining 🟡 Tidy Up and Line Up, 1-min 🟠 Bell,
+5-min 🟡 🍎 Snack, 2-min emoji-only 🟤 🎨, and trailing-edge ⚫ Assembly; five arcs of the
+four-deep cluster at `?now=02:00`).
 
 **The picture is not the same, and unpinned it is not even stable.** The angle origin is the period's
 start, so the dial rotates continuously and which titles overflow to a floating label follows angular
@@ -310,11 +314,11 @@ Two consequences of that anchoring worth knowing before you pin something:
   keeps the picture it already had. Only `?now=` re-anchors.
 - **A displaced pin lands on a full dial at any hour, because the fixture recurs** (#62). The app
   tiles copies of the fixture end to end, against a window of `[now − 3h, now + 8h]`, so a pin never
-  walks off it: the dial carries a full count at every hour: **16** arcs at 03:00, 12 at 06:00, 12
-  at 09:00, 13 at 12:00, 15 at 15:00, 16 at 17:00, 15 at 19:00, and 12 at 21:00. The counts are not
+  walks off it: the dial carries a full count at every hour: **19** arcs at 03:00, 15 at 06:00, 12
+  at 09:00, 16 at 12:00, 18 at 15:00, 19 at 17:00, 18 at 19:00, and 12 at 21:00. The counts are not
   monotonic and never reach zero. The fixture spans 23:10 the previous day to 13:15, so a single
-  copy *would* drain away by evening — falling from 16 arcs at 03:00 to none from 17:00 — but the
-  next copy has already arrived, so `?now=19:00` shows fifteen arcs rather than the empty dial one
+  copy *would* drain away by evening — falling from 19 arcs at 03:00 to none from 17:00 — but the
+  next copy has already arrived, so `?now=19:00` shows eighteen arcs rather than the empty dial one
   copy would leave.
 
 ### The manifest is the source of truth

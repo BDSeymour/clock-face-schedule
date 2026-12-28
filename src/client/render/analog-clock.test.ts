@@ -21,7 +21,7 @@ import readme from "../../../README.md?raw";
 import { fixtureAnchor } from "../clock-pin";
 import {
   TWELVE_HOUR_FIXTURE,
-  oneHourSampleEvents,
+  demoFixture,
   recurringSampleEvents,
   sampleEvents,
 } from "../sample-events";
@@ -414,28 +414,44 @@ describe("analogClock", () => {
     });
 
     /**
-     * The fixture's own three-deep case, which used to be the 1-hour dial's two-line title (#90) and
-     * is now where #70 shows: three deep is past `MAX_ON_ARC_TITLE_DEPTH`, so `s` hands its title to
-     * a card and keeps only the ring. Driven through the real fixture and the real dial so it guards
-     * the *placement*, not a string: retiming `s` out of the cluster, or losing its card, each fails a
-     * different line.
+     * The unified fixture's stacked cluster zoomed onto the 1-hour dial (#212, #70): at `02:00`
+     * (displaced pin midnight anchor), `[01:55, 02:50)` shows the 4-deep cluster `a, b, c, k`, so
+     * `k` (past `MAX_ON_ARC_TITLE_DEPTH`) hands its title to a floating card and keeps only the ring.
      */
-    it("hands the 1-hour fixture's three-deep ring to a card rather than a title (#70)", () => {
-      // Seeded exactly as demo mode seeds it — from the window's own start — so the fixture's own
-      // offsets decide where `s` lands rather than a time chosen to suit the assertion.
+    it("hands the unified fixture's deep cluster to cards on the 1-hour dial (#70, #212)", () => {
+      const time = new Date(2026, 7, 15, 2, 0, 0);
+      const anchor = fixtureAnchor({ origin: time, frozen: true, displaced: true }, time, "1h");
+      const { element } = build(sampleEvents(anchor), { time, scale: "1h" });
+
+      const group = element.querySelector('[data-testid="event-arc-group-k"]');
+      const { inner, outer } = arcRadii(group!.querySelector('[data-arc-part="fill"]')!);
+      const ring = (ARC_THICKNESS - 3 * RING_GAP) / 4;
+
+      expect(outer - inner).toBeCloseTo(ring, 4);
+      expect(outer).toBeCloseTo(OUTER_RADIUS - 3 * (ring + RING_GAP), 4);
+      expect(group!.querySelector('[data-testid="event-title-k"]')).toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-k"]')).not.toBeNull();
+    });
+
+    it("hands a three-deep ring on the 1-hour dial to a card rather than a title (#70)", () => {
       const time = new Date(2026, 7, 15, 4, 20, 0);
-      const { windowStart } = dialWindow(time, ONE_HOUR_SCALE);
-      const { element } = build(oneHourSampleEvents(windowStart), { time, scale: "1h" });
+      const { element } = build(
+        [
+          input("q", 4 + 4 / 60, 4 + 30 / 60, { title: "🟢 🎮 Maths Starter" }),
+          input("r", 4 + 12 / 60, 4 + 26 / 60, { title: "🔴 Spelling Test" }),
+          input("s", 4 + 15 / 60, 4 + 22 / 60, {
+            title: "🟣 Reading Circle and Quiet Reflection in the Book Corner",
+          }),
+        ],
+        { time, scale: "1h" }
+      );
 
       const group = element.querySelector('[data-testid="event-arc-group-s"]');
       const { inner, outer } = arcRadii(group!.querySelector('[data-arc-part="fill"]')!);
       const ring = (ARC_THICKNESS - 2 * RING_GAP) / 3;
 
-      // Three rings deep, and `s` on the innermost of them — where the fixture's comment says it is.
       expect(outer - inner).toBeCloseTo(ring, 4);
       expect(outer).toBeCloseTo(OUTER_RADIUS - 2 * (ring + RING_GAP), 4);
-
-      // No title on the ring, however well it would have fitted; the title is on a card instead.
       expect(group!.querySelector('[data-testid="event-title-s"]')).toBeNull();
       expect(element.querySelector('[data-testid="floating-label-s"]')).not.toBeNull();
     });
@@ -2376,8 +2392,83 @@ describe("analogClock's side placement default (#138)", () => {
     expect(fixedRightStats.totalBandCovers).toBe(0);
     expect(autoStats.totalLeaders).toBeGreaterThan(0);
     expect(autoStats.totalLeaders).toBeGreaterThanOrEqual(fixedRightStats.totalLeaders);
-    // #70 promotes all 5 members of the 4-deep cluster into the card/leader pipeline, raising
-    // peak single-side occupancy from 6 to 8 (at 03:00) while preserving 0 overlaps/band covers.
-    expect(autoStats.peakSideOccupancy).toBeLessThanOrEqual(8);
+    // #70 promotes all 5 members of the 4-deep cluster into the card/leader pipeline, and #212 adds
+    // the unified 1h sub-hour stress cases (t, u, v, shortened x), raising peak single-side
+    // occupancy from 8 to 10 while preserving 0 overlaps, 0 band covers, and 0 orphans.
+    expect(autoStats.peakSideOccupancy).toBeLessThanOrEqual(10);
+  });
+
+  it.each([
+    ["1920x1080 (16:9)", 1920, 1080],
+    ["1920x1200 (16:10)", 1920, 1200],
+  ])("passes 1h unified-fixture invariants (0 overlaps, 0 band covers, 0 orphans) on %s (#212)", (_label, vw, vh) => {
+    const padding = (Math.min(vw, vh) * 7.3) / 100;
+    const barHeight = Math.max(53.6, (vh * 8.2) / 100);
+    const board = { width: vw - 2 * padding, height: vh - barHeight - 2 * padding };
+    const panelLayout = choosePanelMode(board, SIZE, LABEL_MARGIN_KNEE_UNITS)!;
+    const panelPx = (board.height * panelLayout.widthUnits) / SIZE;
+    const dialBox = { width: board.width - panelPx, height: board.height };
+    const labelMargin = labelMarginUnits(dialBox, board.width, SIZE, panelLayout.widthUnits)!;
+    const scale1h = ONE_HOUR_SCALE;
+
+    let currentSide: "right" | "left" = "right";
+    for (const [hour, minute] of [...FIXTURE_PINS, [2, 0] as const]) {
+      const at = new Date(2026, 7, 18, hour, minute, 0, 0);
+      const pin = { origin: at, frozen: true, displaced: true };
+      const view = dialWindow(at, scale1h);
+      const periodStart = dialOrigin(at, scale1h);
+      const events = recurringSampleEvents(demoFixture("1h"), fixtureAnchor(pin, at, "1h"), view);
+
+      const panel = agendaPanel({ events, time: at, mode: panelLayout.mode });
+      const upcomingAngles = agendaUpcomingMidpointAngles(
+        events,
+        at,
+        panel.namedIds(),
+        periodStart,
+        scale1h.periodMinutes,
+        view.windowStart,
+        view.windowEnd
+      );
+      currentSide = chooseAgendaSide({ preference: "auto", currentSide, upcomingAngles });
+      panel.setAgendaSide(currentSide);
+      const anchors = panel.cardAnchors();
+
+      const baseline = analogClock({
+        events,
+        time: at,
+        scale: "1h",
+        labelMargin,
+        panelAnchors: () => null,
+      }).element;
+      const baselineIds = new Set(readLabelRects(baseline).map((r) => r.id));
+
+      const { element } = analogClock({
+        events,
+        time: at,
+        scale: "1h",
+        labelMargin,
+        agendaSide: currentSide,
+        panelAnchors: () => anchors,
+      });
+
+      const rects = readLabelRects(element);
+      const rectIds = new Set(rects.map((r) => r.id));
+      const leaderIds = new Set(
+        [...element.querySelectorAll('[data-testid^="agenda-leader-"]')].map(
+          (el) => el.getAttribute("data-testid")?.replace("agenda-leader-", "") ?? ""
+        )
+      );
+
+      for (const id of baselineIds) {
+        expect(rectIds.has(id) && leaderIds.has(id)).toBe(false);
+        expect(rectIds.has(id) || leaderIds.has(id)).toBe(true);
+      }
+      for (let i = 0; i < rects.length; i += 1) {
+        expect(bandDistance(rects[i])).toBeGreaterThanOrEqual(OUTER_RADIUS - 1e-6);
+        for (let j = i + 1; j < rects.length; j += 1) {
+          expect(cardsOverlap(rects[i], rects[j])).toBe(false);
+        }
+      }
+    }
   });
 });

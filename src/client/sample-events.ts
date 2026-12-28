@@ -82,6 +82,12 @@ export function sampleEvents(windowStart: Date): ClockEventInput[] {
     // hardest place to draw a drain is the useful default (#76), and `?now=04:15` puts one on a
     // 35.68-unit ring clear of the cluster for anyone judging drain geometry itself.
     { id: "n", title: "🟡 Tidy Up and Line Up", startDate: at(2, 30), endDate: at(3, 14), isAllDay: false, fallbackColor },
+    // Sub-hour stress cases inside the 1-hour load window [+2:55, +3:50) (#212), placed after "n"
+    // ends so peak cluster depth stays 4 on 12h while 1h gets a 1-min minimum span, 5-min
+    // readable arc, 2-min emoji-only arc, and a ⚫ trailing-edge crosser.
+    { id: "t", title: "🟠 Bell", startDate: at(3, 16), endDate: at(3, 17), isAllDay: false, fallbackColor },
+    { id: "u", title: "🟡 🍎 Snack", startDate: at(3, 25), endDate: at(3, 30), isAllDay: false, fallbackColor },
+    { id: "v", title: "🟤 🎨", startDate: at(3, 36), endDate: at(3, 38), isAllDay: false, fallbackColor },
     // Twenty-two minutes with a four-character title: 11° of arc against a three-character budget
     // on a lone ring, so it overflows onto a label whose duration line ("22 min", 6 units) is
     // *wider* than its title (4). Every other card here has a title wider than its duration, so nothing else
@@ -99,8 +105,8 @@ export function sampleEvents(windowStart: Date): ClockEventInput[] {
     { id: "j", title: "🔵 Yoga", startDate: at(6, 15), endDate: at(6, 37), isAllDay: false, fallbackColor },
     // ⚫ measures 1.32:1 on the band's own ground, so once elapsed its outline is invisible
     // without the neutral band beneath it. Placed clear of the cluster so the two stresses
-    // stay separable.
-    { id: "x", title: "⚫ Assembly", startDate: at(3, 15), endDate: at(4, 0), isAllDay: false, fallbackColor },
+    // stay separable, and sited across +3:50 so it is also a trailing-edge crosser on 1h.
+    { id: "x", title: "⚫ Assembly", startDate: at(3, 46), endDate: at(4, 0), isAllDay: false, fallbackColor },
     // Short and ⚫-coloured, so it overflows into a floating label (#29): the one colour whose
     // wash and border are both load-bearing, since it is one of the two the palette itself fails
     // contrast for once drawn as a filled arc (#26/#27).
@@ -134,84 +140,14 @@ export function sampleEvents(windowStart: Date): ClockEventInput[] {
 }
 
 /**
- * Fixture schedule for the 1-hour scale (#34), anchored to that mode's own window start.
+ * A fixture and the tiling facts derived from it (#62, #212).
  *
- * A separate set rather than a reuse: the 12-hour fixture spans eleven hours, so inside a
- * 55-minute window all but one or two of its events fall outside it and the survivors are drawn as
- * full-band arcs continuing past both edges — which exercises nothing the mode is about. The whole
- * claim of the 1-hour scale is that **sub-hour events become legible**, so its fixture has to be
- * made of sub-hour events or it cannot be judged at all.
- *
- * Deliberately carries, at this scale: a three-deep cluster; an event already running at load, so
- * the drain (#28) is visible in the preview without waiting for luck (which is #76's complaint
- * about the 12-hour fixture); an event crossing each end of the window; a five-minute event, which
- * the 12-hour dial floors into the same 7.5° sliver as a fifteen-minute one and this dial draws at
- * 30°; a one-minute event, which is short enough to still need that floor even here; an emoji-only
- * title; a title too long for its arc; and a ⚫, whose fill measures 1.21:1 on the dial.
- *
- * `at` counts minutes from the window's leading edge, which is 5 minutes behind now — so `at(5)`
- * is the moment the page loads and anything spanning it is in progress.
- *
- * **Recurs, via the same tiling as the 12-hour fixture (#62)** — and needs it far more, because
- * the window is 55 minutes rather than eleven hours. Measured on a single copy: nine arcs at load,
- * eight three minutes later once the elapsed one has gone, one by fifty minutes, and none at
- * seventy. Its span is 78 minutes, so consecutive copies abut and at most two are ever in view.
- */
-export function oneHourSampleEvents(windowStart: Date): ClockEventInput[] {
-  const at = (minutes: number) =>
-    new Date(windowStart.getTime() + minutes * 60_000).toISOString();
-  const fallbackColor = "#3b82f6";
-
-  return [
-    // Began before the window and finished two minutes before load, so it is feathered at the
-    // leading edge *and* elapsed — the two states the 5-minute look-behind exists to show. A
-    // leading-edge crosser can never be wider than that look-behind, so 18° is its natural size.
-    { id: "p", title: "⚪ Register", startDate: at(-8), endDate: at(3), isAllDay: false, fallbackColor },
-    // Running at load, so the preview always opens with a draining arc rather than waiting for a
-    // real day to oblige (#76). Starts a minute clear of "p": with the two states on neighbouring
-    // arcs they can be judged against each other (#66), without a one-minute overlap halving the
-    // thickness of a half-hour arc for its whole length.
-    //
-    // Also the outer arc of the three-deep cluster, which runs +15 to +22.
-    { id: "q", title: "🟢 🎮 Maths Starter", startDate: at(4), endDate: at(30), isAllDay: false, fallbackColor },
-    { id: "r", title: "🔴 Spelling Test", startDate: at(12), endDate: at(26), isAllDay: false, fallbackColor },
-    // Innermost of the three, and the only **two-line title on a three-deep ring** in either
-    // fixture: #90 moved that depth from "the ring ratio wins" to "the outline wins", and the
-    // 12-hour fixture's stacked title is four deep, so nothing showed the boundary it moved. 54
-    // visual units against the 44 its ring gives, so it wraps by one word and stays well inside the
-    // 88 two lines carry — on the arc rather than promoted to a card, which would sidestep the
-    // question. The font yields 4% here against 24% four deep, which is the case worth looking at:
-    // a small yield on text #70 already calls too small.
-    { id: "s", title: "🟣 Reading Circle and Quiet Reflection in the Book Corner", startDate: at(15), endDate: at(22), isAllDay: false, fallbackColor },
-    // One minute is 6° even here, so the minimum-span floor still has something to hold open —
-    // the floor is angular and does not scale with the mode, which is the behaviour to keep sight of.
-    { id: "n", title: "🟠 Bell", startDate: at(31), endDate: at(32), isAllDay: false, fallbackColor },
-    // Five minutes: identical to a fifteen-minute event on the 12-hour dial, 30° of readable arc here.
-    { id: "t", title: "🟡 🍽️ Break", startDate: at(33), endDate: at(38), isAllDay: false, fallbackColor },
-    // Six minutes of arc carrying a title far too long for it, in the one colour the palette
-    // itself fails contrast for once filled (#26/#27) — so it overflows onto a ⚫-washed card.
-    { id: "u", title: "⚫ Assembly Notes and Reminders", startDate: at(39), endDate: at(45), isAllDay: false, fallbackColor },
-    // Two minutes is 12°: past the emoji floor, short of the title floor, and its title is the
-    // emoji alone — the one shape that still draws a standalone radial glyph.
-    { id: "v", title: "🟤 ⚽", startDate: at(46), endDate: at(48), isAllDay: false, fallbackColor },
-    // Runs on past the window's end, so the dial must not claim it finishes there. Its 👩‍🏫 is a ZWJ
-    // sequence: one glyph across several code points, which must never be sliced apart by a wrap.
-    { id: "w", title: "🔵 👩‍🏫 Parent Drop-in and Book Fair", startDate: at(49), endDate: at(70), isAllDay: false, fallbackColor },
-  ];
-}
-
-/**
- * A fixture and the tiling facts derived from it (#62).
- *
- * Two fixtures now recur — the 12-hour one and #34's 1-hour one — and neither's period may be
- * written down: it has to be *derived* from the fixture's own span, or it stops being right the
- * moment an event moves. Bundling the fixture with its bounds is what lets one piece of tiling
- * arithmetic serve both without either carrying the other's numbers.
+ * One unified fixture now serves both the 12-hour and 1-hour scales (#212), so toggling `12h <-> 1h`
+ * zooms into a strict subset of the exact same day's events. Deriving the period from the
+ * fixture's own span lets consecutive copies abut cleanly without gaps or seam-induced concurrency.
  */
 export interface DemoFixture {
-  /** Which dial scale this fixture is authored for. */
-  scale: DialScaleId;
-  /** The fixture itself, seeded from a window start. */
+  /** The fixture itself, seeded from the unified anchor. */
   events: (windowStart: Date) => ClockEventInput[];
   /** Minutes from the anchor to the fixture's earliest start and its latest end. */
   firstStartMinutes: number;
@@ -221,17 +157,13 @@ export interface DemoFixture {
    *
    * Derived rather than chosen, and that is the whole of why the tiling works. At exactly the span,
    * a copy's first event begins at the instant the previous copy's last event ends: the seam adds
-   * no concurrency, so peak overlap stays the depth the fixture was authored around, and the window
-   * at load reaches neither neighbour, so the picture every screenshot judged is unchanged. A
-   * hand-written period would do neither.
+   * no concurrency, so peak overlap stays the depth the fixture was authored around, and the 12h
+   * window at load reaches neither neighbour, so the picture every screenshot judged is unchanged.
    */
   periodMinutes: number;
 }
 
-function demoFixtureOf(
-  scale: DialScaleId,
-  events: (windowStart: Date) => ClockEventInput[]
-): DemoFixture {
+function demoFixtureOf(events: (windowStart: Date) => ClockEventInput[]): DemoFixture {
   const anchor = new Date(0);
   const minutesFromAnchor = (iso: string) => (new Date(iso).getTime() - anchor.getTime()) / 60_000;
   const seeded = events(anchor);
@@ -240,7 +172,6 @@ function demoFixtureOf(
   const lastEndMinutes = Math.max(...seeded.map((event) => minutesFromAnchor(event.endDate)));
 
   return {
-    scale,
     events,
     firstStartMinutes,
     lastEndMinutes,
@@ -248,12 +179,13 @@ function demoFixtureOf(
   };
 }
 
-export const TWELVE_HOUR_FIXTURE = demoFixtureOf("12h", sampleEvents);
-export const ONE_HOUR_FIXTURE = demoFixtureOf("1h", oneHourSampleEvents);
+export const UNIFIED_FIXTURE = demoFixtureOf(sampleEvents);
+export const TWELVE_HOUR_FIXTURE = UNIFIED_FIXTURE;
+export const ONE_HOUR_FIXTURE = UNIFIED_FIXTURE;
 
-/** The fixture the dial should draw at a given scale. */
-export function demoFixture(scale: DialScaleId): DemoFixture {
-  return scale === "1h" ? ONE_HOUR_FIXTURE : TWELVE_HOUR_FIXTURE;
+/** The fixture the dial should draw at any scale — one unified day schedule (#212). */
+export function demoFixture(_scale: DialScaleId): DemoFixture {
+  return UNIFIED_FIXTURE;
 }
 
 /**
@@ -348,7 +280,6 @@ export function recurringSampleEvents(
   });
   const firstIndex = indices[0] ?? 0;
   const firstShifted = new Date(anchor.getTime() + firstIndex * fixture.periodMinutes * 60_000);
-  const copySuffix = firstIndex === 0 ? "" : String(firstIndex);
-  return [...sampleAllDayEvents(firstShifted, copySuffix), ...tiled];
+  return [...sampleAllDayEvents(firstShifted), ...tiled];
 }
 

@@ -4,6 +4,7 @@ import {
   type ClockPin,
   type DialScale,
   type DialScaleId,
+  ONE_HOUR_SCALE,
   TWELVE_HOUR_SCALE,
   angleForTime,
   computeDrainFraction,
@@ -13,7 +14,9 @@ import {
   eventsToClockEvents,
   filterEventsForPeriod
 } from "../shared/clock";
+import { fixtureAnchor } from "./clock-pin";
 import { fixtureRefresher } from "./fixture-refresh";
+import { demoFixture } from "./sample-events";
 
 /**
  * The real clock at load. Deliberately hours away from the pinned time below, so an emission
@@ -148,28 +151,47 @@ describe("fixtureRefresher, under a frozen clock", () => {
   });
 
   /**
-   * Both scale-dependent reads, pinned. Sweeping `SCALES` through the assertions above buys nothing
-   * on its own: replacing either `demoFixture(scale)` or `dialScale(scale)` with the literal `"12h"`
-   * leaves all 1,289 tests green, and `demoFixture` has no other caller and no spec of its own — so
-   * the plumbing that makes the 1-hour mode draw its own fixture in its own window was unchecked
-   * while a `SCALES` sweep read as though it were covered.
-   *
-   * The two halves need different evidence. The fixture shows in the ids, which do not overlap
-   * across the two fixtures except for "n" and "w". The window shows in how many copies reach it:
-   * both real pairings admit at most two, where the 1-hour fixture inside an 11-hour window admits
-   * nine — the state #34 exists to avoid, drawn as full-band arcs continuing past both edges.
+   * #212 Option A: both scales share the same unified fixture and invariant anchor while filtering
+   * through each scale's own window, so toggling 12h <-> 1h zooms into a strict subset of the
+   * exact same day's events (same IDs, titles, colors, start/end timestamps) at load and at pins.
    */
-  it.each([
-    { scale: "12h" as const, own: "d", foreign: "q" },
-    { scale: "1h" as const, own: "q", foreign: "d" }
-  ])("draws the fixture and the window the scale names — $scale", ({ scale, own, foreign }) => {
-    const { refresh, emissions } = refresher(displaced, scale);
-    refresh();
+  it("shares one unified fixture and invariant anchor across scales (#212)", () => {
+    expect(demoFixture("1h")).toBe(demoFixture("12h"));
+    expect(fixtureAnchor(null, LOADED_AT, "1h").getTime()).toBe(
+      fixtureAnchor(null, LOADED_AT, "12h").getTime()
+    );
+    expect(fixtureAnchor(held, LOADED_AT, "1h").getTime()).toBe(
+      fixtureAnchor(held, LOADED_AT, "12h").getTime()
+    );
+    expect(fixtureAnchor(displaced, PINNED_AT, "1h").getTime()).toBe(
+      fixtureAnchor(displaced, PINNED_AT, "12h").getTime()
+    );
+  });
 
-    const copies = emissions[0]!.map((event) => event.id.split("@"));
-    expect(copies.map(([id]) => id)).toContain(own);
-    expect(copies.map(([id]) => id)).not.toContain(foreign);
-    expect(new Set(copies.map(([, index]) => index)).size).toBeLessThanOrEqual(2);
+  it.each([
+    { label: "unpinned at load", pin: null, at: LOADED_AT },
+    { label: "frozen-only at load", pin: held, at: LOADED_AT },
+    { label: "displaced pin 04:15", pin: displaced, at: PINNED_AT },
+    { label: "displaced pin 02:00", pin: { origin: new Date(2026, 0, 12, 2, 0, 0), frozen: true, displaced: true }, at: new Date(2026, 0, 12, 2, 0, 0) },
+    { label: "displaced pin 03:00", pin: { origin: new Date(2026, 0, 12, 3, 0, 0), frozen: true, displaced: true }, at: new Date(2026, 0, 12, 3, 0, 0) },
+  ])("makes 1h in-window events a strict subset of 12h events — $label (#212)", ({ pin, at }) => {
+    const r12 = refresher(pin, "12h", at);
+    const r1 = refresher(pin, "1h", at);
+    r12.refresh();
+    r1.refresh();
+
+    const v12 = dialWindow(at, TWELVE_HOUR_SCALE);
+    const v1 = dialWindow(at, ONE_HOUR_SCALE);
+    const drawn12 = filterEventsForPeriod(r12.emissions[0]!, v12.windowStart, v12.windowEnd);
+    const drawn1 = filterEventsForPeriod(r1.emissions[0]!, v1.windowStart, v1.windowEnd);
+
+    expect(drawn1.length).toBeGreaterThan(0);
+    const byId12 = new Map(drawn12.map((event) => [event.id, event]));
+    for (const event of drawn1) {
+      expect(byId12.get(event.id)).toEqual(event);
+    }
+    const copies1 = new Set(r1.emissions[0]!.map((event) => event.id.split("@")[1] ?? ""));
+    expect(copies1.size).toBeLessThanOrEqual(2);
   });
 
   it("anchors copy 0 at the pinned day's midnight, keeping the bare ids everything names", () => {
