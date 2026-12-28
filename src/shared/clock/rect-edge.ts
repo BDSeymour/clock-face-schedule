@@ -22,12 +22,15 @@ export interface Rect {
  * line of card text (#35's duration) from burying a title that is on a card precisely because it
  * did not fit its arc.
  */
+/** Tolerance for IEEE-754 ULP drift when abutting cards share an exact decimal edge. */
+const EDGE_EPSILON = 1e-9;
+
 export function rectsOverlap(a: Rect, b: Rect): boolean {
   return (
-    a.x < b.x + b.width &&
-    b.x < a.x + a.width &&
-    a.y < b.y + b.height &&
-    b.y < a.y + a.height
+    a.x + EDGE_EPSILON < b.x + b.width &&
+    b.x + EDGE_EPSILON < a.x + a.width &&
+    a.y + EDGE_EPSILON < b.y + b.height &&
+    b.y + EDGE_EPSILON < a.y + a.height
   );
 }
 

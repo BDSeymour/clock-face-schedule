@@ -6,10 +6,12 @@
  * (floating-label connectors, agenda ordering) stay with the caller.
  */
 import {
+  type CardLine,
   type Rect,
+  SUPERSCRIPT_SCALE,
   cardSwatchLayout,
   compositeOver,
-  labelLineOffsets,
+  labelLineOffsetsForSizes,
   readableTextColor,
   roundCoord,
 } from "../../shared/clock";
@@ -44,7 +46,16 @@ export function cardStrokeWidth(fontSize: number): number {
   return roundCoord(Math.max(STROKE_MIN, fontSize * STROKE_RATIO));
 }
 
+/**
+ * Upward baseline shift for 12-hour superscript `A`/`P` runs as a fraction of the line's font
+ * size. Counter-shifted on the next non-superscript `<tspan>` so cross-half ranges like
+ * `11:30ᴬ–12:15ᴾ` keep `–12:15` (and any inline duration after `ᴾ`) on the exact main baseline.
+ */
+export const SUPERSCRIPT_DY_RATIO = 0.26;
+
 export type EventCardVariant = "single" | "list";
+
+export type EventCardLine = string | CardLine;
 
 export interface EventCardGeometry {
   x: number;
@@ -60,8 +71,8 @@ export interface EventCardParams extends EventCardGeometry {
   id: string;
   /** Event colour, mapped through `arcFillColor` / `arcOutlineColor` on the dark single surface. */
   color: string;
-  /** Wrapped text, one entry per line, outermost first. */
-  lines: string[];
+  /** Wrapped text or styled lines with per-line font size and superscript/duration runs. */
+  lines: EventCardLine[];
   fontSize: number;
   /**
    * Card surface mode: `"single"` (default) paints the dark-mode arc-matched card (#176, #161);
@@ -125,6 +136,47 @@ function flushLeftSwatchPath({ x, y, width, height }: Rect, radius: number): str
  * Callers must include `SWATCH_RESERVE` (6u beyond `2 × RECT_PADDING_X = 12u`, 18u total) when
  * sizing the card so left-aligned text clears the flush-left swatch and keeps trailing right padding.
  */
+function normalizeCardLine(line: EventCardLine, defaultFontSize: number): CardLine {
+  return typeof line === "string" ? { runs: [{ text: line }], fontSize: defaultFontSize } : line;
+}
+
+function buildLineChildren(line: CardLine): (string | SVGElement)[] {
+  if (line.runs.length === 1) {
+    const [only] = line.runs;
+    if (
+      !only.superscript &&
+      only.fontSize === undefined &&
+      only.fontWeight === undefined
+    ) {
+      return [only.text];
+    }
+  }
+
+  const supShift = roundCoord(line.fontSize * SUPERSCRIPT_DY_RATIO);
+  const defaultSupSize = roundCoord(line.fontSize * SUPERSCRIPT_SCALE);
+  let inSuperscript = false;
+
+  return line.runs.map((run) => {
+    const attrs: Record<string, string | number> = {};
+    if (run.superscript) {
+      attrs["font-size"] = run.fontSize ?? defaultSupSize;
+      attrs["font-weight"] = run.fontWeight ?? 600;
+      if (!inSuperscript) {
+        attrs["dy"] = -supShift;
+        inSuperscript = true;
+      }
+    } else {
+      if (run.fontSize !== undefined) attrs["font-size"] = run.fontSize;
+      if (run.fontWeight !== undefined) attrs["font-weight"] = run.fontWeight;
+      if (inSuperscript) {
+        attrs["dy"] = supShift;
+        inSuperscript = false;
+      }
+    }
+    return svg("tspan", attrs, [run.text]);
+  });
+}
+
 export function eventCardNodes({
   idPrefix,
   id,
@@ -139,7 +191,8 @@ export function eventCardNodes({
 }: EventCardParams): SVGElement[] {
   const geometry = cardRect({ x, y, width, height });
   const { swatch, textX } = cardSwatchLayout({ x, y, width, height });
-  const offsets = labelLineOffsets(lines.length, fontSize);
+  const styledLines = lines.map((line) => normalizeCardLine(line, fontSize));
+  const offsets = labelLineOffsetsForSizes(styledLines.map((line) => line.fontSize));
   const fillColor = arcFillColor(color);
   const outlineColor = arcOutlineColor(color);
   const paintedField = compositeOver(BAND_BACKGROUND, fillColor, ARC_FILL_OPACITY) ?? fillColor;
@@ -208,7 +261,7 @@ export function eventCardNodes({
       "stroke-opacity": surface.borderOpacity,
       "stroke-width": cardStrokeWidth(fontSize),
     }),
-    ...lines.map((text, index) =>
+    ...styledLines.map((line, index) =>
       svg(
         "text",
         {
@@ -217,11 +270,11 @@ export function eventCardNodes({
           y: roundCoord(y + height / 2 + offsets[index]),
           "text-anchor": "start",
           "dominant-baseline": "central",
-          "font-size": fontSize,
+          "font-size": line.fontSize,
           "font-family": CARD_FONT_STACK,
           fill: surface.textFill,
         },
-        [text]
+        buildLineChildren(line)
       )
     ),
   ];

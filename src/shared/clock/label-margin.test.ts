@@ -22,11 +22,24 @@ describe('labelMarginUnits', () => {
    * tenth of a unit is the check; either alone is an assertion about its own arithmetic.
    */
   it.each([
-    ['16:9 at 1920×1080', 1920, 1080, 234.5],
-    ['16:10 at 1920×1200', 1920, 1200, 172.1],
-    ['16:9 at 1366×768', 1366, 768, 234.8]
+    ['16:9 at 1920×1080', 1920, 1080, 233.0],
+    ['16:10 at 1920×1200', 1920, 1200, 170.6],
+    ['16:9 at 1366×768', 1366, 768, 233.3]
   ])('grants %s its measured margin per side', (_label, width, height, expected) => {
     expect(labelMarginUnits(boardBox(width, height), width, SIZE)).toBeCloseTo(expected, 1);
+  });
+
+  it('subtracts an explicit panelReserveUnits so wide 252u panels never collide with labels', () => {
+    // 1920×1080 real #board (1762.32 × 833.76): 252u wide panel leaves 208.1u/side vs 242.6u at 183u.
+    const boardW = 1762.32;
+    const dialBox = { width: boardW - (833.76 * 252) / SIZE, height: 833.76 };
+    expect(labelMarginUnits(dialBox, boardW, SIZE, 252)).toBeCloseTo(208.1, 1);
+    expect(labelMarginUnits(dialBox, boardW, SIZE, 183)).toBeCloseTo(242.6, 1);
+    // Negative reserve clamps to 0 rather than adding phantom width.
+    expect(labelMarginUnits(dialBox, boardW, SIZE, -50)).toBeCloseTo(
+      labelMarginUnits(dialBox, boardW, SIZE, 0) ?? 0,
+      6
+    );
   });
 
   it('leaves 90 units of room unclaimed, so nothing clips before the panel is built', () => {
@@ -113,11 +126,11 @@ describe('labelMarginUnits', () => {
 
 describe('noticeFreeDialBox (#138 Q1.4)', () => {
   it.each([
-    // Measured at 1920x1080 and 1920x1200 with ADR 0008's bar and panel drawn:
+    // Measured at 1920x1080 and 1920x1200 with ADR 0008's bar and panel drawn (183u default reserve):
     // showing #status shrinks #board vertically without changing its width, inflating the raw
-    // margin from 244.1 -> 345.0 (16:9) and 175.0 -> 262.0 (16:10).
-    ['16:9 at 1920×1080', 1762.32, 833.76, 719.3, 1001.16, 886.7, 244.1, 345.0],
-    ['16:10 at 1920×1200', 1744.8, 926.4, 802.8, 1112.4, 988.8, 175.0, 262.0]
+    // margin from 242.6 -> 343.5 (16:9) and 173.5 -> 260.5 (16:10).
+    ['16:9 at 1920×1080', 1762.32, 833.76, 719.3, 1001.16, 886.7, 242.6, 343.5],
+    ['16:10 at 1920×1200', 1744.8, 926.4, 802.8, 1112.4, 988.8, 173.5, 260.5]
   ])(
     'preserves the notice-free margin on %s when #status is visible',
     (_label, boardW, hiddenH, noticeH, statusBottom, boardBottom, expectedStable, expectedRaw) => {
@@ -140,7 +153,7 @@ describe('noticeFreeDialBox (#138 Q1.4)', () => {
     const twoLineDialBox = { width: 1558, height: 683.3 };
 
     const stable = noticeFreeDialBox(twoLineDialBox, twoLineBoardBottom, statusBottom);
-    expect(labelMarginUnits(stable, boardW, SIZE)).toBeCloseTo(244.1, 1);
+    expect(labelMarginUnits(stable, boardW, SIZE)).toBeCloseTo(242.6, 1);
   });
 
   it('leaves the dial box untouched when no notice is shown', () => {

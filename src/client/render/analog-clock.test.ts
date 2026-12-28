@@ -1402,7 +1402,7 @@ describe("analogClock's label margin", () => {
     }
   });
 
-  it("reaches 21.9 units past the dial box unmargined and 42.9 with 16:9 granted on the ring", () => {
+  it("reaches 21.9 units past the dial box unmargined and 39.2 with 16:9 granted on the ring", () => {
     const tallest = (margin?: number | null) => {
       const { element } = build(SWEEP, {
         labelPlacement: "ring",
@@ -1418,7 +1418,7 @@ describe("analogClock's label margin", () => {
     };
 
     expect(tallest()).toBeCloseTo(21.9, 1);
-    expect(tallest(SIXTEEN_NINE)).toBeCloseTo(42.9, 1);
+    expect(tallest(SIXTEEN_NINE)).toBeCloseTo(39.2, 1);
   });
 
 });

@@ -20,7 +20,11 @@
 import {
   type AgendaCard,
   type ClockEventInput,
+  type PanelMode,
+  type TimeFormat,
   PANEL_CARD_FONT_SIZE,
+  PANEL_NARROW_WIDTH_UNITS,
+  PANEL_WIDE_WIDTH_UNITS,
   PANEL_WIDTH_UNITS,
   agendaEntries,
   planAgendaCards,
@@ -31,7 +35,7 @@ import { RECT_PADDING_X, RECT_PADDING_Y, cardStrokeWidth, eventCardNodes } from 
 
 const ID_PREFIX = "agenda-card";
 
-/** The column's viewBox, in the dial's own units. */
+/** Default narrow column viewBox width, in the dial's own units. */
 export const PANEL_VIEWBOX_WIDTH = PANEL_WIDTH_UNITS;
 export const PANEL_VIEWBOX_HEIGHT = DIAL_VIEWBOX_SIZE;
 
@@ -40,11 +44,14 @@ export interface AgendaPanelParams {
   time: Date;
   /**
    * Whether each card states its event's length (#178) — the teacher's `showEventDurations`,
-   * resolved once by the host and handed to `agendaEntries`. Fixed for the panel's lifetime, so it
-   * is a construction parameter rather than something a tick can change. Defaulted on for a caller
-   * with no opinion.
+   * resolved once by the host and handed to `agendaEntries`. Controls only the duration portion;
+   * formatted clock times always render (#169).
    */
   showDurations?: boolean;
+  /** Clock time display format (`"12h"` with superscript `A`/`P`, or `"24h"` zero-padded) (#169). */
+  timeFormat?: TimeFormat;
+  /** Adaptive layout mode (`"wide"` `252u` shared trailing line, or `"narrow"` `183u` separate lines). */
+  mode?: PanelMode;
 }
 
 export interface AgendaPanelHandle {
@@ -55,28 +62,23 @@ export interface AgendaPanelHandle {
    * Advance the panel's clock.
    *
    * Rebuilds only when the set of cards actually changes, which is what an event ending looks like
-   * from here. Deliberately not keyed on the calendar minute the way the arcs are: an arc's
-   * *appearance* changes continuously while an event drains, so a minute is the useful grain there,
-   * but a card either is in the column or is not, and an event that ended at 14:00:12 should not
-   * leave a stale card up for the rest of the minute.
+   * from here.
    */
   setTime(time: Date): void;
+  /** Switch the column's adaptive width and trailing-line layout (`"wide"` 252u vs `"narrow"` 183u). */
+  setMode(mode: PanelMode): void;
   /**
    * The event ids the column is currently naming (#172).
-   *
-   * The dial drops a floating label whose event is in here *and* in collision, on the grounds that
-   * the name is already on screen at 21.2576 units on a plain ground. Read from the panel rather
-   * than re-derived by the dial so the set has **one** derivation: the column holds only what fits,
-   * so two answers computed from the same events would agree until the moment the panel overflowed.
    */
   namedIds(): Set<string>;
 }
 
+function widthForMode(mode: PanelMode): number {
+  return mode === "wide" ? PANEL_WIDE_WIDTH_UNITS : PANEL_NARROW_WIDTH_UNITS;
+}
+
 /**
  * Which cards are up, cheaply comparable — the rebuild trigger.
- *
- * Newline-joined rather than space-joined: calendar ids carry no spaces today, but `["a b", "c"]`
- * and `["a", "b c"]` would share a key, and a key collision here is a column that stops updating.
  */
 function cardKey(cards: AgendaCard[]): string {
   return cards.map((card) => card.id).join("\n");
@@ -86,13 +88,16 @@ export function agendaPanel({
   events,
   time,
   showDurations = true,
+  timeFormat = "12h",
+  mode = "narrow",
 }: AgendaPanelParams): AgendaPanelHandle {
+  let currentMode: PanelMode = mode;
+  let currentWidth = widthForMode(currentMode);
+
   const element = svg("svg", {
     "data-testid": "agenda-panel",
-    viewBox: `0 0 ${PANEL_VIEWBOX_WIDTH} ${PANEL_VIEWBOX_HEIGHT}`,
-    // A fallback for a page with no stylesheet, as on the dial: the stylesheet's box is definite on
-    // both axes, so nothing in the layout resolves against these (which is what #115 was).
-    width: PANEL_VIEWBOX_WIDTH,
+    viewBox: `0 0 ${currentWidth} ${PANEL_VIEWBOX_HEIGHT}`,
+    width: currentWidth,
     height: PANEL_VIEWBOX_HEIGHT,
   });
 
@@ -100,25 +105,23 @@ export function agendaPanel({
   element.append(layer);
 
   let currentEvents = events;
-  // The time the column is laid out at, so a `setEvents` between ticks uses the time the panel is
-  // actually showing rather than the one it loaded at.
   let currentTime = time;
   let renderedKey: string | null = null;
   /** What the column is naming, for the dial's suppression rule (#172). */
   let namedIds = new Set<string>();
 
   function render(): void {
-    const { cards } = planAgendaCards(agendaEntries(currentEvents, currentTime, showDurations), {
-      width: PANEL_VIEWBOX_WIDTH,
-      height: PANEL_VIEWBOX_HEIGHT,
-      fontSize: PANEL_CARD_FONT_SIZE,
-      // The shared card's own insets and border weight, passed in rather than looked up:
-      // `src/shared/` cannot reach `src/client/`, so `PANEL_CARD_PADDING` and `PANEL_CARD_STROKE`
-      // restate them and this is where the two meet. The stroke matters to the *geometry* because a
-      // border is centred on the card's edge, so the column has to hold half of it.
-      padding: { x: RECT_PADDING_X, y: RECT_PADDING_Y },
-      strokeWidth: cardStrokeWidth(PANEL_CARD_FONT_SIZE),
-    });
+    const { cards } = planAgendaCards(
+      agendaEntries(currentEvents, currentTime, showDurations, timeFormat),
+      {
+        width: currentWidth,
+        height: PANEL_VIEWBOX_HEIGHT,
+        fontSize: PANEL_CARD_FONT_SIZE,
+        padding: { x: RECT_PADDING_X, y: RECT_PADDING_Y },
+        strokeWidth: cardStrokeWidth(PANEL_CARD_FONT_SIZE),
+        sharedTrailingLine: currentMode === "wide",
+      }
+    );
 
     // Set before the early return, not after it: the ids are what the column is naming whether or
     // not this call had to repaint, and the dial reads them on its own schedule.
@@ -139,7 +142,7 @@ export function agendaPanel({
           width: card.width,
           height: card.height,
           color: card.color,
-          lines: card.lines,
+          lines: card.styledLines,
           fontSize: PANEL_CARD_FONT_SIZE,
         })
       );
@@ -152,9 +155,6 @@ export function agendaPanel({
     element,
     setEvents(next: ClockEventInput[]): void {
       currentEvents = next;
-      // A new event set can produce the same card ids with different text — a title edited on the
-      // calendar, or the fixture re-anchoring — so this rebuilds unconditionally rather than
-      // through the key, which only knows about identity.
       renderedKey = null;
       render();
     },
@@ -162,8 +162,16 @@ export function agendaPanel({
       currentTime = next;
       render();
     },
+    setMode(next: PanelMode): void {
+      if (next === currentMode) return;
+      currentMode = next;
+      currentWidth = widthForMode(currentMode);
+      element.setAttribute("viewBox", `0 0 ${currentWidth} ${PANEL_VIEWBOX_HEIGHT}`);
+      element.setAttribute("width", String(currentWidth));
+      renderedKey = null;
+      render();
+    },
     namedIds(): Set<string> {
-      // A copy, so a caller holding it cannot mutate what the panel believes it is showing.
       return new Set(namedIds);
     },
   };

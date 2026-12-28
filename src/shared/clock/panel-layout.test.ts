@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { labelCardHeight } from './fit-label';
+import { DURATION_MIN_FONT_SIZE, LINE_HEIGHT_RATIO, labelCardHeight } from './fit-label';
 import {
   PANEL_CARD_FONT_SIZE,
   PANEL_CARD_GAP,
   PANEL_CARD_MAX_TITLE_LINES,
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
+  PANEL_NARROW_WIDTH_UNITS,
+  PANEL_WIDE_MIN_MARGIN_UNITS,
+  PANEL_WIDE_WIDTH_UNITS,
   PANEL_WIDTH_UNITS,
   agendaEntries,
+  choosePanelMode,
   panelAllowed,
   panelFitsBoard,
   planAgendaCards
@@ -15,7 +19,12 @@ import {
 import { SWATCH_RESERVE } from './card-swatch';
 import { LABEL_MARGIN_KNEE_UNITS, PANEL_RESERVE_UNITS } from './label-margin';
 import { visualWidth } from './emoji';
-import { charBudget } from './pack-lines';
+import { CHAR_WIDTH_RATIO, charBudget } from './pack-lines';
+import {
+  SUPERSCRIPT_SCALE,
+  formatClockTimeRangeSegments,
+  timeSegmentsVisualWidth
+} from './time-format';
 import type { ClockEventInput } from './types';
 
 const DIAL_SIZE = 600;
@@ -63,27 +72,29 @@ function cardCount(lines: number, gap: number = PANEL_CARD_GAP): number {
 
 describe('PANEL_WIDTH_UNITS', () => {
   /**
-   * The column drawn and the width held out of the labels' margin have to be one number. Two that
-   * agree today is how a reserve stops matching the thing reserved — the labels would keep 180 units
-   * clear of a panel that had grown, and cards would land on it.
+   * The narrow column drawn and the default width held out of the labels' margin are one number
+   * (`183u`), and wide mode is locked at `252u` (#174 × #169).
    */
-  it('is the same 180 units label-margin.ts holds back for it', () => {
+  it('matches PANEL_NARROW_WIDTH_UNITS (183u) and PANEL_RESERVE_UNITS, with wide mode at 252u', () => {
+    expect(PANEL_NARROW_WIDTH_UNITS).toBe(183);
+    expect(PANEL_WIDE_WIDTH_UNITS).toBe(252);
+    expect(PANEL_WIDTH_UNITS).toBe(PANEL_NARROW_WIDTH_UNITS);
     expect(PANEL_WIDTH_UNITS).toBe(PANEL_RESERVE_UNITS);
   });
 });
 
 describe('panelFitsBoard', () => {
   /**
-   * ADR 0009's one absolute: "The dial never pays." The threshold is exactly where the remainder
-   * after the panel stops being at least as wide as the board is tall.
+   * ADR 0009's one absolute: "The dial never pays." The threshold at narrow `183u` is
+   * `(600 + 183) / 600 = 1.305` (`1305 × 1000`).
    */
   it.each([
     ['16:9', 1920, 1080, true],
     ['16:10', 1920, 1200, true],
     ['16:9 portrait', 1080, 1920, false],
     ['square', 1000, 1000, false],
-    ['exactly at the 1.3 threshold', 1300, 1000, true],
-    ['a hair under it', 1299.9, 1000, false]
+    ['exactly at the 1.305 threshold', 1305, 1000, true],
+    ['a hair under it', 1304.9, 1000, false]
   ])('%s → %s', (_name, width, height, expected) => {
     expect(panelFitsBoard({ width, height }, DIAL_SIZE)).toBe(expected);
   });
@@ -132,11 +143,67 @@ describe('panelFitsBoard', () => {
 
   /** Zero is the dial-size condition alone — the default, and what an unmeasurable page gives. */
   it('falls back to the dial-size condition with no minimum margin', () => {
-    expect(panelFitsBoard({ width: 1300, height: 1000 }, DIAL_SIZE, PANEL_RESERVE_UNITS, 0)).toBe(true);
+    expect(panelFitsBoard({ width: 1305, height: 1000 }, DIAL_SIZE, PANEL_RESERVE_UNITS, 0)).toBe(true);
   });
 
   it('treats a negative minimum as none rather than as credit', () => {
-    expect(panelFitsBoard({ width: 1300, height: 1000 }, DIAL_SIZE, PANEL_RESERVE_UNITS, -500)).toBe(true);
+    expect(panelFitsBoard({ width: 1305, height: 1000 }, DIAL_SIZE, PANEL_RESERVE_UNITS, -500)).toBe(true);
+  });
+});
+
+describe('choosePanelMode (#174 × #169)', () => {
+  /**
+   * Exact `#board` aspect thresholds:
+   * - Wide (`252u`, shared trailing line): `(600 + 252 + 2 × 145) / 600 = 1.9033...`
+   * - Narrow (`183u`, separate lines): `(600 + 183 + 2 × 75.4) / 600 = 1.5563...`
+   * - Below `1.5563`: `null` (hidden)
+   */
+  it.each([
+    ['16:9 rendered #board with #bar (aspect 2.1136)', 1762.32, 833.76, 'wide', 252, true],
+    ['16:9 1366×768 with #bar (aspect 2.1148)', 1253.9, 592.9, 'wide', 252, true],
+    ['16:9 no-bar #board (aspect ~1.911)', 1762.3, 922.3, 'wide', 252, true],
+    ['16:10 rendered #board with #bar (aspect 1.8834)', 1744.8, 926.4, 'narrow', 183, false],
+    ['16:10 1440×900 with #bar (aspect 1.8834)', 1308.6, 694.8, 'narrow', 183, false],
+    ['16:10 no-bar #board (aspect ~1.703)', 1744.8, 1024.8, 'narrow', 183, false],
+    ['3:2 with #bar (aspect 1.7539)', 1949.76, 1111.68, 'narrow', 183, false]
+  ] as const)(
+    '%s → %s (%iu, shared=%s)',
+    (_label, width, height, mode, widthUnits, sharedTrailingLine) => {
+      expect(choosePanelMode({ width, height }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)).toEqual({
+        mode,
+        widthUnits,
+        sharedTrailingLine
+      });
+    }
+  );
+
+  it.each([
+    ['4:3 rendered #board with #bar (aspect 1.5380)', 911.9, 592.9],
+    ['4:3 no-bar #board (aspect 1.390)', 912, 656],
+    ['1330×1000 no-bar #board', 1184, 854],
+    ['square board', 1000, 1000],
+    ['portrait board', 1080, 1920],
+    ['unlaid-out zero board', 0, 0]
+  ])('hides the panel on %s', (_label, width, height) => {
+    expect(choosePanelMode({ width, height }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)).toBeNull();
+  });
+
+  it('switches cleanly at the exact mathematical wide and narrow boundaries', () => {
+    const wideNeeded = DIAL_SIZE + PANEL_WIDE_WIDTH_UNITS + 2 * PANEL_WIDE_MIN_MARGIN_UNITS;
+    const narrowNeeded = DIAL_SIZE + PANEL_NARROW_WIDTH_UNITS + 2 * LABEL_MARGIN_KNEE_UNITS;
+
+    expect(
+      choosePanelMode({ width: wideNeeded, height: DIAL_SIZE }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode
+    ).toBe('wide');
+    expect(
+      choosePanelMode({ width: wideNeeded - 0.1, height: DIAL_SIZE }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode
+    ).toBe('narrow');
+    expect(
+      choosePanelMode({ width: narrowNeeded, height: DIAL_SIZE }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode
+    ).toBe('narrow');
+    expect(
+      choosePanelMode({ width: narrowNeeded - 0.1, height: DIAL_SIZE }, DIAL_SIZE, LABEL_MARGIN_KNEE_UNITS)
+    ).toBeNull();
   });
 });
 
@@ -250,39 +317,33 @@ describe('the card geometry against ADR 0009', () => {
    * stays visible rather than 13 drifting to 12 unremarked. The swatch still costs exactly one
    * character, which is worth knowing did not change with the body size.
    */
-  it('holds thirteen characters a line before the swatch, and twelve after it', () => {
-    const cardWidth = PANEL_WIDTH_UNITS - PANEL_CARD_STROKE;
+  it('holds 12 ch/ln in narrow 183u mode and 18 ch/ln in wide 252u mode after the flush swatch', () => {
+    const narrowCardWidth = PANEL_NARROW_WIDTH_UNITS - PANEL_CARD_STROKE;
+    const wideCardWidth = PANEL_WIDE_WIDTH_UNITS - PANEL_CARD_STROKE;
 
-    expect(charBudget(cardWidth - PANEL_CARD_PADDING.x * 2, PANEL_CARD_FONT_SIZE)).toBe(13);
     expect(
-      charBudget(cardWidth - SWATCH_RESERVE - PANEL_CARD_PADDING.x * 2, PANEL_CARD_FONT_SIZE)
+      charBudget(narrowCardWidth - SWATCH_RESERVE - PANEL_CARD_PADDING.x * 2, PANEL_CARD_FONT_SIZE)
     ).toBe(12);
+    expect(
+      charBudget(wideCardWidth - SWATCH_RESERVE - PANEL_CARD_PADDING.x * 2, PANEL_CARD_FONT_SIZE)
+    ).toBe(18);
   });
 
-  /**
-   * **The prompt this test was written to be, firing.** In its previous form it asserted the budget
-   * *could not* hold `HH:MM–HH:MM` — the reason the trailing line is a duration and not the clock
-   * times the brainstorm asks for — and said so:
-   *
-   * > If the budget ever reaches eleven, `HH:MM–HH:MM` becomes affordable and this test is the prompt
-   * > to revisit it.
-   *
-   * #174's type lever took it to twelve. So the assertion inverts: the budget affords the line, and
-   * what the trailing line should *say* is now a choice rather than a constraint.
-   *
-   * Deliberately still an assertion rather than a deletion, and deliberately not acted on here.
-   * #169 owns the choice — a duration states a length and a clock time states a boundary, which are
-   * different claims and the panel was justified on the second — and #178 is concurrently deciding
-   * whether durations are shown at all. This keeps the affordance from being lost between the two.
-   */
-  it('now affords an HH:MM–HH:MM line, which makes the trailing line #169’s choice', () => {
-    const cardWidth = PANEL_WIDTH_UNITS - PANEL_CARD_STROKE - SWATCH_RESERVE;
-    const budget = charBudget(cardWidth - PANEL_CARD_PADDING.x * 2, PANEL_CARD_FONT_SIZE);
+  it('clears worst-case crossing-noon 11:30ᴬ–12:15ᴾ in narrow 183u mode under CHAR_WIDTH_RATIO = 0.6', () => {
+    const textAreaWidth =
+      PANEL_NARROW_WIDTH_UNITS - PANEL_CARD_STROKE - SWATCH_RESERVE - PANEL_CARD_PADDING.x * 2;
+    const crossingNoon = formatClockTimeRangeSegments(
+      new Date(2026, 7, 22, 11, 30, 0),
+      new Date(2026, 7, 22, 12, 15, 0),
+      '12h'
+    );
+    const widthUnits =
+      timeSegmentsVisualWidth(crossingNoon, SUPERSCRIPT_SCALE) *
+      PANEL_CARD_FONT_SIZE *
+      CHAR_WIDTH_RATIO;
 
-    // `visualWidth`, not `.length` — that is what `fitLabelToWidth` gates the trailing line on, and
-    // the two part company the moment a glyph counts double.
+    expect(widthUnits).toBeLessThanOrEqual(textAreaWidth);
     expect(visualWidth('09:00–09:45')).toBe(11);
-    expect(budget).toBeGreaterThanOrEqual(visualWidth('09:00–09:45'));
   });
 });
 
@@ -327,53 +388,88 @@ describe('agendaEntries', () => {
     expect(backward.map((entry) => entry.id)).toEqual(['a', 'b']);
   });
 
-  it('resolves the colour emoji and inlines the event emoji, as the arcs do', () => {
+  it('resolves the colour emoji, inlines the event emoji, and formats 12h time segments + duration', () => {
     const [entry] = agendaEntries([event('a', '\u{1F7E1} \u{1F37D}️ Lunch', 0, 50)], NOW);
 
     expect(entry.title).toBe('\u{1F37D}️ Lunch');
     expect(entry.color).not.toBe('#3b82f6');
-    expect(entry.trailing).toBe('50 min');
+    expect(entry.timeSegments).toEqual([
+      { text: '9:00–9:50' },
+      { text: 'A', superscript: true }
+    ]);
+    expect(entry.duration).toBe('50 min');
   });
 
-  it('leaves the trailing line off an event too short to state a duration', () => {
+  it('leaves duration off an event too short to state one, while keeping timeSegments', () => {
     const [entry] = agendaEntries([event('a', 'Bell', 0, 0.4)], NOW);
-    expect(entry.trailing).toBeUndefined();
+    expect(entry.duration).toBeUndefined();
+    expect(entry.timeSegments).toEqual([
+      { text: '9:00–9:00' },
+      { text: 'A', superscript: true }
+    ]);
   });
 
   /**
-   * #178's panel link. With durations off no card states a length — the same absence a sub-minute
-   * event already produces, so the column is one line shorter per card rather than showing a mixed
-   * set. Asserted on an event that plainly *would* carry one (50 min), so this cannot pass by the
-   * duration being empty for another reason.
+   * #178 × #169: `showDurations=false` omits only the duration — formatted time ranges remain
+   * unconditionally on every card.
    */
-  it('states no duration on any card when durations are off', () => {
-    const events = [event('a', 'Yoga', 0, 50), event('b', 'Assembly', 10, 55)];
+  it('omits only duration when durations are off, preserving unconditional timeSegments', () => {
+    const events = [event('a', 'Yoga', 0, 50), event('b', 'Assembly', 150, 195)];
 
-    for (const entry of agendaEntries(events, NOW, false)) {
-      expect(entry.trailing).toBeUndefined();
+    const entries = agendaEntries(events, NOW, false, '12h');
+    for (const entry of entries) {
+      expect(entry.duration).toBeUndefined();
+      expect(entry.timeSegments.length).toBeGreaterThan(0);
     }
+    expect(entries[1].timeSegments).toEqual([
+      { text: '11:30' },
+      { text: 'A', superscript: true },
+      { text: '–12:15' },
+      { text: 'P', superscript: true }
+    ]);
+  });
+
+  it('formats 24h ranges with zero-padded HH:MM–HH:MM and no superscripts', () => {
+    const [entry] = agendaEntries([event('a', 'Lunch', 150, 195)], NOW, true, '24h');
+    expect(entry.timeSegments).toEqual([{ text: '11:30–12:15' }]);
+    expect(entry.duration).toBe('45 min');
   });
 
   it('states the duration when durations are on, which is the default', () => {
     const [byDefault] = agendaEntries([event('a', 'Yoga', 0, 50)], NOW);
     const [explicit] = agendaEntries([event('a', 'Yoga', 0, 50)], NOW, true);
 
-    expect(byDefault.trailing).toBe('50 min');
-    expect(explicit.trailing).toBe('50 min');
+    expect(byDefault.duration).toBe('50 min');
+    expect(explicit.duration).toBe('50 min');
   });
 });
 
 describe('planAgendaCards', () => {
+  const sampleTime = formatClockTimeRangeSegments(
+    new Date(2026, 7, 22, 9, 0, 0),
+    new Date(2026, 7, 22, 9, 30, 0),
+    '12h'
+  );
+  const crossingNoonTime = formatClockTimeRangeSegments(
+    new Date(2026, 7, 22, 11, 30, 0),
+    new Date(2026, 7, 22, 12, 15, 0),
+    '12h'
+  );
+
   const entries = (count: number) =>
     Array.from({ length: count }, (_unused, index) => ({
       id: `e${index}`,
       title: `Event number ${index} with a title long enough to wrap onto two lines`,
       color: '#3b82f6',
-      trailing: '30 min'
+      timeSegments: sampleTime,
+      duration: '30 min'
     }));
 
   it('stacks cards down the column with the gap between them', () => {
-    const { cards } = planAgendaCards(entries(3), { height: PANEL_HEIGHT });
+    const { cards } = planAgendaCards(entries(3), {
+      width: PANEL_WIDE_WIDTH_UNITS,
+      height: PANEL_HEIGHT
+    });
 
     expect(cards).toHaveLength(3);
     for (let index = 1; index < cards.length; index += 1) {
@@ -383,75 +479,150 @@ describe('planAgendaCards', () => {
     expect(cards[0].y).toBe(PANEL_CARD_STROKE / 2);
   });
 
-  /** The count above, arrived at through the planner rather than through the arithmetic. */
-  it('fits six three-line cards and reports the rest as dropped', () => {
-    const plan = planAgendaCards(entries(8), { height: PANEL_HEIGHT });
+  it('fits six tall 3-line cards in wide 252u mode with a shared times+duration line', () => {
+    const plan = planAgendaCards(entries(8), {
+      width: PANEL_WIDE_WIDTH_UNITS,
+      height: PANEL_HEIGHT,
+      sharedTrailingLine: true
+    });
 
     expect(plan.cards).toHaveLength(6);
     expect(plan.dropped).toBe(2);
     expect(plan.cards[0].lines).toHaveLength(3);
+    expect(plan.cards[0].lines[2]).toBe('9:00–9:30ᴬ 30 min');
+    expect(plan.cards[0].styledLines[2].runs).toEqual([
+      { text: '9:00–9:30' },
+      { text: 'A', fontSize: 11.6917, fontWeight: 600, superscript: true },
+      { text: ' 30 min', fontSize: DURATION_MIN_FONT_SIZE }
+    ]);
   });
 
-  /**
-   * Not just the rect — **the border too.** A border is centred on the card's edge and an outermost
-   * `<svg>` is `overflow: hidden` by UA default, so a card flush with the column had its left and
-   * right borders painted at half the weight of its horizontals: 1.6 px of stroke clipped at
-   * 1920×1080. Found by looking, since every attribute was correct.
-   */
-  it('keeps every card’s whole border inside the column', () => {
-    const { cards } = planAgendaCards(entries(8), { height: PANEL_HEIGHT });
+  it('fits worst-case crossing-noon 11:30ᴬ–12:15ᴾ + duration on one shared line in wide 252u mode', () => {
+    const { cards } = planAgendaCards(
+      [
+        {
+          id: 'noon',
+          title: 'Lunch Break',
+          color: '#3b82f6',
+          timeSegments: crossingNoonTime,
+          duration: '45 min'
+        }
+      ],
+      { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: true }
+    );
+
+    expect(cards[0].lines).toEqual(['Lunch Break', '11:30ᴬ–12:15ᴾ 45 min']);
+    expect(cards[0].styledLines[1].runs).toHaveLength(5);
+    expect(cards[0].styledLines[1].runs[4]).toEqual({
+      text: ' 45 min',
+      fontSize: DURATION_MIN_FONT_SIZE
+    });
+  });
+
+  it('falls back to a separate duration line instead of dropping times when a rare long duration overflows the shared wide line', () => {
+    const { cards } = planAgendaCards(
+      [
+        {
+          id: 'marathon',
+          title: 'All Day Workshop',
+          color: '#3b82f6',
+          timeSegments: crossingNoonTime,
+          duration: '12 hr 45'
+        }
+      ],
+      { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: true }
+    );
+
+    expect(cards[0].lines).toEqual(['All Day Workshop', '11:30ᴬ–12:15ᴾ', '12 hr 45']);
+    expect(cards[0].styledLines[2].fontSize).toBe(DURATION_MIN_FONT_SIZE);
+  });
+
+  it('uses separate lines in narrow 183u mode with 14.8803u duration height, and frees line 4 when durations are off', () => {
+    const withDur = planAgendaCards(
+      [
+        {
+          id: 'noon',
+          title: 'Parent Teacher Conference',
+          color: '#3b82f6',
+          timeSegments: crossingNoonTime,
+          duration: '45 min'
+        }
+      ],
+      { width: PANEL_NARROW_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: false }
+    );
+
+    expect(withDur.cards[0].lines).toHaveLength(4);
+    expect(withDur.cards[0].lines[2]).toBe('11:30ᴬ–12:15ᴾ');
+    expect(withDur.cards[0].lines[3]).toBe('45 min');
+    expect(withDur.cards[0].styledLines[3].fontSize).toBe(DURATION_MIN_FONT_SIZE);
+    expect(withDur.cards[0].height).toBeCloseTo(
+      (3 * PANEL_CARD_FONT_SIZE + DURATION_MIN_FONT_SIZE) * LINE_HEIGHT_RATIO +
+        PANEL_CARD_PADDING.y * 2,
+      6
+    );
+
+    const withoutDur = planAgendaCards(
+      entries(8).map((entry) => ({ ...entry, duration: undefined })),
+      { width: PANEL_NARROW_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: false }
+    );
+    expect(withoutDur.cards).toHaveLength(6);
+    expect(withoutDur.cards[0].lines).toHaveLength(3);
+  });
+
+  it('keeps every card’s whole border inside the column in both narrow and wide modes', () => {
     const half = PANEL_CARD_STROKE / 2;
 
-    expect(cards.length).toBeGreaterThan(0);
-    for (const card of cards) {
-      expect(card.x - half).toBeGreaterThanOrEqual(0);
-      expect(card.x + card.width + half).toBeLessThanOrEqual(PANEL_WIDTH_UNITS);
-      expect(card.y - half).toBeGreaterThanOrEqual(0);
-      expect(card.y + card.height + half).toBeLessThanOrEqual(PANEL_HEIGHT);
+    for (const width of [PANEL_NARROW_WIDTH_UNITS, PANEL_WIDE_WIDTH_UNITS]) {
+      const { cards } = planAgendaCards(entries(8), { width, height: PANEL_HEIGHT });
+      expect(cards.length).toBeGreaterThan(0);
+      for (const card of cards) {
+        expect(card.x - half).toBeGreaterThanOrEqual(0);
+        expect(card.x + card.width + half).toBeLessThanOrEqual(width);
+        expect(card.y - half).toBeGreaterThanOrEqual(0);
+        expect(card.y + card.height + half).toBeLessThanOrEqual(PANEL_HEIGHT);
+      }
     }
   });
 
-  /**
-   * A ragged right edge down a column of six reads as damage. The floating label wants a card no
-   * wider than its text — to stay off its neighbours — and the panel wants the opposite.
-   */
   it('gives every card the column’s full width, not its own text width', () => {
     const { cards } = planAgendaCards(
       [
-        { id: 'short', title: 'Yoga', color: '#fff', trailing: '22 min' },
-        { id: 'long', title: 'Swimming Group B Kit Check', color: '#fff', trailing: '1 hr' }
+        { id: 'short', title: 'Yoga', color: '#fff', timeSegments: sampleTime, duration: '22 min' },
+        {
+          id: 'long',
+          title: 'Swimming Group B Kit Check',
+          color: '#fff',
+          timeSegments: sampleTime,
+          duration: '1 hr'
+        }
       ],
-      { height: PANEL_HEIGHT }
+      { width: PANEL_NARROW_WIDTH_UNITS, height: PANEL_HEIGHT }
     );
 
-    const cardWidth = PANEL_WIDTH_UNITS - PANEL_CARD_STROKE;
+    const cardWidth = PANEL_NARROW_WIDTH_UNITS - PANEL_CARD_STROKE;
     expect(cards.map((card) => card.width)).toEqual([cardWidth, cardWidth]);
     expect(cards.map((card) => card.x)).toEqual([PANEL_CARD_STROKE / 2, PANEL_CARD_STROKE / 2]);
   });
 
-  /** A short title takes a shorter card, so the next one starts sooner and more than five may fit. */
-  it('lets one-line titles pack tighter than the ADR’s five', () => {
+  it('lets one-line titles pack tighter than the tall-card count', () => {
     const short = Array.from({ length: 9 }, (_unused, index) => ({
       id: `s${index}`,
       title: 'Yoga',
-      color: '#fff'
+      color: '#fff',
+      timeSegments: sampleTime
     }));
 
-    expect(planAgendaCards(short, { height: PANEL_HEIGHT }).cards.length).toBeGreaterThan(5);
+    expect(
+      planAgendaCards(short, { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT }).cards.length
+    ).toBeGreaterThan(6);
   });
 
-  /**
-   * Time order is the column's whole meaning. Skipping a tall card for a short one behind it would
-   * put 15:30 above 14:30.
-   *
-   * The filler count is the tall-card capacity, so it has to move with it: at five the column now has
-   * room left and the tiny card fits, which made this test pass while testing nothing (#174).
-   */
   it('stops at the first card that does not fit rather than reordering', () => {
     const tall = entries(cardCount(3));
-    const plan = planAgendaCards([...tall, { id: 'tiny', title: 'X', color: '#fff' }], {
-      height: PANEL_HEIGHT
-    });
+    const plan = planAgendaCards(
+      [...tall, { id: 'tiny', title: 'X', color: '#fff', timeSegments: sampleTime }],
+      { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT }
+    );
 
     expect(plan.cards.map((card) => card.id)).toEqual(tall.map((entry) => entry.id));
     expect(plan.dropped).toBe(1);
@@ -464,10 +635,11 @@ describe('planAgendaCards', () => {
           id: 'long',
           title: 'Parent Teacher Conference Planning Committee Notes and Actions and More',
           color: '#fff',
-          trailing: '1 hr'
+          timeSegments: sampleTime,
+          duration: '1 hr'
         }
       ],
-      { height: PANEL_HEIGHT }
+      { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT }
     );
 
     expect(cards[0].didOverflow).toBe(true);

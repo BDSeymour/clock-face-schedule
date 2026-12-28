@@ -196,16 +196,15 @@ describe("main.ts's load path", () => {
    */
   it("gates the column on the panel override, ahead of the fit test and never instead of it", () => {
     const [declaration] = sourceSays(
-      /function showPanel\([\s\S]*?\n\}/,
-      "`showPanel` is no longer a top-level function"
+      /function resolvePanelLayout\([\s\S]*?\n\}/,
+      "`resolvePanelLayout` is no longer a top-level function"
     );
     const body = declaration as string;
 
     // The whole expression, anchored at `return`: a substring match is what let `!panelPermitted`
     // through, and any negation, cast or call wrapped round the term breaks this instead.
-    expect(body).toMatch(/return\s*\(\s*panelPermitted\s*&&\s*panelFitsBoard\(/);
-    // Stated a second way, against the mutation itself, so the anchor above cannot be loosened
-    // without one of the two failing.
+    expect(body).toMatch(/return\s+panelPermitted\s*\?\s*choosePanelMode\(/);
+    expect(body).toMatch(/noticeFreeDialBox\(/);
     expect(body).not.toMatch(/[!~]\s*panelPermitted/);
     expect(body).not.toMatch(/panelPermitted\s*\|\|/);
   });
@@ -273,6 +272,22 @@ describe("main.ts's load path", () => {
     expect(body).toMatch(
       /resolveOverride\(\s*PREFERENCES\.timeFormat,\s*\[templated,\s*query\],\s*stored\s*\)/
     );
+  });
+
+  it("wires timeFormat into agendaPanel and updates --panel-units + panel.setMode in trackBoardLayout (#169, #174)", () => {
+    const [panelCall] = sourceSays(
+      /agendaPanel\(\{[\s\S]*?\}\)/,
+      "`agendaPanel` call no longer present in `startDisplay`"
+    );
+    expect(panelCall).toMatch(/\btimeFormat\b/);
+
+    const [trackFn] = sourceSays(
+      /function trackBoardLayout\([\s\S]*?\n\}/,
+      "`trackBoardLayout` is no longer a top-level function"
+    );
+    expect(trackFn).toMatch(/setProperty\(\s*["']--panel-units["']/);
+    expect(trackFn).toMatch(/panel\?\.setMode\(/);
+    expect(trackFn).toMatch(/measureLabelMargin\(\s*mount,\s*board,\s*statusLine,\s*layout\s*\?\s*layout\.widthUnits\s*:\s*null\s*\)/);
   });
 
   it("keeps timeFormat preference-only with no top-bar toggle (#169)", () => {

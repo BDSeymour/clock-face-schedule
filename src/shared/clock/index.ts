@@ -74,11 +74,18 @@ export {
   type FeatherSpan
 } from './feather';
 export {
+  DURATION_FONT_RATIO,
+  DURATION_MIN_FONT_SIZE,
   LINE_HEIGHT_RATIO,
+  cardHeightForLineSizes,
+  durationFontSize,
   fitLabelToClearedWidth,
   fitLabelToWidth,
   labelCardHeight,
   labelLineOffsets,
+  labelLineOffsetsForSizes,
+  type CardLine,
+  type CardTextRun,
   type ClearedLabelLayout,
   type LabelLayout
 } from './fit-label';
@@ -101,15 +108,21 @@ export {
   PANEL_CARD_MAX_TITLE_LINES,
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
+  PANEL_NARROW_WIDTH_UNITS,
+  PANEL_WIDE_MIN_MARGIN_UNITS,
+  PANEL_WIDE_WIDTH_UNITS,
   PANEL_WIDTH_UNITS,
   agendaEntries,
+  choosePanelMode,
   panelAllowed,
   panelFitsBoard,
   planAgendaCards,
   type AgendaCard,
   type AgendaCardPlan,
   type AgendaEntry,
-  type PanelBoard
+  type PanelBoard,
+  type PanelMode,
+  type PanelModeConfig
 } from './panel-layout';
 export {
   CHAR_WIDTH_RATIO,

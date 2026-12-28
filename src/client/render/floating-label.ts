@@ -15,6 +15,7 @@ import {
   SWATCH_RESERVE,
   adjustCompositeForContrast,
   clampLabelPosition,
+  durationFontSize,
   faceClearanceLimit,
   fitLabelToClearedWidth,
   labelCardHeight,
@@ -24,7 +25,13 @@ import {
   roundCoord,
 } from "../../shared/clock";
 import { BAND_BACKGROUND } from "./event-arc";
-import { cardStrokeWidth, eventCardNodes, RECT_PADDING_X, RECT_PADDING_Y } from "./event-card";
+import {
+  type EventCardLine,
+  cardStrokeWidth,
+  eventCardNodes,
+  RECT_PADDING_X,
+  RECT_PADDING_Y,
+} from "./event-card";
 import { svg } from "../svg";
 
 const ID_PREFIX = "floating-label";
@@ -51,7 +58,7 @@ const MAX_LINES = 3;
  * the caller cannot pair one of them with its own copy of the other.
  */
 export function maxLabelCardHeight(fontSize: number): number {
-  return labelCardHeight(MAX_LINES + 1, fontSize, RECT_PADDING_Y);
+  return labelCardHeight(MAX_LINES + 1, fontSize, RECT_PADDING_Y, durationFontSize(fontSize));
 }
 
 const CONNECTOR_OPACITY = 0.6;
@@ -153,6 +160,8 @@ export interface FloatingLabelGeometry {
   rect: Rect;
   /** Wrapped text plus any trailing duration line, outermost first. */
   lines: string[];
+  /** Per-line font sizes matching `lines`, applying `durationFontSize` to the duration line (#144). */
+  lineFontSizes: number[];
   /**
    * What bounded the card's width, so a spec can ask *why* a title was cut (#183).
    *
@@ -196,13 +205,19 @@ export function floatingLabelGeometry({
   // for any card this function produces, does nothing horizontally.
   const natural = polarToCartesian(cx, cy, labelRadius, cardAngle ?? anchorAngle);
   const frameLimit = labelWidthLimit(natural.x, clockBox);
+  const durFontSize = duration !== undefined ? durationFontSize(fontSize) : undefined;
   const faceLimitFor = (lineCount: number): number =>
     faceClearanceLimit(
       natural,
       cx,
       cy,
       faceRadius,
-      labelCardHeight(lineCount, fontSize, RECT_PADDING_Y)
+      labelCardHeight(
+        lineCount,
+        fontSize,
+        RECT_PADDING_Y,
+        durFontSize !== undefined && lineCount >= 2 ? durFontSize : undefined
+      )
     );
 
   // The swatch's room comes out of the text budget and goes back into the card's width, so the
@@ -223,13 +238,14 @@ export function floatingLabelGeometry({
   // narrower budget that bought (#183). `fitLabelToClearedWidth` scans that starting height down to
   // the smallest the card does not outgrow — not to the count it draws, which is the walk that
   // docstring rejects; it carries the termination and safety argument.
-  const { lines, width, height, clearedLines } = fitLabelToClearedWidth(
+  const { lines, lineFontSizes, width, height, clearedLines } = fitLabelToClearedWidth(
     text,
     fontSize,
     MAX_LINES,
     { x: RECT_PADDING_X, y: RECT_PADDING_Y },
     (lineCount) => Math.max(0, Math.min(frameLimit, faceLimitFor(lineCount)) - SWATCH_RESERVE),
-    duration
+    duration,
+    durFontSize
   );
   const cardWidth = width + SWATCH_RESERVE;
 
@@ -243,6 +259,7 @@ export function floatingLabelGeometry({
       height,
     },
     lines,
+    lineFontSizes,
     limits: { clearedLines, frame: frameLimit, face: faceLimitFor(clearedLines) },
   };
 }
@@ -261,8 +278,13 @@ export function floatingLabel(params: FloatingLabelParams): SVGGElement {
   const {
     rect: { x: left, y: top, width, height },
     lines,
+    lineFontSizes,
   } = floatingLabelGeometry(params);
   const centre = { x: left + width / 2, y: top + height / 2 };
+  const cardLines: EventCardLine[] = lines.map((line, index) => {
+    const lineSize = lineFontSizes[index] ?? fontSize;
+    return lineSize === fontSize ? line : { runs: [{ text: line }], fontSize: lineSize };
+  });
 
   // Stop the connector at the card's edge rather than letting it run underneath the fill.
   const connectorEnd = rectEdgeIntersection(centre, width, height, anchor);
@@ -288,7 +310,7 @@ export function floatingLabel(params: FloatingLabelParams): SVGGElement {
       width,
       height,
       color,
-      lines,
+      lines: cardLines,
       fontSize,
     })
   );

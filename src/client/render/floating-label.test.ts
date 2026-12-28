@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { SWATCH_GAP, SWATCH_RESERVE, SWATCH_WIDTH, compositeOver, contrastRatio, readableTextColor, roundCoord } from "../../shared/clock";
+import {
+  DURATION_MIN_FONT_SIZE,
+  SWATCH_GAP,
+  SWATCH_RESERVE,
+  SWATCH_WIDTH,
+  compositeOver,
+  contrastRatio,
+  durationFontSize,
+  readableTextColor,
+  roundCoord,
+} from "../../shared/clock";
 import { ARC_FILL_OPACITY, BAND_BACKGROUND, arcFillColor, arcOutlineColor } from "./event-arc";
-import { connectorColor, floatingLabel, floatingLabelGeometry } from "./floating-label";
+import {
+  connectorColor,
+  floatingLabel,
+  floatingLabelGeometry,
+  maxLabelCardHeight,
+} from "./floating-label";
 
 const CX = 300;
 const CY = 300;
@@ -562,11 +577,20 @@ describe("floatingLabel against the dial's real geometry", () => {
       expect(lineTexts(group)).toEqual(lines);
     });
 
-    it("grows the card downward by exactly one line", () => {
+    it("grows the card downward by the duration line's scaled height and floors its font at 14.8803u (#144)", () => {
       const plain = card(302.5, "Assembly");
       const withDuration = card(302.5, "Assembly", "45 min");
 
-      expect(withDuration.height).toBeCloseTo(plain.height + FONT * 1.4, 4);
+      expect(durationFontSize(FONT)).toBe(DURATION_MIN_FONT_SIZE);
+      expect(withDuration.height).toBeCloseTo(plain.height + DURATION_MIN_FONT_SIZE * 1.4, 4);
+      expect(line(withDuration.group, 0)?.getAttribute("font-size")).toBe(String(FONT));
+      expect(line(withDuration.group, 1)?.getAttribute("font-size")).toBe(
+        String(DURATION_MIN_FONT_SIZE)
+      );
+      expect(maxLabelCardHeight(FONT)).toBeCloseTo(
+        (3 * FONT + DURATION_MIN_FONT_SIZE) * 1.4 + 6,
+        4
+      );
     });
 
     /**
@@ -637,7 +661,7 @@ describe("floatingLabel against the dial's real geometry", () => {
 
         expect(lines).toEqual(["Spelling Test", "1 hr 10"]);
         expect(limits.clearedLines).toBe(2);
-        expect(limits.face).toBeCloseTo(187.0, 1);
+        expect(limits.face).toBeCloseTo(189.7, 1);
       });
 
       /**
@@ -674,7 +698,7 @@ describe("floatingLabel against the dial's real geometry", () => {
 
         expect(lines).toEqual(["Morning Notes", "and Daily", "Plans", "1 hr 10"]);
         expect(limits.clearedLines).toBe(4);
-        expect(limits.face).toBeCloseTo(155.9, 1);
+        expect(limits.face).toBeCloseTo(157.9, 1);
       });
     });
   });
