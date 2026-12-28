@@ -1,6 +1,6 @@
 # Plan: unified 12h/1h demo fixture
 
-**Status:** in progress — tracked in #212
+**Status:** done — shipped in #252
 **Issue:** #212
 **Docs:** `README.md`, `docs/plans/2026-08-18-recurring-demo-fixture.md`, & `docs/plans/2026-08-19-one-hour-scale-mode.md`
 
