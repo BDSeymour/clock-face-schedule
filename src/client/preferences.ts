@@ -46,6 +46,10 @@ export interface PreferenceStore {
    * server's echo still arrives and is still adopted; it is a correction rather than the answer.
    */
   reset(keys: readonly PreferenceKey[]): void;
+  /** Number of preference writes (saves or resets) abandoned after hitting the write deadline. */
+  abandonedWriteCount(): number;
+  /** Timestamp of the most recent abandoned preference write, or `null` if none has been abandoned. */
+  lastAbandonedWriteAt(): Date | null;
 }
 
 export interface PreferenceStoreOptions {
@@ -99,6 +103,11 @@ export interface PreferenceStoreOptions {
    * without fake timers, in a suite that needs none.
    */
   schedule?: (run: () => void, delayMs: number) => () => void;
+  /**
+   * Notified whenever a write hits its deadline and is abandoned (#167), receiving the cumulative
+   * abandoned write count.
+   */
+  onWriteAbandoned?: (count: number) => void;
 }
 
 /** One templated attribute, read as absent rather than as an error where it is not there. */
@@ -151,9 +160,12 @@ export function preferenceStore({
   deploymentWire,
   save,
   reset,
-  schedule = browserSchedule
+  schedule = browserSchedule,
+  onWriteAbandoned
 }: PreferenceStoreOptions): PreferenceStore {
   let values = decodePreferences(wire);
+  let abandonedCount = 0;
+  let lastAbandonedAt: Date | null = null;
 
   /**
    * What each preference is with the viewer's own store taken away — fixed for the life of the page,
@@ -225,10 +237,17 @@ export function preferenceStore({
 
     cancel = schedule(() => {
       end(() => {
+        abandonedCount += 1;
+        lastAbandonedAt = new Date();
         // The only record an abandoned write leaves. `main.ts` logs the sibling failures from inside
         // the functions handed in here, which is upstream of this deadline, so without a line the
         // failure would be invisible on a display nobody is watching.
         console.warn(`preference write abandoned after ${WRITE_DEADLINE_MS} ms — no answer`);
+        try {
+          onWriteAbandoned?.(abandonedCount);
+        } catch (error) {
+          console.warn(`onWriteAbandoned handler threw — ${(error as Error).message}`);
+        }
         drain();
       });
     }, WRITE_DEADLINE_MS);
@@ -385,6 +404,10 @@ export function preferenceStore({
         // display on a real layer rather than on a value that reached neither the store nor any.
         for (const key of named) delete queuedValues[key];
       } else sendKeys(named);
-    }
+    },
+
+    abandonedWriteCount: () => abandonedCount,
+
+    lastAbandonedWriteAt: () => (lastAbandonedAt ? new Date(lastAbandonedAt.getTime()) : null)
   };
 }
