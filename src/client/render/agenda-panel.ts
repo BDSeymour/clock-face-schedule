@@ -40,6 +40,7 @@ import {
   planAllDayBand,
   roundCoord,
 } from "../../shared/clock";
+import { prefersReducedMotion } from "../scale-swap";
 import { svg } from "../svg";
 import { DIAL_VIEWBOX_SIZE } from "./analog-clock";
 import {
@@ -148,14 +149,6 @@ function cardKey(
   return `${mode}:${agendaMode}:${agendaSide}\n${allDayPart}\n---\n${cardsPart}`;
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
 function concurrencySpinePath(
   firstCard: AgendaCard,
   lastCard: AgendaCard,
@@ -165,28 +158,17 @@ function concurrencySpinePath(
   const topY = roundCoord(firstCard.y + RECT_CORNER_RADIUS);
   const bottomY = roundCoord(lastCard.y + lastCard.height - RECT_CORNER_RADIUS);
   const r = SPINE_CORNER_RADIUS;
+  const dir = side === "right" ? 1 : -1;
+  const spineX = roundCoord(side === "right" ? 2.5 : panelWidth - 2.5);
+  const tickX = roundCoord(spineX + dir * 4);
+  const cornerX = roundCoord(spineX + dir * r);
 
-  if (side === "right") {
-    const spineX = 2.5;
-    const tickX = 6.5;
-    return [
-      `M ${tickX} ${topY}`,
-      `L ${spineX + r} ${topY}`,
-      `Q ${spineX} ${topY} ${spineX} ${topY + r}`,
-      `L ${spineX} ${bottomY - r}`,
-      `Q ${spineX} ${bottomY} ${spineX + r} ${bottomY}`,
-      `L ${tickX} ${bottomY}`,
-    ].join(" ");
-  }
-
-  const spineX = roundCoord(panelWidth - 2.5);
-  const tickX = roundCoord(panelWidth - 6.5);
   return [
     `M ${tickX} ${topY}`,
-    `L ${spineX - r} ${topY}`,
+    `L ${cornerX} ${topY}`,
     `Q ${spineX} ${topY} ${spineX} ${topY + r}`,
     `L ${spineX} ${bottomY - r}`,
-    `Q ${spineX} ${bottomY} ${spineX - r} ${bottomY}`,
+    `Q ${spineX} ${bottomY} ${cornerX} ${bottomY}`,
     `L ${tickX} ${bottomY}`,
   ].join(" ");
 }
@@ -220,6 +202,7 @@ export function agendaPanel({
   let currentEvents = events;
   let currentTime = time;
   let renderedKey: string | null = null;
+  let pendingRafId: number | null = null;
   let previousCardYs = new Map<string, number>();
   let namedIds = new Set<string>();
   let anchors = new Map<string, AgendaCardAnchor>();
@@ -281,6 +264,11 @@ export function agendaPanel({
     if (key === renderedKey) return;
     renderedKey = key;
 
+    if (pendingRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(pendingRafId);
+      pendingRafId = null;
+    }
+
     allDayLayer.textContent = "";
     for (const pill of band.pills) {
       allDayLayer.append(
@@ -332,7 +320,7 @@ export function agendaPanel({
     const reducedMotion = prefersReducedMotion();
     const shouldAnimate =
       animateAdvance && currentAgendaMode === "scrolling" && !reducedMotion;
-    const animatedWrappers: SVGGElement[] = [];
+    const animatedNodes: SVGElement[] = [];
 
     layer.textContent = "";
     if (shiftedCards.length === 0) {
@@ -386,7 +374,7 @@ export function agendaPanel({
           if (deltaY > 0.5) {
             wrapper.style.transition = "none";
             wrapper.style.transform = `translateY(${deltaY}px)`;
-            animatedWrappers.push(wrapper);
+            animatedNodes.push(wrapper);
           }
         }
 
@@ -394,37 +382,62 @@ export function agendaPanel({
       }
     }
 
-    if (animatedWrappers.length > 0 && typeof requestAnimationFrame === "function") {
-      if (typeof animatedWrappers[0].getBoundingClientRect === "function") {
-        void animatedWrappers[0].getBoundingClientRect();
-      }
-      requestAnimationFrame(() => {
-        for (const wrapper of animatedWrappers) {
-          wrapper.style.transition = "";
-          wrapper.style.transform = "translateY(0)";
-        }
-      });
-    }
-
     concurrencyLayer.textContent = "";
     const groups = findConcurrentGroups(timedCards);
     groups.forEach((group, idx) => {
       const firstCard = timedCards[group.startIndex];
       const lastCard = timedCards[group.endIndex];
-      concurrencyLayer.append(
-        svg("path", {
-          "data-testid": `agenda-concurrency-spine-${idx}`,
-          d: concurrencySpinePath(firstCard, lastCard, currentAgendaSide, currentWidth),
-          fill: "none",
-          stroke: "var(--muted-foreground)",
-          "stroke-width": SPINE_STROKE_WIDTH,
-          "stroke-linecap": "round",
-          "stroke-linejoin": "round",
-        })
-      );
+      const spine = svg("path", {
+        "data-testid": `agenda-concurrency-spine-${idx}`,
+        d: concurrencySpinePath(firstCard, lastCard, currentAgendaSide, currentWidth),
+        fill: "none",
+        stroke: "var(--muted-foreground)",
+        "stroke-width": SPINE_STROKE_WIDTH,
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      });
+
+      if (shouldAnimate) {
+        const firstPrevY = previousCardYs.get(firstCard.id);
+        const groupDeltaY =
+          firstPrevY !== undefined ? roundCoord(firstPrevY - firstCard.y) : 0;
+        const uniformShift =
+          groupDeltaY > 0.5 &&
+          timedCards.slice(group.startIndex, group.endIndex + 1).every((card) => {
+            const py = previousCardYs.get(card.id);
+            return py !== undefined && Math.abs(roundCoord(py - card.y) - groupDeltaY) <= 0.5;
+          });
+        if (uniformShift) {
+          spine.setAttribute("class", "agenda-card-group");
+          spine.style.transition = "none";
+          spine.style.transform = `translateY(${groupDeltaY}px)`;
+          animatedNodes.push(spine);
+        }
+      }
+
+      concurrencyLayer.append(spine);
     });
 
+    if (animatedNodes.length > 0 && typeof requestAnimationFrame === "function") {
+      if (typeof animatedNodes[0].getBoundingClientRect === "function") {
+        void animatedNodes[0].getBoundingClientRect();
+      }
+      pendingRafId = requestAnimationFrame(() => {
+        pendingRafId = null;
+        for (const node of animatedNodes) {
+          node.style.transition = "";
+          node.style.transform = "translateY(0)";
+        }
+      });
+    }
+
     previousCardYs = new Map(timedCards.map((card) => [card.id, card.y]));
+  }
+
+  function invalidateAndRender(): void {
+    renderedKey = null;
+    previousCardYs.clear();
+    render(false);
   }
 
   render(false);
@@ -433,9 +446,7 @@ export function agendaPanel({
     element,
     setEvents(next: ClockEventInput[]): void {
       currentEvents = next;
-      renderedKey = null;
-      previousCardYs.clear();
-      render(false);
+      invalidateAndRender();
     },
     setTime(next: Date): void {
       currentTime = next;
@@ -447,23 +458,17 @@ export function agendaPanel({
       currentWidth = PANEL_MODE_WIDTH[currentMode];
       element.setAttribute("viewBox", `0 0 ${currentWidth} ${PANEL_VIEWBOX_HEIGHT}`);
       element.setAttribute("width", String(currentWidth));
-      renderedKey = null;
-      previousCardYs.clear();
-      render(false);
+      invalidateAndRender();
     },
     setAgendaSide(next: ResolvedAgendaSide): void {
       if (next === currentAgendaSide) return;
       currentAgendaSide = next;
-      renderedKey = null;
-      previousCardYs.clear();
-      render(false);
+      invalidateAndRender();
     },
     setAgendaMode(next: AgendaMode): void {
       if (next === currentAgendaMode) return;
       currentAgendaMode = next;
-      renderedKey = null;
-      previousCardYs.clear();
-      render(false);
+      invalidateAndRender();
     },
     namedIds(): Set<string> {
       return new Set(namedIds);

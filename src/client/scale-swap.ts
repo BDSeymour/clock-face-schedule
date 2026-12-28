@@ -27,13 +27,22 @@ export const SWAPPING_ATTRIBUTE = "data-swapping";
 const SCALE_PARAM = "scale";
 const AGENDA_MODE_PARAM = "agendaMode";
 
-function withQueryParam(search: string, param: string, value: string): string {
+export function withQueryParam(search: string, param: string, value: string): string {
   const kept = search
     .replace(/^\?/, "")
     .split("&")
     .filter((pair) => pair !== "" && pair !== param && !pair.startsWith(`${param}=`));
 
   return `?${[...kept, `${param}=${value}`].join("&")}`;
+}
+
+/** Whether the viewer has asked for less motion, guarded for environments without `matchMedia`. */
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 /**

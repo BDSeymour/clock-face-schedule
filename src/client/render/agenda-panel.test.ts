@@ -85,10 +85,11 @@ function cardIds(element: SVGSVGElement): string[] {
   );
 }
 
-function rect(element: SVGSVGElement, id: string): { y: number; height: number; width: number } {
+function rect(element: SVGSVGElement, id: string): { x: number; y: number; height: number; width: number } {
   const node = element.querySelector(`[data-testid="agenda-card-rect-${id}"]`);
   if (!node) throw new Error(`no card for ${id}`);
   return {
+    x: Number(node.getAttribute("x")),
     y: Number(node.getAttribute("y")),
     height: Number(node.getAttribute("height")),
     width: Number(node.getAttribute("width")),
@@ -666,11 +667,18 @@ describe("agendaPanel", () => {
       expect(fill?.getAttribute("fill")).toBe(PROGRESS_BAR_FILL);
       expect(Number(fill?.getAttribute("height"))).toBe(PROGRESS_BAR_HEIGHT);
       expect(Number(fill?.getAttribute("width"))).toBeCloseTo(cardRect.width * 0.5, 2);
+      expect(Number(fill?.getAttribute("x")) + Number(fill?.getAttribute("width"))).toBeCloseTo(
+        cardRect.x + cardRect.width,
+        2
+      );
       expect(panel.element.querySelector('[data-testid="agenda-card-text-active-1"]')?.textContent).toContain("10m left");
 
       panel.setTime(new Date(NOW.getTime() + 5 * 60_000));
       const updatedFill = panel.element.querySelector('[data-testid="agenda-card-progress-fill-active"]');
       expect(Number(updatedFill?.getAttribute("width"))).toBeCloseTo(cardRect.width * 0.25, 2);
+      expect(
+        Number(updatedFill?.getAttribute("x")) + Number(updatedFill?.getAttribute("width"))
+      ).toBeCloseTo(cardRect.x + cardRect.width, 2);
       expect(panel.element.querySelector('[data-testid="agenda-card-text-active-1"]')?.textContent).toContain("5m left");
     });
 
@@ -762,13 +770,23 @@ describe("agendaPanel", () => {
 
       panel.setAgendaMode("day");
       expect(panel.element.querySelector('[data-testid="agenda-empty-state"]')?.textContent).toBe("All done for today");
+
+      const barePanel = agendaPanel({ events: [], time: NOW, agendaMode: "scrolling" });
+      const bareEmpty = barePanel.element.querySelector('[data-testid="agenda-empty-state"]');
+      expect(bareEmpty?.textContent).toBe("All done for today");
+      expect(Number(bareEmpty?.getAttribute("y"))).toBe(PANEL_VIEWBOX_HEIGHT / 2);
     });
 
-    it("animates surviving cards upward via translateY in scrolling mode and skips under reduced motion", () => {
-      const rafCallbacks: FrameRequestCallback[] = [];
+    it("animates surviving cards and concurrent spine upward via translateY, cancels stale rAF, and skips under reduced motion", () => {
+      const rafCallbacks: Map<number, FrameRequestCallback> = new Map();
+      let nextRafId = 1;
       const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-        rafCallbacks.push(cb);
-        return rafCallbacks.length;
+        const id = nextRafId++;
+        rafCallbacks.set(id, cb);
+        return id;
+      });
+      const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+        rafCallbacks.delete(id);
       });
       const originalMatchMedia = window.matchMedia;
       let reduced = false;
@@ -780,20 +798,38 @@ describe("agendaPanel", () => {
 
       try {
         const panel = agendaPanel({
-          events: [event("ending", "Assembly", -45, 0.2), event("next", "Lunch", 0.2, 55)],
+          events: [
+            event("ending-1", "Assembly 1", -45, 0.2),
+            event("ending-2", "Assembly 2", -30, 1.2),
+            event("next-a", "Lunch A", -10, 55),
+            event("next-b", "Lunch B", 10, 40),
+          ],
           time: NOW,
         });
-        const beforeY = rect(panel.element, "next").y;
+        const beforeY = rect(panel.element, "next-a").y;
 
         panel.setTime(new Date(NOW.getTime() + 13_000));
-        const afterY = rect(panel.element, "next").y;
-        const nextGroup = panel.element.querySelector('[data-testid="agenda-card-group-next"]') as SVGGElement;
-        expect(nextGroup.style.transform).toBe(`translateY(${roundCoord(beforeY - afterY)}px)`);
-        expect(rafCallbacks).toHaveLength(1);
-        rafCallbacks[0](16);
-        expect(nextGroup.style.transform).toBe("translateY(0)");
+        const afterY = rect(panel.element, "next-a").y;
+        const delta = roundCoord(beforeY - afterY);
+        const nextGroup = panel.element.querySelector('[data-testid="agenda-card-group-next-a"]') as SVGGElement;
+        const spine = panel.element.querySelector('[data-testid="agenda-concurrency-spine-0"]') as SVGPathElement;
+        expect(nextGroup.style.transform).toBe(`translateY(${delta}px)`);
+        expect(spine.style.transform).toBe(`translateY(${delta}px)`);
+        expect(rafCallbacks.size).toBe(1);
+
+        // Rapid second upward advance cancels pending rAF #1 and schedules rAF #2.
+        panel.setTime(new Date(NOW.getTime() + 73_000));
+        expect(cancelSpy).toHaveBeenCalledWith(1);
+        expect(rafCallbacks.size).toBe(1);
+        const pendingCb = [...rafCallbacks.values()][0];
+        pendingCb(16);
+        const currentGroup = panel.element.querySelector('[data-testid="agenda-card-group-next-a"]') as SVGGElement;
+        const currentSpine = panel.element.querySelector('[data-testid="agenda-concurrency-spine-0"]') as SVGPathElement;
+        expect(currentGroup.style.transform).toBe("translateY(0)");
+        expect(currentSpine.style.transform).toBe("translateY(0)");
 
         // With prefers-reduced-motion: reduce, no translateY / rAF animation is scheduled.
+        const rafCountBefore = nextRafId;
         reduced = true;
         const panelReduced = agendaPanel({
           events: [event("ending", "Assembly", -45, 0.2), event("next", "Lunch", 0.2, 55)],
@@ -802,9 +838,10 @@ describe("agendaPanel", () => {
         panelReduced.setTime(new Date(NOW.getTime() + 13_000));
         const reducedGroup = panelReduced.element.querySelector('[data-testid="agenda-card-group-next"]') as SVGGElement;
         expect(reducedGroup.style.transform).toBe("");
-        expect(rafCallbacks).toHaveLength(1);
+        expect(nextRafId).toBe(rafCountBefore);
       } finally {
         rafSpy.mockRestore();
+        cancelSpy.mockRestore();
         Object.defineProperty(window, "matchMedia", {
           configurable: true,
           writable: true,

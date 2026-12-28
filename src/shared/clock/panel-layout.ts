@@ -384,51 +384,53 @@ export function agendaEntries(
     0
   ).getTime();
 
-  return events
-    .filter((event) => {
-      if (event.isAllDay) return false;
-      const startMs = new Date(event.startDate).getTime();
-      const endMs = new Date(event.endDate).getTime();
-      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return false;
-      if (mode === 'day') {
-        return startMs < dayEndMs && endMs > dayStartMs;
-      }
-      return endMs > nowMs;
-    })
-    .sort((a, b) => {
-      const byStart = new Date(a.startDate).getTime() - new Date(b.startDate).getTime();
-      return byStart !== 0 ? byStart : a.id.localeCompare(b.id);
-    })
+  const resolved = events
     .map((event) => {
-      const parsed = parseEventTitle(event.title, event.fallbackColor);
+      if (event.isAllDay) return null;
       const start = new Date(event.startDate);
       const end = new Date(event.endDate);
       const startMs = start.getTime();
       const endMs = end.getTime();
-      const minutes = Math.round((endMs - startMs) / 60_000);
-      const progress = eventProgress(startMs, endMs, nowMs);
-      const isActive = progress.isActive;
-      const isElapsed = endMs <= nowMs;
-
-      const duration = !showDurations
-        ? undefined
-        : isActive
-          ? formatRemainingDuration(progress.remainingMs) || undefined
-          : formatEventDuration(minutes) || undefined;
-
-      return {
-        id: event.id,
-        title: combineTitleWithEmoji(parsed.cleanTitle, parsed.eventEmoji),
-        color: parsed.color,
-        timeSegments: formatClockTimeRangeSegments(start, end, timeFormat),
-        duration,
-        startMs,
-        endMs,
-        isActive,
-        isElapsed,
-        ...(isActive ? { progressRemaining: progress.remainingFraction } : {})
-      };
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+      if (mode === 'day') {
+        if (!(startMs < dayEndMs && endMs > dayStartMs)) return null;
+      } else if (!(endMs > nowMs)) {
+        return null;
+      }
+      return { event, start, end, startMs, endMs };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((a, b) => {
+      const byStart = a.startMs - b.startMs;
+      return byStart !== 0 ? byStart : a.event.id.localeCompare(b.event.id);
     });
+
+  return resolved.map(({ event, start, end, startMs, endMs }) => {
+    const parsed = parseEventTitle(event.title, event.fallbackColor);
+    const minutes = Math.round((endMs - startMs) / 60_000);
+    const progress = eventProgress(startMs, endMs, nowMs);
+    const isActive = progress.isActive;
+    const isElapsed = endMs <= nowMs;
+
+    const duration = !showDurations
+      ? undefined
+      : isActive
+        ? formatRemainingDuration(progress.remainingMs) || undefined
+        : formatEventDuration(minutes) || undefined;
+
+    return {
+      id: event.id,
+      title: combineTitleWithEmoji(parsed.cleanTitle, parsed.eventEmoji),
+      color: parsed.color,
+      timeSegments: formatClockTimeRangeSegments(start, end, timeFormat),
+      duration,
+      startMs,
+      endMs,
+      isActive,
+      isElapsed,
+      ...(isActive ? { progressRemaining: progress.remainingFraction } : {})
+    };
+  });
 }
 
 /**
@@ -659,22 +661,18 @@ export function planAgendaCards(
     }
 
     const groups = findConcurrentGroups(timedVisible);
-    const nextConcurrent = new Set<number>();
+    let added = false;
     for (const group of groups) {
       for (let g = group.startIndex; g <= group.endIndex; g += 1) {
-        nextConcurrent.add(timedVisible[g].entryIndex);
+        const entryIndex = timedVisible[g].entryIndex;
+        if (!concurrentIndices.has(entryIndex)) {
+          concurrentIndices.add(entryIndex);
+          added = true;
+        }
       }
     }
 
-    let same = nextConcurrent.size === concurrentIndices.size;
-    if (same) {
-      nextConcurrent.forEach((idx) => {
-        if (!concurrentIndices.has(idx)) same = false;
-      });
-    }
-    if (same) break;
-
-    concurrentIndices = nextConcurrent;
+    if (!added) break;
     pass = layoutPass(concurrentIndices);
   }
 

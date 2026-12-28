@@ -62,7 +62,7 @@ describe("the scale switch", () => {
     // The switch is a two-segment control precisely because "12 hours" turned off does not say
     // "1 hour". An on/off switch here would leave the unlit state unnamed.
     const { group } = build();
-    const labels = [...group.querySelectorAll(".scale-option-text")].map((node) => node.textContent);
+    const labels = [...group.querySelectorAll(".segmented-option-text")].map((node) => node.textContent);
 
     expect(labels).toEqual(["12 hours", "1 hour"]);
   });
@@ -120,7 +120,7 @@ describe("the agenda mode switch", () => {
     expect(agendaInputs.map((input) => input.value)).toEqual(["scrolling", "day"]);
     expect(agendaInputs.filter((input) => input.checked).map((input) => input.value)).toEqual(["day"]);
     expect(agendaGroup.dataset["agendaMode"]).toBe("day");
-    expect([...agendaGroup.querySelectorAll(".agenda-mode-option-text")].map((n) => n.textContent)).toEqual([
+    expect([...agendaGroup.querySelectorAll(".segmented-option-text")].map((n) => n.textContent)).toEqual([
       "Upcoming",
       "Full day",
     ]);

@@ -54,7 +54,7 @@ import {
   analogClock,
 } from "./render/analog-clock";
 import { type ScheduleStatus, describeStatus, nextStatus } from "./schedule-status";
-import { scaleSwapper, withAgendaModeParam, withScaleParam } from "./scale-swap";
+import { prefersReducedMotion, scaleSwapper, withQueryParam } from "./scale-swap";
 import { teacherBar } from "./teacher-bar";
 
 const TICK_INTERVAL_MS = 1_000;
@@ -172,32 +172,23 @@ function chosenScale(mount: Element, preferences: PreferenceStore): DialScaleId 
  * not rewrite — `replaceState` throws in a sandbox without `allow-same-origin`, and the dial is
  * correct either way.
  */
-function recordScale(mount: Element, scale: DialScaleId): void {
-  if (mount instanceof HTMLElement) mount.dataset["scale"] = scale;
+function recordMountParam(
+  mount: Element,
+  datasetKey: string,
+  param: string,
+  value: string
+): void {
+  if (mount instanceof HTMLElement) mount.dataset[datasetKey] = value;
 
   try {
     window.history.replaceState(
       window.history.state,
       "",
-      withScaleParam(window.location.search, scale) + window.location.hash
+      withQueryParam(window.location.search, param, value) + window.location.hash
     );
   } catch (error) {
-    console.warn(`scale not written to the URL — ${(error as Error).message}`);
+    console.warn(`${param} not written to the URL — ${(error as Error).message}`);
   }
-}
-
-/**
- * Whether the viewer has asked for less motion — in which case the scale swap happens at the press
- * rather than behind a fade.
- *
- * Guarded on `matchMedia` itself: the fade is a nicety and a host without the API must still be able
- * to change scale.
- */
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
 }
 
 /**
@@ -258,20 +249,6 @@ function chosenAgendaMode(mount: Element | null): AgendaMode {
     if (raw === "day" || raw === "scrolling") return raw;
   }
   return "scrolling";
-}
-
-function recordAgendaMode(mount: Element, mode: AgendaMode): void {
-  if (mount instanceof HTMLElement) mount.dataset["agendaMode"] = mode;
-
-  try {
-    window.history.replaceState(
-      window.history.state,
-      "",
-      withAgendaModeParam(window.location.search, mode) + window.location.hash
-    );
-  } catch (error) {
-    console.warn(`agendaMode not written to the URL — ${(error as Error).message}`);
-  }
 }
 
 /**
@@ -739,7 +716,7 @@ function startDisplay(): void {
   function changeScale(next: DialScaleId): void {
     if (next === currentScale) return;
     currentScale = next;
-    recordScale(dial, next);
+    recordMountParam(dial, "scale", "scale", next);
     // The press is what persists, and only the press: a board opened once on `?scale=1h` to check
     // an arc must not leave every later visitor on the 1-hour dial with nobody having chosen it.
     // Fire-and-forget, like every write here — a setting the store did not keep costs the next
@@ -751,7 +728,7 @@ function startDisplay(): void {
   function changeAgendaMode(next: AgendaMode): void {
     if (next === currentAgendaMode) return;
     currentAgendaMode = next;
-    recordAgendaMode(dial, next);
+    recordMountParam(dial, "agendaMode", "agendaMode", next);
     panel?.setAgendaMode(next);
     lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
     updateAgendaSide(lastTickAt);

@@ -62,9 +62,6 @@ export interface TeacherBarHandle {
 
 interface SegmentedSwitchConfig<T extends string> {
   groupClass: string;
-  thumbClass: string;
-  optionClass: string;
-  textClass: string;
   ariaLabel: string;
   datasetKey: string;
   inputName: string;
@@ -75,9 +72,6 @@ interface SegmentedSwitchConfig<T extends string> {
 
 function buildSegmentedSwitch<T extends string>({
   groupClass,
-  thumbClass,
-  optionClass,
-  textClass,
   ariaLabel,
   datasetKey,
   inputName,
@@ -92,13 +86,13 @@ function buildSegmentedSwitch<T extends string>({
   group.dataset[datasetKey] = initialValue;
 
   const thumb = document.createElement("span");
-  thumb.className = `segmented-switch-thumb ${thumbClass}`;
+  thumb.className = "segmented-switch-thumb";
   thumb.setAttribute("aria-hidden", "true");
   group.append(thumb);
 
   for (const option of options) {
     const label = document.createElement("label");
-    label.className = `segmented-option ${optionClass}`;
+    label.className = "segmented-option";
 
     // Native radios, not buttons with `role="radio"`: arrow keys, roving focus and the one-checked
     // invariant all come free.
@@ -109,7 +103,7 @@ function buildSegmentedSwitch<T extends string>({
     input.checked = option.id === initialValue;
 
     const text = document.createElement("span");
-    text.className = `segmented-option-text ${textClass}`;
+    text.className = "segmented-option-text";
     text.textContent = option.label;
 
     input.addEventListener("change", () => {
@@ -140,9 +134,6 @@ export function teacherBar({
 
   const agendaGroup = buildSegmentedSwitch({
     groupClass: "agenda-mode-switch",
-    thumbClass: "agenda-mode-switch-thumb",
-    optionClass: "agenda-mode-option",
-    textClass: "agenda-mode-option-text",
     ariaLabel: "Agenda mode",
     datasetKey: "agendaMode",
     inputName: AGENDA_MODE_INPUT_NAME,
@@ -153,9 +144,6 @@ export function teacherBar({
 
   const scaleGroup = buildSegmentedSwitch({
     groupClass: "scale-switch",
-    thumbClass: "scale-switch-thumb",
-    optionClass: "scale-option",
-    textClass: "scale-option-text",
     ariaLabel: "Dial scale",
     datasetKey: "scale",
     inputName: SCALE_INPUT_NAME,

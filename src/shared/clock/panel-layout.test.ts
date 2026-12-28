@@ -491,6 +491,41 @@ describe('agendaEntries', () => {
     expect(entries[1].progressRemaining).toBeCloseTo(0.75, 6);
     expect(entries[2]).toMatchObject({ isElapsed: false, isActive: false, duration: '1 hr' });
   });
+
+  it('includes late-evening events across a local DST fall-back day in day mode', () => {
+    const dstNow = new Date(2026, 10, 1, 9, 0, 0); // US DST fall-back Sunday (local calendar day)
+    const lateEveningStart = new Date(2026, 10, 1, 23, 15, 0);
+    const lateEveningEnd = new Date(2026, 10, 1, 23, 45, 0);
+    const nextDayStart = new Date(2026, 10, 2, 0, 0, 0);
+    const nextDayEnd = new Date(2026, 10, 2, 0, 30, 0);
+
+    const entries = agendaEntries(
+      [
+        {
+          id: 'late',
+          title: 'Late Check',
+          startDate: lateEveningStart.toISOString(),
+          endDate: lateEveningEnd.toISOString(),
+          isAllDay: false,
+          fallbackColor: '#3b82f6'
+        },
+        {
+          id: 'next-day',
+          title: 'Midnight',
+          startDate: nextDayStart.toISOString(),
+          endDate: nextDayEnd.toISOString(),
+          isAllDay: false,
+          fallbackColor: '#3b82f6'
+        }
+      ],
+      dstNow,
+      true,
+      '12h',
+      'day'
+    );
+
+    expect(entries.map((e) => e.id)).toEqual(['late']);
+  });
 });
 
 describe('eventGapEntry', () => {
@@ -805,6 +840,54 @@ describe('planAgendaCards', () => {
     expect(leftPlan.cards[1].width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
     expect(leftPlan.cards[2].x).toBe(inset);
     expect(leftPlan.cards[2].width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
+  });
+
+  it('keeps concurrent gutter monotonic without oscillating on 18-char wide-mode wrapping boundaries', () => {
+    // Reproduces the LOGIC-1 2-cycle case: 6 one-line solo cards followed by an overlapping pair
+    // with an 18-char two-word title ("ABCDEFGHIJKLMNO PQ") that wraps to 2 lines once guttered.
+    const inputs: AgendaEntry[] = [
+      ...Array.from({ length: 6 }, (_unused, idx) =>
+        makeEntry({
+          id: `solo-${idx}`,
+          title: `Solo ${idx}`,
+          startMs: idx * 60_000,
+          endMs: idx * 60_000 + 30_000
+        })
+      ),
+      makeEntry({
+        id: 'overlap-a',
+        title: 'ABCDEFGHIJKLMNO PQ',
+        startMs: 400_000,
+        endMs: 500_000
+      }),
+      makeEntry({
+        id: 'overlap-b',
+        title: 'ABCDEFGHIJKLMNO PQ',
+        startMs: 420_000,
+        endMs: 520_000
+      })
+    ];
+
+    const plan = planAgendaCards(inputs, {
+      width: PANEL_WIDE_WIDTH_UNITS,
+      height: PANEL_HEIGHT,
+      sharedTrailingLine: true,
+      agendaSide: 'right'
+    });
+
+    const visibleTimed = plan.cards.filter((c) => !c.isGap);
+    const fullWidth = PANEL_WIDE_WIDTH_UNITS - PANEL_CARD_STROKE;
+    const inset = PANEL_CARD_STROKE / 2;
+    const soloCards = visibleTimed.filter((c) => c.id.startsWith('solo-'));
+    for (const card of soloCards) {
+      expect(card.x).toBe(inset);
+      expect(card.width).toBeCloseTo(fullWidth, 4);
+    }
+    // Monotonic convergence keeps overlap-a guttered rather than oscillating back to an
+    // un-guttered concurrent pair where the spine would overlap card borders.
+    const overlapA = visibleTimed.find((c) => c.id === 'overlap-a');
+    expect(overlapA?.x).toBeCloseTo(inset + PANEL_SPINE_GUTTER, 4);
+    expect(overlapA?.width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
   });
 
   it('is empty rather than negative on a column with no height or no usable width', () => {

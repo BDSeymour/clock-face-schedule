@@ -153,7 +153,15 @@ export function getFetchWindow(
   const { windowStart: rollingStart, windowEnd: rollingEnd } = getRollingWindow(time);
   const marginMs = marginHours * 60 * 60 * 1000;
   const dayStart = getDayStart(time);
-  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+  const dayEnd = new Date(
+    dayStart.getFullYear(),
+    dayStart.getMonth(),
+    dayStart.getDate() + 1,
+    0,
+    0,
+    0,
+    0
+  );
   // The margin only buffers the rolling bound against poll drift — the day floor/ceiling is a
   // fixed boundary that does not move between polls, so it takes no margin of its own.
   return {
