@@ -1,13 +1,17 @@
-# Claude Code commands
+# Legacy Claude Code commands (archived fallback)
 
-Project slash commands for agentic maintenance of this repo. Run them in Claude
-Code from the repo root.
+> **Archived fallback:** Interactive and semi-autonomous sessions now use the
+> auto-discovered [`delivery-cycle`](../skills/delivery-cycle/SKILL.md) skill in
+> `.agents/skills/delivery-cycle/SKILL.md`. This directory preserves the prior
+> single-agent unattended `/implement-issue` runbook and hourly Routine mirror.
+
+Project slash commands for unattended maintenance of this repo.
 
 | Command            | What it does |
 | ------------------ | ------------ |
 | `/implement-issue` | Picks one eligible open GitHub issue and delivers it end-to-end: plan → phased implementation (in an isolated git worktree, where the run created its own branch) → tests → **visual verification** → draft PR → self-review → ready-for-review. Designed to run unattended; safe to invoke manually too. |
 
-Read `CLAUDE.md` at the repo root before running it. It carries the conventions
+Read `AGENTS.md` at the repo root before running it. It carries the conventions
 this command assumes — in particular that **a claim about the rendered dial is
 not credible until it has been measured or looked at**, which is the single
 lesson this project has re-learned the most.
@@ -29,7 +33,7 @@ under the driver's current prompt an agent may not merge one at all**, because
 the maintainer is the only merge gate by choice.
 
 The driver is a Claude Code Routine, and **its prompt is mirrored in
-[`.claude/routine-prompt.md`](../routine-prompt.md)** with the reasoning for each
+[`.agents/legacy/routine-prompt.md`](./routine-prompt.md)** with the reasoning for each
 clause. That prompt decides what this command does *between* the lines it
 documents: how a session picks its work, and — the part that is not obvious from
 reading the command — what it does when it can pick none. Read it before

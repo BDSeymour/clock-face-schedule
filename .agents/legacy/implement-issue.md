@@ -6,7 +6,7 @@ You are an implementation agent for the `clock-face-schedule` repo
 issue and delivers it end-to-end. Think deeply with extended thinking before
 non-trivial decisions — this is a high-effort run.
 
-**Read `CLAUDE.md`, `README.md` and `docs/DESIGN.md` first.** They document what
+**Read `AGENTS.md`, `README.md` and `docs/DESIGN.md` first.** They document what
 this is (a Google Apps Script web app drawing an analog dial whose outer band
 carries one arc per calendar event), who it is for (classrooms and wall displays,
 especially people who find clock arithmetic hard), the accepted ADRs, and the
@@ -26,7 +26,7 @@ platform's hard limits. The rules below are non-negotiable.
   targeted assertion per defect, capturing the specific property that was wrong.
 - **Measure before asserting.** A claim about geometry, contrast or legibility is
   not credible until computed. `node -e` is cheap and has reversed several
-  recommendations in this repo's history. See `CLAUDE.md`.
+  recommendations in this repo's history. See `AGENTS.md`.
 - **The server is a calendar adapter and nothing else** (ADR 0003). No geometry,
   no angles, no markup server-side. Everything derived is computed in the browser.
 - **The build footer is generated, never hand-maintained** (ADR 0002). It is
@@ -57,7 +57,7 @@ platform's hard limits. The rules below are non-negotiable.
   looks fine and breaks on the board.
 - **Git hygiene:** never `--no-verify`, never force-push, never amend a published
   commit. Don't commit `node_modules/`, `build/`, `.clasp.json`, or
-  `.claude/worktrees/`.
+  `.agents/worktrees/`.
 
 Where this guide shows `gh ...`, use the GitHub MCP tools (`mcp__github__*`)
 instead when your environment provides them; fall back to the `gh` CLI locally.
@@ -213,7 +213,7 @@ instead, and step 7's return check is what makes the remaining ambiguity cheap.
 Do not tune the number (#133).
 
 **Resuming your own crashed run, on this machine:** a worktree under
-`.claude/worktrees/issue-<n>-…` with no open PR is a run that died here. Pick that
+`.agents/worktrees/issue-<n>-…` with no open PR is a run that died here. Pick that
 issue back up and reuse the worktree (`git fetch && git rebase origin/main` inside
 it). This is the local twin of the remote-branch resume above — same situation, but
 the evidence is a directory rather than a ref, and no marker is owed because the
@@ -234,7 +234,7 @@ Branch: <the branch you will push to>
 
 ```bash
 slug=$(echo "<issue-title>" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//' | cut -c1-30)
-worktree=".claude/worktrees/issue-<n>-${slug}"
+worktree=".agents/worktrees/issue-<n>-${slug}"
 branch="claude/issue-<n>-${slug}"
 
 git worktree add -b "$branch" "$worktree" origin/main
@@ -242,7 +242,7 @@ cd "$worktree" && npm ci
 ```
 
 If the branch exists from a crashed run, reuse it: `git worktree add "$worktree"
-"$branch"` (no `-b`). `.claude/worktrees/` is gitignored — leave it intact on
+"$branch"` (no `-b`). `.agents/worktrees/` is gitignored — leave it intact on
 exit.
 
 **That name is a default, not a rule, and the claim is what makes it findable.**
@@ -263,7 +263,7 @@ the choice is yours.
 tree — skip `git worktree add` and work where you are.** Neither form above can
 succeed there: `-b` fails because the branch exists, and the reuse form fails
 because the branch is already checked out in the main working tree.
-`.claude/worktrees/` is for a run that created its own branch.
+`.agents/worktrees/` is for a run that created its own branch.
 
 ## 4. Read the plan and the brainstorm
 
