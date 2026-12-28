@@ -301,8 +301,9 @@ describe("eventArc", () => {
 
       // A 4-deep ring (~15.56u) whose title is suppressed for stack depth rather than overflow:
       // no curved title renders, and the standalone glyph fills the whole ring including its border.
-      const ringInner = 276.44;
-      const ringOuter = 292;
+      const fourDeepRingHeight = (OUTER - INNER) / 4;
+      const ringOuter = OUTER;
+      const ringInner = ringOuter - fourDeepRingHeight;
       const ringHeight = ringOuter - ringInner;
 
       for (const state of [

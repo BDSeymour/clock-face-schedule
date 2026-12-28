@@ -1,6 +1,6 @@
 # Plan: deep-cluster title suppression and full-height standalone emoji (#70)
 
-**Status:** in progress — tracked in #70
+**Status:** done — shipped in #249
 **Issue:** #70
 **Docs:** `docs/DESIGN.md`, `docs/plans/2026-12-28-agenda-leaders-and-corridor-guard.md`
 

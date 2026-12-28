@@ -550,11 +550,10 @@ export function analogClock({
       // arc keeps its emoji at full ring height. Read off the cluster, not the capped `depth`, so a
       // cluster deeper than `maxRings` — whose extra members share the innermost ring — is caught too.
       const isDeepCluster = assigned.clusterDepth > MAX_ON_ARC_TITLE_DEPTH;
-      const isOverflow =
-        isDeepCluster ||
-        (layout.fit.didOverflow &&
-          (arcSpan >= EMOJI_MIN_SPAN_DEGREES ||
-            (fullDurationDegrees > 0 && fullDurationDegrees < EMOJI_MIN_SPAN_DEGREES)));
+      const eligibleForOverflow =
+        arcSpan >= EMOJI_MIN_SPAN_DEGREES ||
+        (fullDurationDegrees > 0 && fullDurationDegrees < EMOJI_MIN_SPAN_DEGREES);
+      const isOverflow = (isDeepCluster || layout.fit.didOverflow) && eligibleForOverflow;
 
       arcsLayer.append(
         eventArc({
@@ -564,7 +563,7 @@ export function analogClock({
           innerRadius: ringInnerRadius,
           outerRadius: ringOuterRadius,
           layout,
-          forceHideTitle: isOverflow,
+          forceHideTitle: isOverflow || isDeepCluster,
           isElapsed: elapsed.has(event.id),
           bandThickness: arcThickness,
           nowAngle,

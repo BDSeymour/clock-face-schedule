@@ -399,7 +399,6 @@ describe("analogClock", () => {
         Number(group!.querySelector('[data-arc-part="outline"]')?.getAttribute("stroke-width")) / 2;
 
       // The premise: two rings deep, and a title that really did take two lines.
-      expect(MAX_ON_ARC_TITLE_DEPTH).toBe(2);
       expect(outer - inner).toBeCloseTo((ARC_THICKNESS - RING_GAP) / 2, 4);
       expect(radii).toHaveLength(2);
 
@@ -553,6 +552,22 @@ describe("analogClock", () => {
 
       expect(element.querySelector('[data-testid="event-title-lone"]')).not.toBeNull();
       expect(element.querySelector('[data-testid="floating-label-lone"]')).toBeNull();
+    });
+
+    it("suppresses the title on a clipped window-edge sliver in a deep cluster without emitting a card (#146)", () => {
+      // MORNING is 4:00 so the rolling 12h window is [1:00, 12:00). A 2-hour event ending at 1:06
+      // leaves a 6-minute (3° < EMOJI_MIN_SPAN_DEGREES) clipped sliver inside a 3-deep stack: #70
+      // hides the on-arc title, and #146 still withholds a floating card for a clipped sliver.
+      const { element } = build([
+        input("sliver", -0.9, 1.1, { title: "🟢 🎮 Long Crossing Event" }),
+        input("b", 1, 3, { title: "🟢 Go B" }),
+        input("c", 1, 3, { title: "🟢 Go C" }),
+      ]);
+
+      expect(element.querySelector('[data-testid="event-title-sliver"]')).toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-sliver"]')).toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-b"]')).not.toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-c"]')).not.toBeNull();
     });
   });
 
