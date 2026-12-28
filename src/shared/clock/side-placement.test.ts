@@ -4,6 +4,7 @@ import {
   SIDE_SECTOR_START,
   adrBandClearingCircle,
   bandClearingLocus,
+  sectorTarget,
   separationDegrees,
   sideCardAngles,
   sideForAngle,
@@ -389,5 +390,81 @@ describe('sideCardAngles', () => {
     );
 
     expect(verticalGap(LOCUS, first, second)).toBeGreaterThanOrEqual(104 - 1e-9);
+  });
+
+  describe('horizontal-connector targeting (#138 Decision #4)', () => {
+    const CLEAR_LOCUS = 460.5;
+    const ANCHOR_RADIUS = 292;
+    const yAt = (radius: number, bearing: number) =>
+      -radius * Math.cos((bearing * Math.PI) / 180);
+
+    it.each([0, 30, 60, 90, 120, 150, 179, 180, 210, 270, 330, 359])(
+      'matches the anchor vertical y when target lies inside the sector (%s°)',
+      (angle) => {
+        const cardAngle = sectorTarget(angle, ANCHOR_RADIUS, CLEAR_LOCUS);
+        expect(Math.abs(yAt(CLEAR_LOCUS, cardAngle) - yAt(ANCHOR_RADIUS, angle))).toBeLessThan(1e-9);
+      }
+    );
+
+    it('clamps cleanly at sector ends when horizontal targeting exceeds [45°, 135°] / [225°, 315°]', () => {
+      const NARROW_LOCUS = 350;
+      expect(sectorTarget(0, ANCHOR_RADIUS, NARROW_LOCUS)).toBe(RIGHT.start);
+      expect(sectorTarget(170, ANCHOR_RADIUS, NARROW_LOCUS)).toBe(RIGHT.end);
+      expect(sectorTarget(180, ANCHOR_RADIUS, NARROW_LOCUS)).toBe(LEFT.start);
+      expect(sectorTarget(350, ANCHOR_RADIUS, NARROW_LOCUS)).toBe(LEFT.end);
+      // Even when anchorRadius > locusRadius, clamping [-1, 1] avoids NaN and clamps to sector bounds.
+      expect(sectorTarget(0, 350, 297.84)).toBe(RIGHT.start);
+      expect(sectorTarget(180, 350, 297.84)).toBe(LEFT.start);
+    });
+
+    it('falls back cleanly to clamped angle when anchorRadius or locusRadius is non-finite or invalid', () => {
+      expect(sectorTarget(60, NaN, CLEAR_LOCUS)).toBe(60);
+      expect(sectorTarget(60, -10, CLEAR_LOCUS)).toBe(60);
+      expect(sectorTarget(60, Infinity, CLEAR_LOCUS)).toBe(60);
+      expect(sectorTarget(60, ANCHOR_RADIUS, 0)).toBe(60);
+      expect(sectorTarget(60, ANCHOR_RADIUS, -400)).toBe(60);
+      expect(sectorTarget(60, ANCHOR_RADIUS, NaN)).toBe(60);
+      expect(sectorTarget(15, -10, CLEAR_LOCUS)).toBe(RIGHT.start);
+    });
+
+    it('keeps |card.y - anchor.y| ≈ 0 for uncrowded cards across both sides', () => {
+      const anchors = [30, 90, 150, 210, 270, 330];
+      const angles = sideCardAngles(
+        anchors.map((anchorAngle) => ({
+          anchorAngle,
+          anchorRadius: ANCHOR_RADIUS,
+          cardHeight: 60,
+        })),
+        CLEAR_LOCUS
+      );
+
+      anchors.forEach((anchorAngle, index) => {
+        const cardY = yAt(CLEAR_LOCUS, angles[index]);
+        const anchorY = yAt(ANCHOR_RADIUS, anchorAngle);
+        expect(Math.abs(cardY - anchorY)).toBeLessThan(1e-9);
+      });
+    });
+
+    it('preserves clockwise angular order when multiple cards clamp to the same sector bound', () => {
+      const angles = sideCardAngles(
+        [
+          { anchorAngle: 20, anchorRadius: ANCHOR_RADIUS, cardHeight: 40 },
+          { anchorAngle: 5, anchorRadius: ANCHOR_RADIUS, cardHeight: 40 },
+        ],
+        350
+      );
+      expect(angles[0]).toBeGreaterThan(angles[1]);
+    });
+
+    it('still separates stacked pairs vertically via isotonic regression with anchorRadius set', () => {
+      const [first, second] = sideCardAngles(
+        [
+          { anchorAngle: 30, anchorRadius: ANCHOR_RADIUS, cardHeight: 104 },
+          { anchorAngle: 30, anchorRadius: ANCHOR_RADIUS, cardHeight: 104 },
+        ],
+        CLEAR_LOCUS
+      );
+      expect(verticalGap(CLEAR_LOCUS, first, second)).toBeGreaterThanOrEqual(104 - 1e-9);
+    });
   });
 });
