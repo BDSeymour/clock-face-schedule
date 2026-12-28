@@ -1,6 +1,6 @@
 # Plan: agenda playhead math and 5u right-anchored progress bar primitive
 
-**Status:** in progress — tracked in #40
+**Status:** done — Part 1 shipped in #247; Part 2 shipped in #248
 **Issue:** #40
 **Docs:** `docs/DESIGN.md` (ADR 0003, ADR 0009), `docs/plans/2026-08-18-shared-event-card.md`, `docs/plans/2026-12-27-flush-swatch-dark-cards.md`
 

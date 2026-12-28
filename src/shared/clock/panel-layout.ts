@@ -9,8 +9,15 @@
  * Pure arithmetic over numbers the caller reads off the DOM — no host types, so `src/shared/`
  * compiles without the DOM lib (ADR 0003) and every figure here is checkable in node.
  */
+import {
+  eventProgress,
+  findConcurrentGroups,
+  findCurrentEventGap,
+  formatRemainingDuration
+} from './agenda-playhead';
+import type { ResolvedAgendaSide } from './agenda-side';
 import { SWATCH_RESERVE } from './card-swatch';
-import { combineTitleWithEmoji, parseEventTitle, roundCoord } from './clock-utils';
+import { combineTitleWithEmoji, getDayStart, parseEventTitle, roundCoord } from './clock-utils';
 import { formatEventDuration } from './duration';
 import { visualWidth } from './emoji';
 import {
@@ -288,6 +295,26 @@ export function panelAllowed(layers: readonly (string | null | undefined)[]): bo
   return true;
 }
 
+export const AGENDA_MODES = ['scrolling', 'day'] as const;
+
+export type AgendaMode = (typeof AGENDA_MODES)[number];
+
+/** Synthetic card id for the calm `"Now · Free"` gap card (#40). */
+export const EVENT_GAP_CARD_ID = '__event-gap__';
+
+/**
+ * Height (in viewBox units) of the bottom right-anchored progress bar on active and gap cards (#40).
+ * Literal matching `PROGRESS_BAR_HEIGHT` in `event-card.ts` (ADR 0003); parity-tested in
+ * `agenda-panel.test.ts`.
+ */
+export const PANEL_PROGRESS_BAR_HEIGHT = 5;
+
+/**
+ * Horizontal gutter (in viewBox units) reserved on the clock-facing edge of concurrent cards
+ * (`size >= 2`) for the G1 concurrency spine (#40).
+ */
+export const PANEL_SPINE_GUTTER = 8;
+
 /** An event resolved to the text and colour a card draws, before it is wrapped or placed. */
 export interface AgendaEntry {
   id: string;
@@ -300,58 +327,133 @@ export interface AgendaEntry {
    */
   timeSegments: TimeSegment[];
   /**
-   * Formatted event duration (e.g. `"45 min"`, `"1 hr 30"`), or `undefined` when durations are off
-   * (`showDurations = false`) or the event is shorter than one minute.
+   * Formatted event duration (e.g. `"45 min"`, `"1 hr 30"`), or `formatRemainingDuration`
+   * (e.g. `"10m left"`) when active, or `undefined` when durations are off (`showDurations = false`)
+   * or an inactive event is shorter than one minute.
    */
   duration?: string;
+  /** Optional smaller-font subtitle line (used by `"Now · Free"` gap cards at `durationFontSize`). */
+  subtitle?: string;
+  /** Epoch milliseconds of event start (or current time for a gap card). */
+  startMs: number;
+  /** Epoch milliseconds of event end (or next timed event start for a gap card). */
+  endMs: number;
+  /** True iff `startMs <= nowMs < endMs` for a timed event. */
+  isActive: boolean;
+  /** True iff `endMs <= nowMs` for a timed event (visible in `"day"` mode). */
+  isElapsed: boolean;
+  /** Remaining fraction in `[0, 1]` for active timed cards and `"Now · Free"` gap cards (#40). */
+  progressRemaining?: number;
+  /** True for the synthetic `"Now · Free"` event-gap card (#40). */
+  isGap?: boolean;
 }
 
 /**
- * The events the panel lists: **still running or still to come**, earliest first.
+ * The events the panel lists:
+ * - `"scrolling"` (default): **still running or still to come** (`endMs > nowMs`), earliest first.
+ * - `"day"`: all timed events overlapping the local calendar day `[dayStart, nextMidnight)`,
+ *   including earlier elapsed events (marked `isElapsed = true`).
  *
- * Deliberately not scoped to the calendar day. "Whole day" versus "a scrolling window" is #41's two
- * display modes, and day-scoping would empty the panel near midnight — and in demo mode, where the
- * fixture is anchored to the rolling window rather than to a day. "What is running and what is next"
- * is the reading that is honest under both, and it is the placeholder #41 replaces.
+ * Active events replace total duration with remaining time (`"10m left"`, `"<1m left"`) when
+ * `showDurations` is `true`, and carry `progressRemaining` for the `5u` white bottom bar (#40).
  *
  * All-day events are dropped, as they are from the dial.
  *
  * Ties break on id so the order is total: two events starting in the same minute must not swap
  * places between renders on a wall left up for weeks.
- *
- * Every card carries `timeSegments` unconditionally (#169); `showDurations` controls only whether
- * `duration` is populated (#178).
  */
 export function agendaEntries(
   events: ClockEventInput[],
   now: Date,
   showDurations = true,
-  timeFormat: TimeFormat = '12h'
+  timeFormat: TimeFormat = '12h',
+  mode: AgendaMode = 'scrolling'
 ): AgendaEntry[] {
   const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs)) return [];
 
-  return events
-    .filter((event) => !event.isAllDay && new Date(event.endDate).getTime() > nowMs)
-    .sort((a, b) => {
-      const byStart = new Date(a.startDate).getTime() - new Date(b.startDate).getTime();
-      return byStart !== 0 ? byStart : a.id.localeCompare(b.id);
-    })
+  const dayStart = getDayStart(now);
+  const dayStartMs = dayStart.getTime();
+  const dayEndMs = new Date(
+    dayStart.getFullYear(),
+    dayStart.getMonth(),
+    dayStart.getDate() + 1,
+    0,
+    0,
+    0,
+    0
+  ).getTime();
+
+  const resolved = events
     .map((event) => {
-      const parsed = parseEventTitle(event.title, event.fallbackColor);
+      if (event.isAllDay) return null;
       const start = new Date(event.startDate);
       const end = new Date(event.endDate);
-      const minutes = Math.round((end.getTime() - start.getTime()) / 60_000);
-
-      return {
-        id: event.id,
-        title: combineTitleWithEmoji(parsed.cleanTitle, parsed.eventEmoji),
-        color: parsed.color,
-        timeSegments: formatClockTimeRangeSegments(start, end, timeFormat),
-        // Empty under a minute, which would otherwise emit a zero-width line. Absent for the whole
-        // panel when durations are off (#178), leaving the unconditional time range untouched (#169).
-        duration: showDurations ? formatEventDuration(minutes) || undefined : undefined
-      };
+      const startMs = start.getTime();
+      const endMs = end.getTime();
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+      if (mode === 'day') {
+        if (!(startMs < dayEndMs && endMs > dayStartMs)) return null;
+      } else if (!(endMs > nowMs)) {
+        return null;
+      }
+      return { event, start, end, startMs, endMs };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((a, b) => {
+      const byStart = a.startMs - b.startMs;
+      return byStart !== 0 ? byStart : a.event.id.localeCompare(b.event.id);
     });
+
+  return resolved.map(({ event, start, end, startMs, endMs }) => {
+    const parsed = parseEventTitle(event.title, event.fallbackColor);
+    const minutes = Math.round((endMs - startMs) / 60_000);
+    const progress = eventProgress(startMs, endMs, nowMs);
+    const isActive = progress.isActive;
+    const isElapsed = endMs <= nowMs;
+
+    const duration = !showDurations
+      ? undefined
+      : isActive
+        ? formatRemainingDuration(progress.remainingMs) || undefined
+        : formatEventDuration(minutes) || undefined;
+
+    return {
+      id: event.id,
+      title: combineTitleWithEmoji(parsed.cleanTitle, parsed.eventEmoji),
+      color: parsed.color,
+      timeSegments: formatClockTimeRangeSegments(start, end, timeFormat),
+      duration,
+      startMs,
+      endMs,
+      isActive,
+      isElapsed,
+      ...(isActive ? { progressRemaining: progress.remainingFraction } : {})
+    };
+  });
+}
+
+/**
+ * Build the calm neutral `"Now · Free"` gap card entry when `findCurrentEventGap(events, now)`
+ * detects free time before the next upcoming timed event (#40).
+ */
+export function eventGapEntry(events: ClockEventInput[], now: Date): AgendaEntry | null {
+  const gap = findCurrentEventGap(events, now);
+  if (!gap) return null;
+
+  return {
+    id: EVENT_GAP_CARD_ID,
+    title: gap.title,
+    subtitle: gap.subtitle,
+    color: '#6b7280',
+    timeSegments: [],
+    startMs: now.getTime(),
+    endMs: gap.nextStart.getTime(),
+    isActive: false,
+    isElapsed: false,
+    progressRemaining: gap.remainingFraction,
+    isGap: true
+  };
 }
 
 /** An entry wrapped and placed in the column. */
@@ -427,6 +529,10 @@ export function planAgendaCards(
      * `width >= PANEL_WIDE_WIDTH_UNITS`.
      */
     sharedTrailingLine?: boolean;
+    /** Side of the dial the agenda column sits on (`"right"` insets left; `"left"` keeps `x = inset`). */
+    agendaSide?: ResolvedAgendaSide;
+    /** Gutter reserved on the clock-facing edge of concurrent cards (`size >= 2`). Defaults to `8u`. */
+    spineGutter?: number;
   }
 ): AgendaCardPlan {
   const width = options.width ?? PANEL_WIDTH_UNITS;
@@ -436,79 +542,139 @@ export function planAgendaCards(
   const padding = options.padding ?? PANEL_CARD_PADDING;
   const stroke = Math.max(0, options.strokeWidth ?? PANEL_CARD_STROKE);
   const sharedTrailingLine = options.sharedTrailingLine ?? width >= PANEL_WIDE_WIDTH_UNITS;
+  const agendaSide = options.agendaSide ?? 'right';
+  const spineGutter = Math.max(0, options.spineGutter ?? PANEL_SPINE_GUTTER);
 
-  const cards: AgendaCard[] = [];
   const inset = stroke / 2;
-  const cardWidth = Math.max(0, width - stroke);
-  if (cardWidth <= 0) return { cards: [], dropped: entries.length };
+  const fullCardWidth = Math.max(0, width - stroke);
+  if (fullCardWidth <= 0) return { cards: [], dropped: entries.length };
 
-  const textAreaWidth = Math.max(0, cardWidth - SWATCH_RESERVE - padding.x * 2);
-  const titleBudget = charBudget(textAreaWidth, fontSize);
   const durFontSize = durationFontSize(fontSize);
-  const durBudget = charBudget(textAreaWidth, durFontSize);
-  let y = inset;
 
-  for (const entry of entries) {
-    const titleFit = packLines(normaliseText(entry.title), titleBudget, maxTitleLines);
-    const lines: string[] = [...titleFit.lines];
-    const styledLines: CardLine[] = titleFit.lines.map((line) => ({
-      runs: [{ text: line }],
-      fontSize
-    }));
+  const layoutPass = (concurrentEntryIndices: ReadonlySet<number>) => {
+    const cards: AgendaCard[] = [];
+    const entryIndices: number[] = [];
+    let y = inset;
 
-    const hasTime = entry.timeSegments.length > 0;
-    const timeWidth = hasTime
-      ? timeSegmentsVisualWidth(entry.timeSegments) * fontSize * CHAR_WIDTH_RATIO
-      : 0;
-    const timeFits = hasTime && timeWidth <= textAreaWidth;
-    const dur = entry.duration && entry.duration.length > 0 ? entry.duration : undefined;
-    const durFitsAlone = dur !== undefined && visualWidth(dur) <= durBudget;
-    const inlineDuration = sharedTrailingLine && dur !== undefined ? ` ${dur}` : undefined;
-    const sharedFits =
-      timeFits &&
-      inlineDuration !== undefined &&
-      timeWidth + textWidth(inlineDuration, durFontSize) <= textAreaWidth;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      const hasGutter = !entry.isGap && spineGutter > 0 && concurrentEntryIndices.has(i);
+      const cardWidth = Math.max(0, fullCardWidth - (hasGutter ? spineGutter : 0));
+      const cardX = hasGutter && agendaSide === 'right' ? roundCoord(inset + spineGutter) : inset;
 
-    if (sharedFits && inlineDuration !== undefined) {
-      lines.push(`${segmentsToPlainText(entry.timeSegments)}${inlineDuration}`);
-      styledLines.push({
-        runs: [
-          ...timeRunsForSegments(entry.timeSegments, fontSize),
-          { text: inlineDuration, fontSize: durFontSize }
-        ],
+      const textAreaWidth = Math.max(0, cardWidth - SWATCH_RESERVE - padding.x * 2);
+      const titleBudget = charBudget(textAreaWidth, fontSize);
+      const durBudget = charBudget(textAreaWidth, durFontSize);
+
+      const titleFit = packLines(normaliseText(entry.title), titleBudget, maxTitleLines);
+      const lines: string[] = [...titleFit.lines];
+      const styledLines: CardLine[] = titleFit.lines.map((line) => ({
+        runs: [{ text: line }],
         fontSize
-      });
-    } else {
-      if (timeFits) {
-        lines.push(segmentsToPlainText(entry.timeSegments));
-        styledLines.push({ runs: timeRunsForSegments(entry.timeSegments, fontSize), fontSize });
+      }));
+
+      const hasTime = entry.timeSegments.length > 0;
+      const timeWidth = hasTime
+        ? timeSegmentsVisualWidth(entry.timeSegments) * fontSize * CHAR_WIDTH_RATIO
+        : 0;
+      const timeFits = hasTime && timeWidth <= textAreaWidth;
+      const dur = entry.duration && entry.duration.length > 0 ? entry.duration : undefined;
+      const durFitsAlone = dur !== undefined && visualWidth(dur) <= durBudget;
+      const inlineDuration = sharedTrailingLine && dur !== undefined ? ` ${dur}` : undefined;
+      const sharedFits =
+        timeFits &&
+        inlineDuration !== undefined &&
+        timeWidth + textWidth(inlineDuration, durFontSize) <= textAreaWidth;
+
+      if (sharedFits && inlineDuration !== undefined) {
+        lines.push(`${segmentsToPlainText(entry.timeSegments)}${inlineDuration}`);
+        styledLines.push({
+          runs: [
+            ...timeRunsForSegments(entry.timeSegments, fontSize),
+            { text: inlineDuration, fontSize: durFontSize }
+          ],
+          fontSize
+        });
+      } else {
+        if (timeFits) {
+          lines.push(segmentsToPlainText(entry.timeSegments));
+          styledLines.push({ runs: timeRunsForSegments(entry.timeSegments, fontSize), fontSize });
+        }
+        if (dur !== undefined && durFitsAlone) {
+          lines.push(dur);
+          styledLines.push({ runs: [{ text: dur }], fontSize: durFontSize });
+        }
       }
-      if (dur !== undefined && durFitsAlone) {
-        lines.push(dur);
-        styledLines.push({ runs: [{ text: dur }], fontSize: durFontSize });
+
+      if (entry.subtitle && entry.subtitle.length > 0) {
+        const subFit = packLines(normaliseText(entry.subtitle), durBudget, 2);
+        for (const subLine of subFit.lines) {
+          lines.push(subLine);
+          styledLines.push({ runs: [{ text: subLine }], fontSize: durFontSize });
+        }
+      }
+
+      const progressExtra =
+        entry.progressRemaining !== undefined && Number.isFinite(entry.progressRemaining)
+          ? PANEL_PROGRESS_BAR_HEIGHT
+          : 0;
+      const height =
+        cardHeightForLineSizes(
+          styledLines.map((line) => line.fontSize),
+          fontSize,
+          padding.y
+        ) + progressExtra;
+
+      if (y + height + inset > options.height) break;
+
+      cards.push({
+        ...entry,
+        lines,
+        styledLines,
+        x: cardX,
+        y,
+        width: roundCoord(cardWidth),
+        height,
+        didOverflow: titleFit.didOverflow
+      });
+      entryIndices.push(i);
+      y += height + gap;
+    }
+
+    return { cards, entryIndices };
+  };
+
+  let concurrentIndices = new Set<number>();
+  let pass = layoutPass(concurrentIndices);
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const timedVisible: { entryIndex: number; startMs: number; endMs: number }[] = [];
+    for (let k = 0; k < pass.cards.length; k += 1) {
+      const card = pass.cards[k];
+      if (!card.isGap) {
+        timedVisible.push({
+          entryIndex: pass.entryIndices[k],
+          startMs: card.startMs,
+          endMs: card.endMs
+        });
       }
     }
 
-    const height = cardHeightForLineSizes(
-      styledLines.map((line) => line.fontSize),
-      fontSize,
-      padding.y
-    );
+    const groups = findConcurrentGroups(timedVisible);
+    let added = false;
+    for (const group of groups) {
+      for (let g = group.startIndex; g <= group.endIndex; g += 1) {
+        const entryIndex = timedVisible[g].entryIndex;
+        if (!concurrentIndices.has(entryIndex)) {
+          concurrentIndices.add(entryIndex);
+          added = true;
+        }
+      }
+    }
 
-    if (y + height + inset > options.height) break;
-
-    cards.push({
-      ...entry,
-      lines,
-      styledLines,
-      x: inset,
-      y,
-      width: cardWidth,
-      height,
-      didOverflow: titleFit.didOverflow
-    });
-    y += height + gap;
+    if (!added) break;
+    pass = layoutPass(concurrentIndices);
   }
 
-  return { cards, dropped: entries.length - cards.length };
+  return { cards: pass.cards, dropped: entries.length - pass.cards.length };
 }

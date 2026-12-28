@@ -7,12 +7,13 @@
  * scale it was opened on, and it reports the new one before the dial has caught up.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DialScaleId } from "../shared/clock";
+import type { AgendaMode, DialScaleId } from "../shared/clock";
 import { teacherBar } from "./teacher-bar";
 
-function build(scale: DialScaleId = "12h") {
+function build(scale: DialScaleId = "12h", agendaMode: AgendaMode = "scrolling") {
   const onScaleChange = vi.fn();
-  const bar = teacherBar({ scale, onScaleChange });
+  const onAgendaModeChange = vi.fn();
+  const bar = teacherBar({ scale, onScaleChange, agendaMode, onAgendaModeChange });
   // Appended, because a radio group's one-checked invariant is enforced across a document tree and
   // an orphaned pair would let both inputs be checked at once.
   document.body.append(bar.element);
@@ -20,8 +21,20 @@ function build(scale: DialScaleId = "12h") {
   const group = bar.element.querySelector(".scale-switch");
   if (!(group instanceof HTMLElement)) throw new Error("no scale switch in the bar");
 
+  const agendaGroup = bar.element.querySelector(".agenda-mode-switch");
+  if (!(agendaGroup instanceof HTMLElement)) throw new Error("no agenda mode switch in the bar");
+
   const inputs = [...group.querySelectorAll("input")];
-  return { bar, group, inputs, onScaleChange };
+  const agendaInputs = [...agendaGroup.querySelectorAll("input")];
+  return {
+    bar,
+    group,
+    inputs,
+    onScaleChange,
+    agendaGroup,
+    agendaInputs,
+    onAgendaModeChange,
+  };
 }
 
 function press(input: HTMLInputElement): void {
@@ -49,7 +62,7 @@ describe("the scale switch", () => {
     // The switch is a two-segment control precisely because "12 hours" turned off does not say
     // "1 hour". An on/off switch here would leave the unlit state unnamed.
     const { group } = build();
-    const labels = [...group.querySelectorAll(".scale-option-text")].map((node) => node.textContent);
+    const labels = [...group.querySelectorAll(".segmented-option-text")].map((node) => node.textContent);
 
     expect(labels).toEqual(["12 hours", "1 hour"]);
   });
@@ -83,15 +96,51 @@ describe("the scale switch", () => {
     expect(new Set(inputs.map((input) => input.name)).size).toBe(1);
   });
 
-  it("announces itself as a group rather than as two unrelated presses", () => {
-    const { bar, group } = build();
+  it("announces itself as a toolbar carrying two controls", () => {
+    const { bar, group, agendaGroup } = build();
 
     expect(group.getAttribute("role")).toBe("radiogroup");
     expect(group.getAttribute("aria-label")).toBe("Dial scale");
+    expect(agendaGroup.getAttribute("role")).toBe("radiogroup");
+    expect(agendaGroup.getAttribute("aria-label")).toBe("Agenda mode");
     expect(bar.element.getAttribute("aria-label")).toBe("Display controls");
-    // Not a `<nav>`: the bar navigates nowhere, and a landmark saying otherwise is worse
-    // than none. Not `toolbar` either, until #47 gives it a second control to move between.
-    expect(bar.element.getAttribute("role")).toBe("group");
+    expect(bar.element.getAttribute("role")).toBe("toolbar");
     expect(bar.element.tagName).toBe("DIV");
+  });
+});
+
+describe("the agenda mode switch", () => {
+  beforeEach(() => {
+    document.body.textContent = "";
+  });
+
+  it("offers Upcoming and Full day and lights the initial mode", () => {
+    const { agendaGroup, agendaInputs } = build("12h", "day");
+
+    expect(agendaInputs.map((input) => input.value)).toEqual(["scrolling", "day"]);
+    expect(agendaInputs.filter((input) => input.checked).map((input) => input.value)).toEqual(["day"]);
+    expect(agendaGroup.dataset["agendaMode"]).toBe("day");
+    expect([...agendaGroup.querySelectorAll(".segmented-option-text")].map((n) => n.textContent)).toEqual([
+      "Upcoming",
+      "Full day",
+    ]);
+  });
+
+  it("updates dataset and invokes onAgendaModeChange on selection without firing on clear", () => {
+    const { agendaGroup, agendaInputs, onAgendaModeChange } = build("12h", "scrolling");
+
+    press(agendaInputs[1]);
+    agendaInputs[0].dispatchEvent(new Event("change", { bubbles: true }));
+
+    expect(agendaGroup.dataset["agendaMode"]).toBe("day");
+    expect(onAgendaModeChange).toHaveBeenCalledExactlyOnceWith("day");
+  });
+
+  it("uses a native radio group independent of the dial scale radio group", () => {
+    const { inputs, agendaInputs } = build();
+
+    expect(agendaInputs.map((input) => input.type)).toEqual(["radio", "radio"]);
+    expect(new Set(agendaInputs.map((input) => input.name)).size).toBe(1);
+    expect(agendaInputs[0].name).not.toBe(inputs[0].name);
   });
 });

@@ -892,6 +892,25 @@ describe("analogClock", () => {
       const leftLine = leftClock.element.querySelector('[data-testid="agenda-leader-l1"]');
       expect(Number(leftLine?.getAttribute("x2"))).toBeCloseTo(-244.1 - box.x, 4);
       expect(Number(leftLine?.getAttribute("y2"))).toBeCloseTo(box.y + box.height / 2, 4);
+
+      // Gutter-inset concurrent anchor on left side resolves against card.panelWidth - (card.x + card.width).
+      const insetLeftBox: AgendaCardAnchor = {
+        x: PANEL_CARD_STROKE / 2,
+        y: 270,
+        width: 183 - PANEL_CARD_STROKE - 8,
+        height: 60,
+        panelWidth: 183,
+      };
+      const insetLeftClock = build(leftEvents, {
+        labelMargin: 244.1,
+        agendaSide: "left",
+        panelAnchors: () => anchorMap([["l1", insetLeftBox]]),
+      });
+      const insetLeftLine = insetLeftClock.element.querySelector('[data-testid="agenda-leader-l1"]');
+      expect(Number(insetLeftLine?.getAttribute("x2"))).toBeCloseTo(
+        -244.1 - (PANEL_CARD_STROKE / 2 + 8),
+        4
+      );
     });
 
     it("draws zero leaders and keeps every floating label when the panel is hidden or unmeasured", () => {
@@ -2131,7 +2150,6 @@ describe("analogClock's side placement default (#138)", () => {
         const events = recurringSampleEvents(TWELVE_HOUR_FIXTURE, fixtureAnchor(pin, at), view);
 
         const panel = agendaPanel({ events, time: at, mode });
-        const anchors = panel.cardAnchors();
         const upcomingAngles = agendaUpcomingMidpointAngles(
           events,
           at,
@@ -2142,6 +2160,8 @@ describe("analogClock's side placement default (#138)", () => {
           view.windowEnd
         );
         currentSide = chooseAgendaSide({ preference, currentSide, upcomingAngles });
+        panel.setAgendaSide(currentSide);
+        const anchors = panel.cardAnchors();
 
         const baseline = analogClock({
           events,
@@ -2189,7 +2209,14 @@ describe("analogClock's side placement default (#138)", () => {
             expect(segmentIntersectsRect({ x: x1, y: y1 }, { x: x2, y: y2 }, rect)).toBe(false);
           }
           const card = anchors.get(id)!;
-          expect(x2).toBeCloseTo(currentSide === "right" ? edgeX + card.x : edgeX - card.x, 3);
+          const expectedOffset =
+            currentSide === "right"
+              ? card.x
+              : (card.panelWidth ?? 0) - (card.x + card.width);
+          expect(x2).toBeCloseTo(
+            currentSide === "right" ? edgeX + expectedOffset : edgeX - expectedOffset,
+            3
+          );
           expect(y2).toBeCloseTo(card.y + card.height / 2, 3);
         }
 

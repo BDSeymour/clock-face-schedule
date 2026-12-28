@@ -1,17 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { DURATION_MIN_FONT_SIZE, LINE_HEIGHT_RATIO, labelCardHeight } from './fit-label';
 import {
+  AGENDA_MODES,
+  EVENT_GAP_CARD_ID,
   PANEL_CARD_FONT_SIZE,
   PANEL_CARD_GAP,
   PANEL_CARD_MAX_TITLE_LINES,
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
   PANEL_NARROW_WIDTH_UNITS,
+  PANEL_PROGRESS_BAR_HEIGHT,
+  PANEL_SPINE_GUTTER,
   PANEL_WIDE_MIN_MARGIN_UNITS,
   PANEL_WIDE_WIDTH_UNITS,
   PANEL_WIDTH_UNITS,
+  type AgendaEntry,
   agendaEntries,
   choosePanelMode,
+  eventGapEntry,
   panelAllowed,
   panelFitsBoard,
   planAgendaCards
@@ -343,6 +349,12 @@ describe('the card geometry against ADR 0009', () => {
 
     expect(widthUnits).toBeLessThanOrEqual(textAreaWidth);
     expect(visualWidth('09:00–09:45')).toBe(11);
+
+    // Even with the 8u G1 concurrency spine gutter, narrow 183u cards still keep 12 ch/ln and
+    // clear worst-case crossing-noon 11:30ᴬ–12:15ᴾ.
+    const concurrentTextAreaWidth = textAreaWidth - PANEL_SPINE_GUTTER;
+    expect(charBudget(concurrentTextAreaWidth, PANEL_CARD_FONT_SIZE)).toBe(12);
+    expect(widthUnits).toBeLessThanOrEqual(concurrentTextAreaWidth);
   });
 });
 
@@ -387,7 +399,7 @@ describe('agendaEntries', () => {
     expect(backward.map((entry) => entry.id)).toEqual(['a', 'b']);
   });
 
-  it('resolves the colour emoji, inlines the event emoji, and formats 12h time segments + duration', () => {
+  it('resolves the colour emoji, inlines the event emoji, and formats 12h time segments + active remaining duration', () => {
     const [entry] = agendaEntries([event('a', '\u{1F7E1} \u{1F37D}️ Lunch', 0, 50)], NOW);
 
     expect(entry.title).toBe('\u{1F37D}️ Lunch');
@@ -396,21 +408,29 @@ describe('agendaEntries', () => {
       { text: '9:00–9:50' },
       { text: 'A', superscript: true }
     ]);
-    expect(entry.duration).toBe('50 min');
+    expect(entry.isActive).toBe(true);
+    expect(entry.isElapsed).toBe(false);
+    expect(entry.progressRemaining).toBe(1);
+    expect(entry.duration).toBe('50m left');
   });
 
-  it('leaves duration off an event too short to state one, while keeping timeSegments', () => {
-    const [entry] = agendaEntries([event('a', 'Bell', 0, 0.4)], NOW);
-    expect(entry.duration).toBeUndefined();
-    expect(entry.timeSegments).toEqual([
-      { text: '9:00–9:00' },
+  it('leaves duration off an upcoming event too short to state one, while active <1m shows <1m left', () => {
+    const [upcoming] = agendaEntries([event('u', 'Bell', 10, 10.4)], NOW);
+    expect(upcoming.duration).toBeUndefined();
+    expect(upcoming.isActive).toBe(false);
+    expect(upcoming.timeSegments).toEqual([
+      { text: '9:10–9:10' },
       { text: 'A', superscript: true }
     ]);
+
+    const [active] = agendaEntries([event('a', 'Bell', 0, 0.4)], NOW);
+    expect(active.isActive).toBe(true);
+    expect(active.duration).toBe('<1m left');
   });
 
   /**
    * #178 × #169: `showDurations=false` omits only the duration — formatted time ranges remain
-   * unconditionally on every card.
+   * unconditionally on every card (including active cards, which still carry `progressRemaining`).
    */
   it('omits only duration when durations are off, preserving unconditional timeSegments', () => {
     const events = [event('a', 'Yoga', 0, 50), event('b', 'Assembly', 150, 195)];
@@ -420,6 +440,8 @@ describe('agendaEntries', () => {
       expect(entry.duration).toBeUndefined();
       expect(entry.timeSegments.length).toBeGreaterThan(0);
     }
+    expect(entries[0].isActive).toBe(true);
+    expect(entries[0].progressRemaining).toBe(1);
     expect(entries[1].timeSegments).toEqual([
       { text: '11:30' },
       { text: 'A', superscript: true },
@@ -432,14 +454,98 @@ describe('agendaEntries', () => {
     const [entry] = agendaEntries([event('a', 'Lunch', 150, 195)], NOW, true, '24h');
     expect(entry.timeSegments).toEqual([{ text: '11:30–12:15' }]);
     expect(entry.duration).toBe('45 min');
+    expect(entry.isActive).toBe(false);
   });
 
-  it('states the duration when durations are on, which is the default', () => {
-    const [byDefault] = agendaEntries([event('a', 'Yoga', 0, 50)], NOW);
-    const [explicit] = agendaEntries([event('a', 'Yoga', 0, 50)], NOW, true);
+  it('states the remaining duration for active events and total duration for upcoming events', () => {
+    const [activeByDefault] = agendaEntries([event('a', 'Yoga', -10, 40)], NOW);
+    const [upcomingExplicit] = agendaEntries([event('b', 'Yoga', 10, 60)], NOW, true);
 
-    expect(byDefault.duration).toBe('50 min');
-    expect(explicit.duration).toBe('50 min');
+    expect(activeByDefault.duration).toBe('40m left');
+    expect(activeByDefault.progressRemaining).toBeCloseTo(0.8, 6);
+    expect(upcomingExplicit.duration).toBe('50 min');
+    expect(upcomingExplicit.progressRemaining).toBeUndefined();
+  });
+
+  it('supports day mode covering the full local calendar day including elapsed events', () => {
+    expect(AGENDA_MODES).toEqual(['scrolling', 'day']);
+
+    const entries = agendaEntries(
+      [
+        event('yesterday', 'Yesterday', -12 * 60, -10 * 60),
+        event('early', 'Breakfast', -120, -60),
+        event('active', 'Assembly', -15, 45),
+        event('later', 'Aftercare', 120, 180),
+        event('tomorrow', 'Tomorrow', 24 * 60, 25 * 60),
+        event('allday', 'Spirit Day', 0, 24 * 60, true)
+      ],
+      NOW,
+      true,
+      '12h',
+      'day'
+    );
+
+    expect(entries.map((e) => e.id)).toEqual(['early', 'active', 'later']);
+    expect(entries[0]).toMatchObject({ isElapsed: true, isActive: false, duration: '1 hr' });
+    expect(entries[1]).toMatchObject({ isElapsed: false, isActive: true, duration: '45m left' });
+    expect(entries[1].progressRemaining).toBeCloseTo(0.75, 6);
+    expect(entries[2]).toMatchObject({ isElapsed: false, isActive: false, duration: '1 hr' });
+  });
+
+  it('includes late-evening events across a local DST fall-back day in day mode', () => {
+    const dstNow = new Date(2026, 10, 1, 9, 0, 0); // US DST fall-back Sunday (local calendar day)
+    const lateEveningStart = new Date(2026, 10, 1, 23, 15, 0);
+    const lateEveningEnd = new Date(2026, 10, 1, 23, 45, 0);
+    const nextDayStart = new Date(2026, 10, 2, 0, 0, 0);
+    const nextDayEnd = new Date(2026, 10, 2, 0, 30, 0);
+
+    const entries = agendaEntries(
+      [
+        {
+          id: 'late',
+          title: 'Late Check',
+          startDate: lateEveningStart.toISOString(),
+          endDate: lateEveningEnd.toISOString(),
+          isAllDay: false,
+          fallbackColor: '#3b82f6'
+        },
+        {
+          id: 'next-day',
+          title: 'Midnight',
+          startDate: nextDayStart.toISOString(),
+          endDate: nextDayEnd.toISOString(),
+          isAllDay: false,
+          fallbackColor: '#3b82f6'
+        }
+      ],
+      dstNow,
+      true,
+      '12h',
+      'day'
+    );
+
+    expect(entries.map((e) => e.id)).toEqual(['late']);
+  });
+});
+
+describe('eventGapEntry', () => {
+  it('returns null when an active timed event exists or no future timed event exists', () => {
+    expect(eventGapEntry([event('active', 'Yoga', -10, 20), event('next', 'Lunch', 30, 60)], NOW)).toBeNull();
+    expect(eventGapEntry([event('done', 'Past', -60, -10)], NOW)).toBeNull();
+  });
+
+  it('builds a calm Now · Free gap card entry between ended and upcoming timed events', () => {
+    const gap = eventGapEntry([event('prev', 'Morning', -60, -15), event('next', 'Lunch', 15, 60)], NOW);
+    expect(gap).not.toBeNull();
+    expect(gap).toMatchObject({
+      id: EVENT_GAP_CARD_ID,
+      title: 'Now \u00b7 Free',
+      subtitle: '15 min until next',
+      isGap: true,
+      isActive: false,
+      isElapsed: false
+    });
+    expect(gap?.progressRemaining).toBeCloseTo(0.5, 6);
   });
 });
 
@@ -455,14 +561,28 @@ describe('planAgendaCards', () => {
     '12h'
   );
 
-  const entries = (count: number) =>
-    Array.from({ length: count }, (_unused, index) => ({
-      id: `e${index}`,
-      title: `Event number ${index} with a title long enough to wrap onto two lines`,
+  function makeEntry(overrides: Partial<AgendaEntry> & Pick<AgendaEntry, 'id' | 'title'>): AgendaEntry {
+    return {
       color: '#3b82f6',
       timeSegments: sampleTime,
-      duration: '30 min'
-    }));
+      startMs: 0,
+      endMs: 1,
+      isActive: false,
+      isElapsed: false,
+      ...overrides
+    };
+  }
+
+  const entries = (count: number): AgendaEntry[] =>
+    Array.from({ length: count }, (_unused, index) =>
+      makeEntry({
+        id: `e${index}`,
+        title: `Event number ${index} with a title long enough to wrap onto two lines`,
+        duration: '30 min',
+        startMs: index * 60_000,
+        endMs: index * 60_000 + 30_000
+      })
+    );
 
   it('stacks cards down the column with the gap between them', () => {
     const { cards } = planAgendaCards(entries(3), {
@@ -499,13 +619,12 @@ describe('planAgendaCards', () => {
   it('fits worst-case crossing-noon 11:30ᴬ–12:15ᴾ + duration on one shared line in wide 252u mode', () => {
     const { cards } = planAgendaCards(
       [
-        {
+        makeEntry({
           id: 'noon',
           title: 'Lunch Break',
-          color: '#3b82f6',
           timeSegments: crossingNoonTime,
           duration: '45 min'
-        }
+        })
       ],
       { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: true }
     );
@@ -521,13 +640,12 @@ describe('planAgendaCards', () => {
   it('falls back to a separate duration line instead of dropping times when a rare long duration overflows the shared wide line', () => {
     const { cards } = planAgendaCards(
       [
-        {
+        makeEntry({
           id: 'marathon',
           title: 'All Day Workshop',
-          color: '#3b82f6',
           timeSegments: crossingNoonTime,
           duration: '12 hr 45'
-        }
+        })
       ],
       { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: true }
     );
@@ -539,13 +657,12 @@ describe('planAgendaCards', () => {
   it('uses separate lines in narrow 183u mode with 14.8803u duration height, and frees line 4 when durations are off', () => {
     const withDur = planAgendaCards(
       [
-        {
+        makeEntry({
           id: 'noon',
           title: 'Parent Teacher Conference',
-          color: '#3b82f6',
           timeSegments: crossingNoonTime,
           duration: '45 min'
-        }
+        })
       ],
       { width: PANEL_NARROW_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: false }
     );
@@ -586,14 +703,15 @@ describe('planAgendaCards', () => {
   it('gives every card the column’s full width, not its own text width', () => {
     const { cards } = planAgendaCards(
       [
-        { id: 'short', title: 'Yoga', color: '#fff', timeSegments: sampleTime, duration: '22 min' },
-        {
+        makeEntry({ id: 'short', title: 'Yoga', color: '#fff', duration: '22 min', startMs: 0, endMs: 10 }),
+        makeEntry({
           id: 'long',
           title: 'Swimming Group B Kit Check',
           color: '#fff',
-          timeSegments: sampleTime,
-          duration: '1 hr'
-        }
+          duration: '1 hr',
+          startMs: 10,
+          endMs: 20
+        })
       ],
       { width: PANEL_NARROW_WIDTH_UNITS, height: PANEL_HEIGHT }
     );
@@ -604,12 +722,15 @@ describe('planAgendaCards', () => {
   });
 
   it('lets one-line titles pack tighter than the tall-card count', () => {
-    const short = Array.from({ length: 9 }, (_unused, index) => ({
-      id: `s${index}`,
-      title: 'Yoga',
-      color: '#fff',
-      timeSegments: sampleTime
-    }));
+    const short = Array.from({ length: 9 }, (_unused, index) =>
+      makeEntry({
+        id: `s${index}`,
+        title: 'Yoga',
+        color: '#fff',
+        startMs: index * 10,
+        endMs: index * 10 + 5
+      })
+    );
 
     expect(
       planAgendaCards(short, { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT }).cards.length
@@ -619,7 +740,7 @@ describe('planAgendaCards', () => {
   it('stops at the first card that does not fit rather than reordering', () => {
     const tall = entries(cardCount(3));
     const plan = planAgendaCards(
-      [...tall, { id: 'tiny', title: 'X', color: '#fff', timeSegments: sampleTime }],
+      [...tall, makeEntry({ id: 'tiny', title: 'X', color: '#fff', startMs: 999_000, endMs: 1_000_000 })],
       { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT }
     );
 
@@ -630,13 +751,12 @@ describe('planAgendaCards', () => {
   it('ellipsizes a title too long for its two lines and says so', () => {
     const { cards } = planAgendaCards(
       [
-        {
+        makeEntry({
           id: 'long',
           title: 'Parent Teacher Conference Planning Committee Notes and Actions and More',
           color: '#fff',
-          timeSegments: sampleTime,
           duration: '1 hr'
-        }
+        })
       ],
       { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT }
     );
@@ -644,6 +764,130 @@ describe('planAgendaCards', () => {
     expect(cards[0].didOverflow).toBe(true);
     expect(cards[0].lines).toHaveLength(3);
     expect(cards[0].lines[1]).toMatch(/\.\.\.$/);
+  });
+
+  it('adds PANEL_PROGRESS_BAR_HEIGHT (5u) to cards with progressRemaining and formats gap subtitles', () => {
+    const base = makeEntry({ id: 'base', title: 'Yoga', duration: '22 min' });
+    const active = makeEntry({
+      id: 'active',
+      title: 'Yoga',
+      duration: '10m left',
+      isActive: true,
+      progressRemaining: 0.45
+    });
+    const gap = makeEntry({
+      id: EVENT_GAP_CARD_ID,
+      title: 'Now \u00b7 Free',
+      subtitle: '55 min until next',
+      timeSegments: [],
+      progressRemaining: 0.5,
+      isGap: true
+    });
+
+    const { cards: wideCards } = planAgendaCards([base, active, gap], {
+      width: PANEL_WIDE_WIDTH_UNITS,
+      height: PANEL_HEIGHT,
+      sharedTrailingLine: true
+    });
+
+    expect(wideCards[1].height - wideCards[0].height).toBeCloseTo(PANEL_PROGRESS_BAR_HEIGHT, 4);
+    expect(wideCards[2].lines).toEqual(['Now \u00b7 Free', '55 min until next']);
+    expect(wideCards[2].styledLines[1].fontSize).toBe(DURATION_MIN_FONT_SIZE);
+    expect(wideCards[2].height).toBeCloseTo(
+      (PANEL_CARD_FONT_SIZE + DURATION_MIN_FONT_SIZE) * LINE_HEIGHT_RATIO +
+        PANEL_CARD_PADDING.y * 2 +
+        PANEL_PROGRESS_BAR_HEIGHT,
+      4
+    );
+
+    const { cards: narrowCards } = planAgendaCards([gap], {
+      width: PANEL_NARROW_WIDTH_UNITS,
+      height: PANEL_HEIGHT,
+      sharedTrailingLine: false
+    });
+    expect(narrowCards[0].lines).toEqual(['Now \u00b7 Free', '55 min until next']);
+  });
+
+  it('reserves PANEL_SPINE_GUTTER on the clock-facing side of concurrent cards only', () => {
+    const inputs = [
+      makeEntry({ id: 'solo', title: 'Breakfast', startMs: 0, endMs: 100 }),
+      makeEntry({ id: 'c1', title: 'Cluster A', startMs: 100, endMs: 300 }),
+      makeEntry({ id: 'c2', title: 'Cluster B', startMs: 150, endMs: 250 })
+    ];
+    const fullWidth = PANEL_NARROW_WIDTH_UNITS - PANEL_CARD_STROKE;
+    const inset = PANEL_CARD_STROKE / 2;
+
+    const rightPlan = planAgendaCards(inputs, {
+      width: PANEL_NARROW_WIDTH_UNITS,
+      height: PANEL_HEIGHT,
+      agendaSide: 'right'
+    });
+    expect(rightPlan.cards[0].x).toBe(inset);
+    expect(rightPlan.cards[0].width).toBeCloseTo(fullWidth, 4);
+    expect(rightPlan.cards[1].x).toBeCloseTo(inset + PANEL_SPINE_GUTTER, 4);
+    expect(rightPlan.cards[1].width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
+    expect(rightPlan.cards[2].x).toBeCloseTo(inset + PANEL_SPINE_GUTTER, 4);
+    expect(rightPlan.cards[2].width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
+
+    const leftPlan = planAgendaCards(inputs, {
+      width: PANEL_NARROW_WIDTH_UNITS,
+      height: PANEL_HEIGHT,
+      agendaSide: 'left'
+    });
+    expect(leftPlan.cards[0].x).toBe(inset);
+    expect(leftPlan.cards[0].width).toBeCloseTo(fullWidth, 4);
+    expect(leftPlan.cards[1].x).toBe(inset);
+    expect(leftPlan.cards[1].width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
+    expect(leftPlan.cards[2].x).toBe(inset);
+    expect(leftPlan.cards[2].width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
+  });
+
+  it('keeps concurrent gutter monotonic without oscillating on 18-char wide-mode wrapping boundaries', () => {
+    // Reproduces the LOGIC-1 2-cycle case: 6 one-line solo cards followed by an overlapping pair
+    // with an 18-char two-word title ("ABCDEFGHIJKLMNO PQ") that wraps to 2 lines once guttered.
+    const inputs: AgendaEntry[] = [
+      ...Array.from({ length: 6 }, (_unused, idx) =>
+        makeEntry({
+          id: `solo-${idx}`,
+          title: `Solo ${idx}`,
+          startMs: idx * 60_000,
+          endMs: idx * 60_000 + 30_000
+        })
+      ),
+      makeEntry({
+        id: 'overlap-a',
+        title: 'ABCDEFGHIJKLMNO PQ',
+        startMs: 400_000,
+        endMs: 500_000
+      }),
+      makeEntry({
+        id: 'overlap-b',
+        title: 'ABCDEFGHIJKLMNO PQ',
+        startMs: 420_000,
+        endMs: 520_000
+      })
+    ];
+
+    const plan = planAgendaCards(inputs, {
+      width: PANEL_WIDE_WIDTH_UNITS,
+      height: PANEL_HEIGHT,
+      sharedTrailingLine: true,
+      agendaSide: 'right'
+    });
+
+    const visibleTimed = plan.cards.filter((c) => !c.isGap);
+    const fullWidth = PANEL_WIDE_WIDTH_UNITS - PANEL_CARD_STROKE;
+    const inset = PANEL_CARD_STROKE / 2;
+    const soloCards = visibleTimed.filter((c) => c.id.startsWith('solo-'));
+    for (const card of soloCards) {
+      expect(card.x).toBe(inset);
+      expect(card.width).toBeCloseTo(fullWidth, 4);
+    }
+    // Monotonic convergence keeps overlap-a guttered rather than oscillating back to an
+    // un-guttered concurrent pair where the spine would overlap card borders.
+    const overlapA = visibleTimed.find((c) => c.id === 'overlap-a');
+    expect(overlapA?.x).toBeCloseTo(inset + PANEL_SPINE_GUTTER, 4);
+    expect(overlapA?.width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
   });
 
   it('is empty rather than negative on a column with no height or no usable width', () => {

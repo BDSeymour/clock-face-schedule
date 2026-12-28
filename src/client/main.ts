@@ -6,6 +6,7 @@
  * emoji font and a working bridge, and that check has to happen on the device.
  */
 import {
+  type AgendaMode,
   type AgendaSide,
   type ClockEventInput,
   type DialScaleId,
@@ -53,7 +54,7 @@ import {
   analogClock,
 } from "./render/analog-clock";
 import { type ScheduleStatus, describeStatus, nextStatus } from "./schedule-status";
-import { scaleSwapper, withScaleParam } from "./scale-swap";
+import { prefersReducedMotion, scaleSwapper, withQueryParam } from "./scale-swap";
 import { teacherBar } from "./teacher-bar";
 
 const TICK_INTERVAL_MS = 1_000;
@@ -171,32 +172,23 @@ function chosenScale(mount: Element, preferences: PreferenceStore): DialScaleId 
  * not rewrite — `replaceState` throws in a sandbox without `allow-same-origin`, and the dial is
  * correct either way.
  */
-function recordScale(mount: Element, scale: DialScaleId): void {
-  if (mount instanceof HTMLElement) mount.dataset["scale"] = scale;
+function recordMountParam(
+  mount: Element,
+  datasetKey: string,
+  param: string,
+  value: string
+): void {
+  if (mount instanceof HTMLElement) mount.dataset[datasetKey] = value;
 
   try {
     window.history.replaceState(
       window.history.state,
       "",
-      withScaleParam(window.location.search, scale) + window.location.hash
+      withQueryParam(window.location.search, param, value) + window.location.hash
     );
   } catch (error) {
-    console.warn(`scale not written to the URL — ${(error as Error).message}`);
+    console.warn(`${param} not written to the URL — ${(error as Error).message}`);
   }
-}
-
-/**
- * Whether the viewer has asked for less motion — in which case the scale swap happens at the press
- * rather than behind a fade.
- *
- * Guarded on `matchMedia` itself: the fade is a nicety and a host without the API must still be able
- * to change scale.
- */
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
 }
 
 /**
@@ -243,6 +235,20 @@ function chosenAgendaSide(mount: Element | null, stored: AgendaSide): AgendaSide
   const query = new URLSearchParams(window.location.search).get("agendaSide");
 
   return resolveOverride(PREFERENCES.agendaSide, [templated, query], stored);
+}
+
+/**
+ * Resolves `agendaMode` (#41) from URL/template ONLY (session-only, never stored in
+ * `PropertiesService`). Defaults fail-closed to `"scrolling"`.
+ */
+function chosenAgendaMode(mount: Element | null): AgendaMode {
+  const templated = mount instanceof HTMLElement ? mount.dataset["agendaMode"] : undefined;
+  const query = new URLSearchParams(window.location.search).get("agendaMode");
+
+  for (const raw of [templated, query]) {
+    if (raw === "day" || raw === "scrolling") return raw;
+  }
+  return "scrolling";
 }
 
 /**
@@ -486,6 +492,7 @@ function startDisplay(): void {
   const showDurations = chosenDurations(mount, preferences);
   const timeFormat = chosenTimeFormat(mount, preferences.get().timeFormat);
   const agendaSidePreference = chosenAgendaSide(mount, preferences.get().agendaSide);
+  let currentAgendaMode = chosenAgendaMode(mount);
   let currentAgendaSide: ResolvedAgendaSide =
     agendaSidePreference === "left" ? "left" : "right";
   let currentEvents: ClockEventInput[] = [];
@@ -550,7 +557,14 @@ function startDisplay(): void {
    * because `trackBoardLayout` decides that from `#board`'s box and hides the host either way.
    */
   panel = panelHost
-    ? agendaPanel({ events: [], time: loadedAt, showDurations, timeFormat })
+    ? agendaPanel({
+        events: [],
+        time: loadedAt,
+        showDurations,
+        timeFormat,
+        agendaSide: currentAgendaSide,
+        agendaMode: currentAgendaMode,
+      })
     : null;
   if (panel && panelHost) panelHost.append(panel.element);
 
@@ -573,6 +587,7 @@ function startDisplay(): void {
       upcomingAngles
     });
     currentAgendaSide = nextSide;
+    panel?.setAgendaSide(nextSide);
     if (board instanceof HTMLElement && board.dataset["agendaSide"] !== nextSide) {
       board.dataset["agendaSide"] = nextSide;
     }
@@ -701,7 +716,7 @@ function startDisplay(): void {
   function changeScale(next: DialScaleId): void {
     if (next === currentScale) return;
     currentScale = next;
-    recordScale(dial, next);
+    recordMountParam(dial, "scale", "scale", next);
     // The press is what persists, and only the press: a board opened once on `?scale=1h` to check
     // an arc must not leave every later visitor on the 1-hour dial with nobody having chosen it.
     // Fire-and-forget, like every write here — a setting the store did not keep costs the next
@@ -710,8 +725,25 @@ function startDisplay(): void {
     swapDial(next);
   }
 
+  function changeAgendaMode(next: AgendaMode): void {
+    if (next === currentAgendaMode) return;
+    currentAgendaMode = next;
+    recordMountParam(dial, "agendaMode", "agendaMode", next);
+    panel?.setAgendaMode(next);
+    lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
+    updateAgendaSide(lastTickAt);
+    clock.setTime(lastTickAt);
+  }
+
   if (barHost) {
-    barHost.append(teacherBar({ scale: currentScale, onScaleChange: changeScale }).element);
+    barHost.append(
+      teacherBar({
+        scale: currentScale,
+        onScaleChange: changeScale,
+        agendaMode: currentAgendaMode,
+        onAgendaModeChange: changeAgendaMode
+      }).element
+    );
   }
 
   if (showingFixture) {

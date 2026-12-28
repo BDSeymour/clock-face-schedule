@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import styles from "../../static/Styles.html?raw";
 import type { DialScaleId } from "../shared/clock";
-import { SCALE_SWAP_MS, SWAPPING_ATTRIBUTE, scaleSwapper, withScaleParam } from "./scale-swap";
+import { SCALE_SWAP_MS, SWAPPING_ATTRIBUTE, scaleSwapper, withAgendaModeParam, withScaleParam } from "./scale-swap";
 
 describe("scaleSwapper", () => {
   let dial: HTMLElement;
@@ -180,6 +180,15 @@ describe("withScaleParam", () => {
   it("leaves every other parameter's text exactly as it was authored", () => {
     expect(withScaleParam("?now=2026-08-18T04:15&freeze=1", "12h")).toBe(
       "?now=2026-08-18T04:15&freeze=1&scale=12h"
+    );
+  });
+});
+
+describe("withAgendaModeParam", () => {
+  it("sets ?agendaMode= while preserving raw characters in other query parameters", () => {
+    expect(withAgendaModeParam("", "day")).toBe("?agendaMode=day");
+    expect(withAgendaModeParam("?now=04:15&freeze=1&agendaMode=day", "scrolling")).toBe(
+      "?now=04:15&freeze=1&agendaMode=scrolling"
     );
   });
 });

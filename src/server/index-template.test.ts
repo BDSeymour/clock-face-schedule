@@ -132,6 +132,13 @@ describe("the page template", () => {
     expect(TEMPLATE).not.toContain("<?!= agendaSideParam");
   });
 
+  it("templates the agendaMode parameter onto the mount element", () => {
+    expect(TEMPLATE).toContain('data-agenda-mode="<?= agendaModeParam ?>"');
+    expect(withoutGuardedRegions(TEMPLATE)).toContain("data-agenda-mode=");
+    expect(TEMPLATE.replace(SCRIPTLET, "")).toContain('data-agenda-mode=""');
+    expect(TEMPLATE).not.toContain("<?!= agendaModeParam");
+  });
+
   it("templates the panel parameter onto the mount element", () => {
     // #185's preview flag. `panelAllowed` is handed this attribute and nothing else, so the
     // hyphenated name is what has to match across the boundary.

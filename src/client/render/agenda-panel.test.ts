@@ -11,7 +11,7 @@
  * an attribute nothing reads and the element renders unstyled with nothing logged, which is the
  * easiest mistake in this codebase.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import styles from "../../../static/Styles.html?raw";
 import {
   type ClockEventInput,
@@ -20,13 +20,16 @@ import {
   ALL_DAY_PILL_PADDING,
   ALL_DAY_PILL_STROKE,
   DURATION_MIN_FONT_SIZE,
+  EVENT_GAP_CARD_ID,
   LABEL_MARGIN_KNEE_UNITS,
   PANEL_CARD_FONT_SIZE,
   PANEL_CARD_GAP,
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
   PANEL_NARROW_WIDTH_UNITS,
+  PANEL_PROGRESS_BAR_HEIGHT,
   PANEL_RESERVE_UNITS,
+  PANEL_SPINE_GUTTER,
   PANEL_WIDE_WIDTH_UNITS,
   SUPERSCRIPT_SCALE,
   SWATCH_GAP,
@@ -43,7 +46,13 @@ import {
 } from "./agenda-panel";
 import { ARC_BAND_RATIO, DIAL_VIEWBOX_SIZE, EDGE_MARGIN } from "./analog-clock";
 import { ARC_FILL_OPACITY, BAND_BACKGROUND, arcFillColor, arcOutlineColor } from "./event-arc";
-import { RECT_PADDING_X, RECT_PADDING_Y, cardStrokeWidth } from "./event-card";
+import {
+  PROGRESS_BAR_FILL,
+  PROGRESS_BAR_HEIGHT,
+  RECT_PADDING_X,
+  RECT_PADDING_Y,
+  cardStrokeWidth,
+} from "./event-card";
 
 const NOW = new Date(2026, 7, 22, 9, 0, 0);
 
@@ -76,10 +85,11 @@ function cardIds(element: SVGSVGElement): string[] {
   );
 }
 
-function rect(element: SVGSVGElement, id: string): { y: number; height: number; width: number } {
+function rect(element: SVGSVGElement, id: string): { x: number; y: number; height: number; width: number } {
   const node = element.querySelector(`[data-testid="agenda-card-rect-${id}"]`);
   if (!node) throw new Error(`no card for ${id}`);
   return {
+    x: Number(node.getAttribute("x")),
     y: Number(node.getAttribute("y")),
     height: Number(node.getAttribute("height")),
     width: Number(node.getAttribute("width")),
@@ -130,6 +140,10 @@ describe("the panel's column, against the width reserved for it", () => {
    */
   it("keeps the planner's border weight equal to the card's own", () => {
     expect(PANEL_CARD_STROKE).toBe(cardStrokeWidth(PANEL_CARD_FONT_SIZE));
+  });
+
+  it("keeps the planner's progress bar height equal to PROGRESS_BAR_HEIGHT (5u)", () => {
+    expect(PANEL_PROGRESS_BAR_HEIGHT).toBe(PROGRESS_BAR_HEIGHT);
   });
 
   /**
@@ -276,7 +290,7 @@ describe("agendaPanel", () => {
       String(roundCoord(PANEL_CARD_FONT_SIZE * SUPERSCRIPT_SCALE))
     );
     expect(tspans[1].getAttribute("font-weight")).toBe("600");
-    expect(durLine?.textContent).toBe("22 min");
+    expect(durLine?.textContent).toBe("22m left");
     expect(durLine?.getAttribute("font-size")).toBe(String(DURATION_MIN_FONT_SIZE));
   });
 
@@ -451,7 +465,7 @@ describe("agendaPanel", () => {
    */
   it("drops a card the second its event ends", () => {
     const panel = agendaPanel({
-      events: [event("ending", "Assembly", -45, 0.2), event("next", "Lunch", 5, 55)],
+      events: [event("ending", "Assembly", -45, 0.2), event("next", "Lunch", 0.2, 55)],
       time: NOW,
     });
 
@@ -463,7 +477,7 @@ describe("agendaPanel", () => {
 
   it("moves the remaining cards up when one ahead of them ends", () => {
     const panel = agendaPanel({
-      events: [event("ending", "Assembly", -45, 0.2), event("next", "Lunch", 5, 55)],
+      events: [event("ending", "Assembly", -45, 0.2), event("next", "Lunch", 0.2, 55)],
       time: NOW,
     });
     const before = rect(panel.element, "next").y;
@@ -576,6 +590,7 @@ describe("agendaPanel", () => {
       expect(children.map((c) => c.getAttribute("data-testid"))).toEqual([
         "agenda-allday-layer",
         "agenda-cards-layer",
+        "agenda-concurrency-layer",
       ]);
 
       const pillRect = panel.element.querySelector('[data-testid="agenda-allday-rect-allday-1"]');
@@ -633,6 +648,206 @@ describe("agendaPanel", () => {
       expect(panel.element.querySelector('[data-testid="agenda-allday-overflow"]')).toBeNull();
       expect(rect(panel.element, "timed").y).toBe(PANEL_CARD_STROKE / 2);
       expect(panel.cardAnchors().get("timed")?.y).toBe(PANEL_CARD_STROKE / 2);
+    });
+  });
+
+  describe("playhead progress bar, gap cards, concurrency spine, and modes (#40, #41)", () => {
+    it("renders 5u white right-anchored progress bar on active cards and updates live on setTime", () => {
+      const panel = agendaPanel({
+        events: [event("active", "Yoga", -10, 10)],
+        time: NOW,
+        mode: "wide",
+      });
+
+      const fill = panel.element.querySelector('[data-testid="agenda-card-progress-fill-active"]');
+      const track = panel.element.querySelector('[data-testid="agenda-card-progress-track-active"]');
+      const cardRect = rect(panel.element, "active");
+      expect(track).not.toBeNull();
+      expect(fill).not.toBeNull();
+      expect(fill?.getAttribute("fill")).toBe(PROGRESS_BAR_FILL);
+      expect(Number(fill?.getAttribute("height"))).toBe(PROGRESS_BAR_HEIGHT);
+      expect(Number(fill?.getAttribute("width"))).toBeCloseTo(cardRect.width * 0.5, 2);
+      expect(Number(fill?.getAttribute("x")) + Number(fill?.getAttribute("width"))).toBeCloseTo(
+        cardRect.x + cardRect.width,
+        2
+      );
+      expect(panel.element.querySelector('[data-testid="agenda-card-text-active-1"]')?.textContent).toContain("10m left");
+
+      panel.setTime(new Date(NOW.getTime() + 5 * 60_000));
+      const updatedFill = panel.element.querySelector('[data-testid="agenda-card-progress-fill-active"]');
+      expect(Number(updatedFill?.getAttribute("width"))).toBeCloseTo(cardRect.width * 0.25, 2);
+      expect(
+        Number(updatedFill?.getAttribute("x")) + Number(updatedFill?.getAttribute("width"))
+      ).toBeCloseTo(cardRect.x + cardRect.width, 2);
+      expect(panel.element.querySelector('[data-testid="agenda-card-text-active-1"]')?.textContent).toContain("5m left");
+    });
+
+    it("prepends Now · Free gap card in scrolling mode and excludes it from namedIds & cardAnchors", () => {
+      const panel = agendaPanel({
+        events: [event("prev", "Morning", -45, -15), event("next", "Yoga", 15, 60)],
+        time: NOW,
+        mode: "wide",
+      });
+
+      expect(cardIds(panel.element)).toEqual([EVENT_GAP_CARD_ID, "next"]);
+      expect(panel.element.querySelector('[data-testid="agenda-card-text-__event-gap__-0"]')?.textContent).toBe("Now \u00b7 Free");
+      expect(panel.element.querySelector('[data-testid="agenda-card-text-__event-gap__-1"]')?.textContent).toBe("15 min until next");
+      const gapFill = panel.element.querySelector('[data-testid="agenda-card-progress-fill-__event-gap__"]');
+      expect(gapFill?.getAttribute("fill")).toBe(PROGRESS_BAR_FILL);
+      expect(panel.namedIds()).toEqual(new Set(["next"]));
+      expect([...panel.cardAnchors().keys()]).toEqual(["next"]);
+
+      panel.setAgendaMode("day");
+      expect(cardIds(panel.element)).toEqual(["prev", "next"]);
+    });
+
+    it("draws and mirrors the G1 concurrency spine toward the clock face and updates cardAnchors", () => {
+      const panel = agendaPanel({
+        events: [
+          event("c1", "Game Time", 0, 60),
+          event("c2", "Deadline", 15, 45),
+          event("solo", "Lunch", 90, 120),
+        ],
+        time: NOW,
+        mode: "narrow",
+        agendaSide: "right",
+      });
+
+      const spineRight = panel.element.querySelector('[data-testid="agenda-concurrency-spine-0"]');
+      expect(spineRight).not.toBeNull();
+      expect(spineRight?.getAttribute("d")).toMatch(/^M 6\.5 /);
+      const inset = PANEL_CARD_STROKE / 2;
+      const fullWidth = PANEL_NARROW_WIDTH_UNITS - PANEL_CARD_STROKE;
+      expect(panel.cardAnchors().get("c1")?.x).toBeCloseTo(inset + PANEL_SPINE_GUTTER, 4);
+      expect(panel.cardAnchors().get("c1")?.width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
+      expect(panel.cardAnchors().get("c1")?.panelWidth).toBe(PANEL_NARROW_WIDTH_UNITS);
+      expect(panel.cardAnchors().get("solo")?.x).toBe(inset);
+      expect(panel.cardAnchors().get("solo")?.width).toBeCloseTo(fullWidth, 4);
+
+      panel.setAgendaSide("left");
+      const spineLeft = panel.element.querySelector('[data-testid="agenda-concurrency-spine-0"]');
+      expect(spineLeft?.getAttribute("d")).toMatch(new RegExp(`^M ${PANEL_NARROW_WIDTH_UNITS - 6.5} `));
+      expect(panel.cardAnchors().get("c1")?.x).toBe(inset);
+      expect(panel.cardAnchors().get("c1")?.width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
+    });
+
+    it("dims elapsed cards at opacity=0.55 with data-elapsed=true in day mode", () => {
+      const panel = agendaPanel({
+        events: [
+          event("past", "Breakfast", -120, -60),
+          event("live", "Assembly", -10, 20),
+          event("later", "Lunch", 60, 100),
+        ],
+        time: NOW,
+        agendaMode: "day",
+      });
+
+      const pastGroup = panel.element.querySelector('[data-testid="agenda-card-group-past"]');
+      const liveGroup = panel.element.querySelector('[data-testid="agenda-card-group-live"]');
+      expect(pastGroup?.getAttribute("data-elapsed")).toBe("true");
+      expect(pastGroup?.getAttribute("opacity")).toBe("0.55");
+      expect(liveGroup?.getAttribute("data-elapsed")).toBeNull();
+      expect(liveGroup?.getAttribute("opacity")).toBeNull();
+      expect(panel.element.querySelector('[data-testid="agenda-card-progress-fill-live"]')).not.toBeNull();
+    });
+
+    it("renders calm All done for today empty-day state centered below active all-day pills", () => {
+      const allDayStart = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate(), 0, 0, 0).toISOString();
+      const allDayEnd = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + 1, 0, 0, 0).toISOString();
+      const panel = agendaPanel({
+        events: [{ id: "ad1", title: "🟣 Spirit Day", startDate: allDayStart, endDate: allDayEnd, isAllDay: true, fallbackColor: "#3b82f6" }],
+        time: NOW,
+        agendaMode: "scrolling",
+      });
+
+      const empty = panel.element.querySelector('[data-testid="agenda-empty-state"]');
+      expect(empty?.textContent).toBe("All done for today");
+      const topOffset = ALL_DAY_PILL_HEIGHT + ALL_DAY_PILL_STROKE + PANEL_CARD_GAP;
+      expect(Number(empty?.getAttribute("y"))).toBeCloseTo(
+        topOffset + (PANEL_VIEWBOX_HEIGHT - topOffset) / 2,
+        2
+      );
+
+      panel.setAgendaMode("day");
+      expect(panel.element.querySelector('[data-testid="agenda-empty-state"]')?.textContent).toBe("All done for today");
+
+      const barePanel = agendaPanel({ events: [], time: NOW, agendaMode: "scrolling" });
+      const bareEmpty = barePanel.element.querySelector('[data-testid="agenda-empty-state"]');
+      expect(bareEmpty?.textContent).toBe("All done for today");
+      expect(Number(bareEmpty?.getAttribute("y"))).toBe(PANEL_VIEWBOX_HEIGHT / 2);
+    });
+
+    it("animates surviving cards and concurrent spine upward via translateY, cancels stale rAF, and skips under reduced motion", () => {
+      const rafCallbacks: Map<number, FrameRequestCallback> = new Map();
+      let nextRafId = 1;
+      const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+        const id = nextRafId++;
+        rafCallbacks.set(id, cb);
+        return id;
+      });
+      const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+        rafCallbacks.delete(id);
+      });
+      const originalMatchMedia = window.matchMedia;
+      let reduced = false;
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: vi.fn().mockImplementation(() => ({ matches: reduced } as MediaQueryList)),
+      });
+
+      try {
+        const panel = agendaPanel({
+          events: [
+            event("ending-1", "Assembly 1", -45, 0.2),
+            event("ending-2", "Assembly 2", -30, 1.2),
+            event("next-a", "Lunch A", -10, 55),
+            event("next-b", "Lunch B", 10, 40),
+          ],
+          time: NOW,
+        });
+        const beforeY = rect(panel.element, "next-a").y;
+
+        panel.setTime(new Date(NOW.getTime() + 13_000));
+        const afterY = rect(panel.element, "next-a").y;
+        const delta = roundCoord(beforeY - afterY);
+        const nextGroup = panel.element.querySelector('[data-testid="agenda-card-group-next-a"]') as SVGGElement;
+        const spine = panel.element.querySelector('[data-testid="agenda-concurrency-spine-0"]') as SVGPathElement;
+        expect(nextGroup.style.transform).toBe(`translateY(${delta}px)`);
+        expect(spine.style.transform).toBe(`translateY(${delta}px)`);
+        expect(rafCallbacks.size).toBe(1);
+
+        // Rapid second upward advance cancels pending rAF #1 and schedules rAF #2.
+        panel.setTime(new Date(NOW.getTime() + 73_000));
+        expect(cancelSpy).toHaveBeenCalledWith(1);
+        expect(rafCallbacks.size).toBe(1);
+        const pendingCb = [...rafCallbacks.values()][0];
+        pendingCb(16);
+        const currentGroup = panel.element.querySelector('[data-testid="agenda-card-group-next-a"]') as SVGGElement;
+        const currentSpine = panel.element.querySelector('[data-testid="agenda-concurrency-spine-0"]') as SVGPathElement;
+        expect(currentGroup.style.transform).toBe("translateY(0)");
+        expect(currentSpine.style.transform).toBe("translateY(0)");
+
+        // With prefers-reduced-motion: reduce, no translateY / rAF animation is scheduled.
+        const rafCountBefore = nextRafId;
+        reduced = true;
+        const panelReduced = agendaPanel({
+          events: [event("ending", "Assembly", -45, 0.2), event("next", "Lunch", 0.2, 55)],
+          time: NOW,
+        });
+        panelReduced.setTime(new Date(NOW.getTime() + 13_000));
+        const reducedGroup = panelReduced.element.querySelector('[data-testid="agenda-card-group-next"]') as SVGGElement;
+        expect(reducedGroup.style.transform).toBe("");
+        expect(nextRafId).toBe(rafCountBefore);
+      } finally {
+        rafSpy.mockRestore();
+        cancelSpy.mockRestore();
+        Object.defineProperty(window, "matchMedia", {
+          configurable: true,
+          writable: true,
+          value: originalMatchMedia,
+        });
+      }
     });
   });
 });

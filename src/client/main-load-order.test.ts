@@ -347,4 +347,34 @@ describe("main.ts's load path", () => {
     );
     expect(scaleSeam).toMatch(/else updateAgendaSide\(/);
   });
+
+  it("resolves agendaMode fail-closed to scrolling, keeps it non-persisted, and syncs panel side/mode (#40, #41)", () => {
+    const [chosenFn] = sourceSays(
+      /function chosenAgendaMode\([\s\S]*?\n\}/,
+      "`chosenAgendaMode` is no longer a top-level function"
+    );
+    expect(chosenFn).toMatch(/dataset\["agendaMode"\]/);
+    expect(chosenFn).toMatch(/\.get\("agendaMode"\)/);
+    expect(chosenFn).toMatch(/return\s+["']scrolling["']/);
+
+    const [changeFn] = sourceSays(
+      /function changeAgendaMode\([\s\S]*?\n  \}/,
+      "`changeAgendaMode` is no longer present in `startDisplay`"
+    );
+    expect(changeFn).toMatch(/panel\?\.setAgendaMode\(/);
+    expect(changeFn).not.toMatch(/preferences\.set/);
+
+    const [updateSideFn] = sourceSays(
+      /function updateAgendaSide\([\s\S]*?\n  \}/,
+      "`updateAgendaSide` is no longer present in `startDisplay`"
+    );
+    expect(updateSideFn).toMatch(/panel\?\.setAgendaSide\(\s*nextSide\s*\)/);
+
+    const [panelCall] = sourceSays(
+      /agendaPanel\(\{[\s\S]*?\}\)/,
+      "`agendaPanel` call no longer present in `startDisplay`"
+    );
+    expect(panelCall).toMatch(/\bagendaSide\b/);
+    expect(panelCall).toMatch(/\bagendaMode\b/);
+  });
 });
