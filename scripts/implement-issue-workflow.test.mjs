@@ -22,6 +22,16 @@ const guide = readFileSync(
   "utf8",
 );
 
+function assertLf(text, path) {
+  if (text.includes("\r")) {
+    throw new Error(
+      `${path} contains CRLF (\\r\\n) line endings; convert it to LF (see .gitattributes / .editorconfig).`,
+    );
+  }
+}
+
+assertLf(guide, ".claude/commands/implement-issue.md");
+
 /**
  * A marker is a phrase a run writes on an issue and a later run greps for. Both spellings must come
  * from this one pattern, so a reword on either side shows up as a third distinct phrase rather than
@@ -219,5 +229,17 @@ describe("the PR review claim protocol", () => {
     expect(section).toMatch(/Keep reviewing \*\*comment-only\*\*/);
     expect(section).toMatch(/not.*push commits/);
     expect(section).toMatch(/not.*overwrite/);
+  });
+});
+
+describe("line endings", () => {
+  it(".claude/commands/implement-issue.md uses LF line endings (no CRLF)", () => {
+    expect(() => assertLf(guide, ".claude/commands/implement-issue.md")).not.toThrow();
+  });
+
+  it("fails fast with a clear file-naming diagnostic on CRLF", () => {
+    expect(() => assertLf("a\r\nb", ".claude/commands/implement-issue.md")).toThrow(
+      /implement-issue\.md.*CRLF/i,
+    );
   });
 });

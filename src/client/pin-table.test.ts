@@ -365,12 +365,25 @@ function parseCell(cell: string, pin: string): { claims: Claim[]; cluster?: Clus
 }
 
 /**
+ * Fails fast, naming the file, when text carries CRLF — otherwise the split below reads "\r" as a
+ * stray character at every line's end and the guard's errors go on to blame the wrong thing (#226).
+ */
+function assertLf(text: string, path: string): void {
+  if (text.includes("\r")) {
+    throw new Error(
+      `${path} contains CRLF (\\r\\n) line endings; convert it to LF (see .gitattributes / .editorconfig).`
+    );
+  }
+}
+
+/**
  * The rows of a markdown table, found by its header line.
  *
  * By header rather than by cell shape: README carries several tables, and a pattern loose enough to
  * find this one's rows anywhere would quietly start reading another table's.
  */
 function tableRows(header: string): string[][] {
+  assertLf(readme, "README.md");
   const lines = readme.split("\n");
   const at = lines.indexOf(header);
 
@@ -719,5 +732,18 @@ describe("a cell that is wrong", () => {
 
     expect(problems).toHaveLength(1);
     expect(problems[0]).toMatch(/the dial puts nothing in a 6-deep cluster/);
+  });
+});
+
+/**
+ * The line-ending guard itself (#226): the helper's bite, and the README it is pointed at.
+ */
+describe("line endings", () => {
+  it("README.md uses LF line endings (no CRLF)", () => {
+    expect(() => assertLf(readme, "README.md")).not.toThrow();
+  });
+
+  it("fails fast with a clear file-naming diagnostic if README.md contains CRLF", () => {
+    expect(() => assertLf("a\r\nb", "README.md")).toThrow(/README\.md.*CRLF/i);
   });
 });
