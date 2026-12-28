@@ -349,17 +349,9 @@ export function comparePngBuffers(baseBuffer, headBuffer) {
     data: result.diffRgba,
   });
 
+  const { diffRgba: _rgba, ...metrics } = result;
   return {
-    width: result.width,
-    height: result.height,
-    baseWidth: result.baseWidth,
-    baseHeight: result.baseHeight,
-    headWidth: result.headWidth,
-    headHeight: result.headHeight,
-    dimensionMismatch: result.dimensionMismatch,
-    diffPixels: result.diffPixels,
-    totalPixels: result.totalPixels,
-    diffPct: result.diffPct,
+    ...metrics,
     diffPng,
   };
 }
@@ -557,24 +549,31 @@ export function parseCliArgs(argv) {
   const args = { mode: null, targets: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    const nextValue = () => {
+      const value = argv[++i];
+      if (value === undefined) {
+        throw new Error(`${arg} requires a value`);
+      }
+      return value;
+    };
     if (arg === "--capture") {
       args.mode = "capture";
     } else if (arg === "--compare") {
       args.mode = "compare";
     } else if (arg === "--html") {
-      args.htmlPath = argv[++i];
+      args.htmlPath = nextValue();
     } else if (arg === "--out") {
-      args.outDir = argv[++i];
+      args.outDir = nextValue();
     } else if (arg === "--base") {
-      args.baseDir = argv[++i];
+      args.baseDir = nextValue();
     } else if (arg === "--head") {
-      args.headDir = argv[++i];
+      args.headDir = nextValue();
     } else if (arg === "--summary") {
-      args.summaryPath = argv[++i];
+      args.summaryPath = nextValue();
     } else if (arg === "--pr") {
-      args.prNumber = argv[++i];
+      args.prNumber = nextValue();
     } else if (arg === "--targets") {
-      args.targets = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
+      args.targets = nextValue().split(",").map((s) => s.trim()).filter(Boolean);
     } else {
       throw new Error(`Unknown CLI argument: ${arg}`);
     }

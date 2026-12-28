@@ -1,6 +1,6 @@
 # Remove Brittle Pin Card Counts and Add Advisory PR Preview Diff
 
-**Status:** in progress — tracked in #163
+**Status:** done — shipped in #257
 **Issue:** #163, #101
 **Docs:** [../../README.md](../../README.md), [../DESIGN.md](../DESIGN.md)
 
