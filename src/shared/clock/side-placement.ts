@@ -50,15 +50,33 @@ export function sideSectorBounds(side: DialSide): { start: number; end: number }
 }
 
 /**
- * The bearing a card would take if nothing else were on the dial — its own arc's, pulled into the
- * nearest sector.
+ * The bearing a card would take if nothing else were on the dial — its own arc's (or, when
+ * `anchorRadius` and `locusRadius` are provided, the bearing whose vertical `y` matches the arc's
+ * outer anchor), pulled into the nearest sector.
  *
  * Exported because the renderer needs it before `sideCardAngles` can run: a card's angular height
  * comes from the card, and the card has to be laid out somewhere to have one.
  */
-export function sectorTarget(angle: number): number {
-  const { start, end } = sideSectorBounds(sideForAngle(angle));
-  return Math.min(Math.max(normalise(angle), start), end);
+export function sectorTarget(
+  angle: number,
+  anchorRadius?: number,
+  locusRadius?: number
+): number {
+  const side = sideForAngle(angle);
+  const { start, end } = sideSectorBounds(side);
+  const normalised = normalise(angle);
+
+  let ideal = normalised;
+  if (anchorRadius !== undefined && locusRadius !== undefined && locusRadius > 0) {
+    const cosTarget = Math.min(
+      Math.max((anchorRadius / locusRadius) * Math.cos((normalised * Math.PI) / 180), -1),
+      1
+    );
+    const acosDeg = (Math.acos(cosTarget) * 180) / Math.PI;
+    ideal = side === 'right' ? acosDeg : 360 - acosDeg;
+  }
+
+  return Math.min(Math.max(ideal, start), end);
 }
 
 /**
@@ -239,6 +257,13 @@ export interface SideCardRequest {
    * place. `sideCardAngles` owns the conversion so there is one place it can be wrong.
    */
   cardHeight: number;
+  /**
+   * Outer radius of the event arc where the connector starts. When provided (with `radius > 0`),
+   * `sideCardAngles` targets the bearing whose `y` matches the arc's outer anchor (`card.y ===
+   * anchor.y`) before clamping to the side sector, keeping connectors horizontal and clear of
+   * neighbouring arcs.
+   */
+  anchorRadius?: number;
 }
 
 /**
@@ -328,12 +353,13 @@ export function sideCardAngles(requests: readonly SideCardRequest[], radius: num
       .filter(({ request }) => sideForAngle(request.anchorAngle) === side)
       .map(({ request, index }) => ({
         index,
-        target: sectorTarget(request.anchorAngle),
+        anchorAngle: normalise(request.anchorAngle),
+        target: sectorTarget(request.anchorAngle, request.anchorRadius, radius),
         // The card's demand does not depend on where the spread ends up putting it: it is priced at
         // the worst position the sector allows, so the pass moving a card cannot invalidate it.
         height: separationDegrees(request.cardHeight, radius),
       }))
-      .sort((a, b) => a.target - b.target);
+      .sort((a, b) => a.target - b.target || a.anchorAngle - b.anchorAngle);
 
     const placed = spreadInSector(
       members.map((member) => member.target),

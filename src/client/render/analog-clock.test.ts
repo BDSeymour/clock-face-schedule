@@ -454,12 +454,48 @@ describe("analogClock", () => {
       expect(element.querySelector('[data-testid="event-title-a"]')).not.toBeNull();
     });
 
-    it("does not label an arc too narrow to see", () => {
-      // Six minutes, widened to the 7.5° floor — still under the 10° visibility threshold, so a
-      // label would point at a sliver nobody can find.
-      const { element } = build([input("a", 2, 2.1, { title: LONG_TITLE })]);
+    it("promotes a truly short overflowing sliver (< EMOJI_MIN_SPAN_DEGREES) on both 12h and 1h scales (#146)", () => {
+      // 10 min on 12h = 5° (< 10° / < 15°), widened to 7.5°; 6 min = 3°. Both are promoted and
+      // suppress any on-arc title so short events are never anonymous colour slivers.
+      const twelveHour = build([
+        input("short12", 8, 8 + 10 / 60, { title: "📚 Reading" }),
+        input("tiny12", 2, 2.1, { title: LONG_TITLE }),
+      ]);
+      for (const id of ["short12", "tiny12"]) {
+        expect(twelveHour.element.querySelector(`[data-testid="floating-label-${id}"]`)).not.toBeNull();
+        expect(twelveHour.element.querySelector(`[data-testid="event-title-${id}"]`)).toBeNull();
+      }
+      expect(
+        [...twelveHour.element.querySelectorAll('[data-testid^="floating-label-text-short12-"]')]
+          .map((node) => node.textContent ?? "")
+          .join(" ")
+      ).toContain("Reading");
 
-      expect(element.querySelector('[data-testid="floating-label-a"]')).toBeNull();
+      // 1 min on 1h = 6° (< 10° / < 15°), widened to 7.5° — also promoted on the 1-hour dial.
+      const oneHour = build([input("short1h", 4 + 31 / 60, 4 + 32 / 60, { title: "🟠 Bell" })], {
+        scale: "1h",
+      });
+      expect(oneHour.element.querySelector('[data-testid="floating-label-short1h"]')).not.toBeNull();
+      expect(oneHour.element.querySelector('[data-testid="event-title-short1h"]')).toBeNull();
+    });
+
+    it("does not promote a longer event merely clipped to a sliver at the window edge (#146)", () => {
+      // 60 min event (30° full duration >= 10°) clipped to 10 min (5°, widened to 7.5°) at the
+      // rolling window's leading and trailing edges on 12h: must NOT flicker into a floating label.
+      const twelveHour = build([
+        input("leading12", 0 + 10 / 60, 1 + 10 / 60, { title: LONG_TITLE }),
+        input("trailing12", 11 + 50 / 60, 12 + 50 / 60, { title: LONG_TITLE }),
+      ]);
+      expect(twelveHour.element.querySelector('[data-testid="floating-label-leading12"]')).toBeNull();
+      expect(twelveHour.element.querySelector('[data-testid="floating-label-trailing12"]')).toBeNull();
+
+      // 10 min event (60° full duration >= 10°) clipped to 1 min (6°, widened to 7.5°) at the 1h
+      // rolling window edge ([03:55, 04:50)): also stays unpromoted.
+      const oneHour = build(
+        [input("leading1h", 3 + 46 / 60, 3 + 56 / 60, { title: LONG_TITLE })],
+        { scale: "1h" }
+      );
+      expect(oneHour.element.querySelector('[data-testid="floating-label-leading1h"]')).toBeNull();
     });
 
     it("orders labels clockwise regardless of input order", () => {
@@ -1948,12 +1984,35 @@ describe("analogClock's side placement default (#138)", () => {
     expect(rawFixed.minDist).toBeLessThan(OUTER_RADIUS);
 
     const rawClear = measure(345.0, "clear");
-    expect(rawClear.maxVerticalReach).toBeGreaterThan(65);
-
     const stableClear = measure(SIXTEEN_NINE, "clear");
+    // Notice-on inflation at raw 345.0u still inflates card width above notice-free 244.1u,
+    // while horizontal targeting pulls upper/lower cards inside the vertical viewBox on both.
+    expect(rawClear.maxWidth).toBeGreaterThan(400);
+    expect(rawClear.maxWidth).toBeGreaterThan(stableClear.maxWidth);
+    expect(rawClear.maxVerticalReach).toBeLessThan(55);
+
     expect(stableClear.minDist).toBeGreaterThanOrEqual(OUTER_RADIUS);
     expect(stableClear.maxVerticalReach).toBeLessThan(55);
-    expect(stableClear.maxWidth).toBeLessThan(450);
+    expect(stableClear.maxWidth).toBeLessThan(400);
+  });
+
+  /** Decision #4: horizontal-connector targeting draws horizontal connectors on uncrowded arcs. */
+  it("targets horizontal connectors (y1 ≈ y2) for uncrowded side cards on 16:9", () => {
+    const { element } = build(
+      [
+        input("upperRight", 1.2, 1.7, { title: LONG_TITLE }),
+        input("lowerLeft", 7.0, 7.5, { title: LONG_TITLE }),
+      ],
+      { labelMargin: SIXTEEN_NINE }
+    );
+
+    for (const id of ["upperRight", "lowerLeft"]) {
+      const line = element.querySelector(`[data-testid="floating-label-connector-${id}"]`);
+      expect(line, `missing connector for ${id}`).not.toBeNull();
+      const y1 = Number(line?.getAttribute("y1"));
+      const y2 = Number(line?.getAttribute("y2"));
+      expect(Math.abs(y1 - y2)).toBeLessThan(0.01);
+    }
   });
 
   /** #138 Q1.3: `displaceVertically` remains active as a safety net when a side sector saturates. */

@@ -512,7 +512,10 @@ export function analogClock({
         outerRadius: ringOuterRadius,
         edgeStrokeWidth: arcEdgeStrokeWidth(ringOuterRadius - ringInnerRadius, arcThickness),
       });
-      const isOverflow = layout.fit.didOverflow && arcSpan >= EMOJI_MIN_SPAN_DEGREES;
+      const fullDurationDegrees = event.durationMinutes * (360 / scale.periodMinutes);
+      const isOverflow =
+        layout.fit.didOverflow &&
+        (arcSpan >= EMOJI_MIN_SPAN_DEGREES || fullDurationDegrees < EMOJI_MIN_SPAN_DEGREES);
 
       arcsLayer.append(
         eventArc({
@@ -575,9 +578,10 @@ export function analogClock({
       const cardAngles = sideCardAngles(
         overflowing.map(({ params }) => ({
           anchorAngle: params.anchorAngle,
+          anchorRadius: params.anchorRadius,
           cardHeight: floatingLabelGeometry({
             ...params,
-            cardAngle: sectorTarget(params.anchorAngle),
+            cardAngle: sectorTarget(params.anchorAngle, params.anchorRadius, locus),
           }).rect.height,
         })),
         locus
