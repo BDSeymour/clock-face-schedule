@@ -18,7 +18,7 @@ import { fixtureAnchor } from "./clock-pin";
 import { demoFixture, fixtureCopyIndices, recurringSampleEvents } from "./sample-events";
 
 interface FixtureRefreshOptions {
-  /** Which dial scale is being drawn — it picks the fixture and sizes the window (#34). */
+  /** Which dial scale is being drawn — it sizes the view window while sharing the unified fixture (#212). */
   scale: DialScaleId;
   /** The pin, which decides where the fixture is anchored rather than which clock is read. */
   pin: ClockPin | null;
@@ -47,12 +47,10 @@ interface FixtureRefreshOptions {
  * Reads the clock the way the tick does, and must go on doing so: #72's `?now` / `?freeze` routes
  * every time read through one seam, and a frozen clock has to freeze the copy set too. Reading real
  * time here while the dial drew a pinned window would walk the copies out of that window and leave
- * it blank — after about thirteen hours on the 12-hour dial, and inside two on the 1-hour one.
+ * it blank — after about thirteen hours on the 12-hour dial, and inside an hour on the 1-hour one.
  *
- * Both the fixture and the window it is tiled across come from the scale (#34). The 1-hour dial is
- * what makes this recurrence load-bearing rather than a nicety: its window is 55 minutes, so a
- * single copy loses its elapsed arc within three minutes, is down to one arc by fifty, and is empty
- * at seventy — where the 12-hour one takes about thirteen hours to go blank.
+ * Both scales share the single unified fixture and invariant anchor (#212), while the window it is
+ * filtered against comes from `dialScale(scale)`.
  */
 export function fixtureRefresher({
   scale,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import readme from "../../README.md?raw";
 import {
+  ONE_HOUR_SCALE,
   ROLLING_WINDOW_LOOKAHEAD_HOURS,
   ROLLING_WINDOW_LOOKBEHIND_HOURS,
   dialScale,
@@ -8,7 +9,7 @@ import {
   filterEventsForPeriod
 } from "../shared/clock";
 import { fixtureAnchor, readClockPin } from "./clock-pin";
-import { TWELVE_HOUR_FIXTURE, recurringSampleEvents, sampleEvents } from "./sample-events";
+import { TWELVE_HOUR_FIXTURE, demoFixture, recurringSampleEvents, sampleEvents } from "./sample-events";
 
 const REFERENCE = new Date(2026, 7, 18, 14, 37, 0);
 
@@ -107,6 +108,19 @@ describe("fixtureAnchor", () => {
 
     expect(fixtureAnchor({ origin: threeAm, frozen: false, displaced: true }, threeAm).getTime()).toBe(
       fixtureAnchor(null, threeAm).getTime()
+    );
+  });
+
+  it("stays invariant across 12h and 1h scales when unpinned, frozen, or displaced (#212)", () => {
+    const pinned = new Date(2026, 7, 18, 4, 15, 0);
+    expect(fixtureAnchor(null, REFERENCE, "1h").getTime()).toBe(
+      fixtureAnchor(null, REFERENCE, "12h").getTime()
+    );
+    expect(fixtureAnchor({ origin: REFERENCE, frozen: true, displaced: false }, REFERENCE, "1h").getTime()).toBe(
+      fixtureAnchor({ origin: REFERENCE, frozen: true, displaced: false }, REFERENCE, "12h").getTime()
+    );
+    expect(fixtureAnchor({ origin: pinned, frozen: true, displaced: true }, pinned, "1h").getTime()).toBe(
+      fixtureAnchor({ origin: pinned, frozen: true, displaced: true }, pinned, "12h").getTime()
     );
   });
 });
@@ -209,11 +223,41 @@ describe("what the anchor leaves on the dial", () => {
   it("keeps a displaced pin on a full dial at every hour, because the fixture recurs", () => {
     const at = new Date(2026, 7, 18, 14, 37);
 
-    expect(drawnArcs("?now=03:00&freeze=1", at)).toBe(16);
+    expect(drawnArcs("?now=03:00&freeze=1", at)).toBe(19);
     expect(drawnArcs("?now=09:00&freeze=1", at)).toBe(12);
-    expect(drawnArcs("?now=12:00&freeze=1", at)).toBe(13);
-    expect(drawnArcs("?now=17:00&freeze=1", at)).toBe(16);
+    expect(drawnArcs("?now=12:00&freeze=1", at)).toBe(16);
+    expect(drawnArcs("?now=17:00&freeze=1", at)).toBe(19);
     expect(drawnArcs("?now=23:00&freeze=1", at)).toBe(12);
+  });
+
+  it("keeps 1h in-window events a strict subset of 12h events across all 24 hours (#212)", () => {
+    for (let hour = 0; hour < 24; hour += 1) {
+      for (const query of ["", `?now=${String(hour).padStart(2, "0")}:00&freeze=1`]) {
+        const at = new Date(2026, 7, 18, hour, 0);
+        const pin = readClockPin(dial(), query, at);
+        const now = pin ? pin.origin : at;
+        const view12 = dialWindow(now, dialScale("12h"));
+        const view1 = dialWindow(now, ONE_HOUR_SCALE);
+
+        const drawn12 = filterEventsForPeriod(
+          recurringSampleEvents(demoFixture("12h"), fixtureAnchor(pin, now, "12h"), view12),
+          view12.windowStart,
+          view12.windowEnd
+        );
+        const drawn1 = filterEventsForPeriod(
+          recurringSampleEvents(demoFixture("1h"), fixtureAnchor(pin, now, "1h"), view1),
+          view1.windowStart,
+          view1.windowEnd
+        );
+
+        const byId12 = new Map(drawn12.map((event) => [event.id, event]));
+        for (const event of drawn1) {
+          expect(byId12.get(event.id), `${query || "unpinned"} @ ${hour}:00 (${event.id})`).toEqual(
+            event
+          );
+        }
+      }
+    }
   });
 });
 
