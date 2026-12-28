@@ -193,6 +193,26 @@ describe('planOptionalLines', () => {
     expect(planOptionalLines(settled, CY, band).accepted).toEqual(offers.map(() => false));
   });
 
+  it('accepts an optional line when abutting edges suffer IEEE-754 ULP drift (513.0102 + 75.8884)', () => {
+    // 513.0102 + 75.8884 === 588.8986000000001 > 588.8986 by ~1e-13; overlapArea must treat the
+    // exact decimal boundary as abutting (0 area) rather than declining the optional line.
+    const upperBase: Rect = { x: 408.545, y: 513.0102, width: 196.704, height: 55.056 };
+    const upperGrown: Rect = { x: 408.545, y: 513.0102, width: 196.704, height: 75.8884 };
+    const lowerBase: Rect = { x: 408.545, y: 588.8986, width: 196.704, height: 55.056 };
+    const band: VerticalBand = { top: 0, bottom: 700 };
+
+    const plan = planOptionalLines(
+      [
+        { base: upperBase, grown: upperGrown },
+        { base: lowerBase, grown: null }
+      ],
+      300,
+      band
+    );
+
+    expect(plan.accepted).toEqual([true, false]);
+  });
+
   it('returns one entry per offer, in order, for an empty dial', () => {
     expect(planOptionalLines([], CY, WIDE)).toEqual({ accepted: [], nudges: [] });
   });

@@ -1,30 +1,71 @@
 /**
- * The agenda panel's column and the cards in it (#39, ADR 0009).
+ * The agenda panel's column and the cards in it (#39, #174 × #169, ADR 0009).
  *
- * ADR 0009 allocates the board's spare width once: 180 units of panel on the right, the dial keeping
- * the board's height and centred in what remains. `label-margin.ts` has been subtracting that 180
- * from the labels' allowance since #148, so the column arrives into room already held for it and
- * nothing already drawn moves.
+ * ADR 0009 allocates the board's spare width once: an adaptive 183u (16:10 narrow) or 252u (16:9
+ * wide) panel on the right, the dial keeping the board's height and centred in what remains.
+ * `label-margin.ts` subtracts the active column width from the labels' allowance so floating
+ * labels never intrude into the column.
  *
  * Pure arithmetic over numbers the caller reads off the DOM — no host types, so `src/shared/`
  * compiles without the DOM lib (ADR 0003) and every figure here is checkable in node.
  */
 import { SWATCH_RESERVE } from './card-swatch';
+import { combineTitleWithEmoji, parseEventTitle, roundCoord } from './clock-utils';
 import { formatEventDuration } from './duration';
-import { fitLabelToWidth } from './fit-label';
-import { combineTitleWithEmoji, parseEventTitle } from './clock-utils';
+import { visualWidth } from './emoji';
+import {
+  type CardLine,
+  type CardTextRun,
+  cardHeightForLineSizes,
+  durationFontSize
+} from './fit-label';
 import { PANEL_RESERVE_UNITS } from './label-margin';
+import { CHAR_WIDTH_RATIO, charBudget, normaliseText, packLines, textWidth } from './pack-lines';
+import {
+  SUPERSCRIPT_SCALE,
+  type TimeFormat,
+  type TimeSegment,
+  formatClockTimeRangeSegments,
+  segmentsToPlainText,
+  timeSegmentsVisualWidth
+} from './time-format';
 import type { ClockEventInput } from './types';
 
+/** Narrow-mode panel width (16:10-class boards): clears `11:30ᴬ–12:15ᴾ` while keeping `?locus=clear` healthy. */
+export const PANEL_NARROW_WIDTH_UNITS = PANEL_RESERVE_UNITS;
+
+/** Wide-mode panel width (16:9-class boards): holds a shared `times + duration` trailing line and 6 tall cards. */
+export const PANEL_WIDE_WIDTH_UNITS = 252;
+
 /**
- * The panel's own viewBox, in the dial's units.
- *
- * Width is the reserve, so the column drawn and the width held out of the labels' margin are one
- * number rather than two that agree today. Height matches the dial's viewBox so a unit is the same
- * length in both drawings — the panel's box is `0.3 ×` the dial's box and both are square-fitted, so
- * a card's body size means the same thing on either side of the page.
+ * Default panel width, in the dial's units — equal to narrow mode and `PANEL_RESERVE_UNITS`.
  */
-export const PANEL_WIDTH_UNITS = PANEL_RESERVE_UNITS;
+export const PANEL_WIDTH_UNITS = PANEL_NARROW_WIDTH_UNITS;
+
+/**
+ * Minimum per-side label margin (in viewBox units) required beside the wide `252u` column before
+ * admitting wide mode (#174 × #169).
+ *
+ * At `145u` per side, `panelFitsBoard(board, 600, 252, 145)` requires `#board` aspect ratio
+ * `(600 + 252 + 290) / 600 = 1.9033`. That admits 16:9 boards (rendered `#board` aspect `2.1136`
+ * with `#bar` -> `208.1u` margin / `9–10 ch/ln` at 3:00; `1.9107` without `#bar`) while keeping
+ * 16:10 boards strictly in narrow `183u` mode (rendered `#board` aspect `1.8834` with `#bar` ->
+ * `139.0u < 145u`, preserving `173.5u` margin / `5–6 ch/ln` at 3:00; `1.7026` without `#bar`).
+ */
+export const PANEL_WIDE_MIN_MARGIN_UNITS = 145;
+
+export type PanelMode = 'wide' | 'narrow';
+
+/** Canonical column width (in viewBox units) for each adaptive panel mode. */
+export const PANEL_MODE_WIDTH: Record<PanelMode, number> = {
+  wide: PANEL_WIDE_WIDTH_UNITS,
+  narrow: PANEL_NARROW_WIDTH_UNITS
+};
+
+export interface PanelModeConfig {
+  readonly mode: PanelMode;
+  readonly widthUnits: number;
+}
 
 /**
  * Card body size: **the size a lone arc's title renders at** — `roundCoord(75.92 × 0.28)`, where
@@ -146,10 +187,10 @@ export interface PanelBoard {
  * true.
  *
  * `minMarginUnits` is then not about collisions but about **cost**: below ADR 0009's 75.4-unit knee
- * the labels and the panel start trading width one-for-one, which is the trade the ADR says its 180
- * units must not make. Requiring it puts the threshold at `(600 + 180 + 150.8) / 600` = **1.5513**,
- * which 16:9 (1.911 of content) and 16:10 (1.703) both clear, and which keeps every board that shows
- * a panel on the saturated 13 characters a line.
+ * the labels and the panel start trading width one-for-one, which is the trade the ADR says the
+ * column must not make. At narrow `183u` that puts the threshold at `(600 + 183 + 150.8) / 600` =
+ * **1.5563**, which 16:9 (`2.1136` with bar / `1.9107` without) and 16:10 (`1.8834` / `1.7026`)
+ * both clear.
  *
  * Measure this on the **container** the dial and panel share, never on the dial's own box. The
  * container's size does not depend on whether the panel is in it; the dial's does, so testing the
@@ -169,6 +210,42 @@ export function panelFitsBoard(
 
   const needed = size + panelUnits + 2 * Math.max(0, minMarginUnits);
   return board.width >= (board.height * needed) / size;
+}
+
+/**
+ * Select the adaptive agenda panel mode for `board` (#174 × #169):
+ *
+ * - `"wide"` (`252u`, shared trailing line) when the board clears `PANEL_WIDE_WIDTH_UNITS` with
+ *   at least `max(minMarginUnits, PANEL_WIDE_MIN_MARGIN_UNITS)` per side (`#board` aspect >= `1.9033`).
+ * - `"narrow"` (`183u`, separate lines) when the board clears `PANEL_NARROW_WIDTH_UNITS` with at
+ *   least `minMarginUnits` per side (`#board` aspect >= `1.5563` at `LABEL_MARGIN_KNEE_UNITS`).
+ * - `null` (hidden) otherwise.
+ */
+export function choosePanelMode(
+  board: PanelBoard,
+  size: number,
+  minMarginUnits = 0
+): PanelModeConfig | null {
+  if (
+    panelFitsBoard(
+      board,
+      size,
+      PANEL_WIDE_WIDTH_UNITS,
+      Math.max(minMarginUnits, PANEL_WIDE_MIN_MARGIN_UNITS)
+    )
+  ) {
+    return {
+      mode: 'wide',
+      widthUnits: PANEL_WIDE_WIDTH_UNITS
+    };
+  }
+  if (panelFitsBoard(board, size, PANEL_NARROW_WIDTH_UNITS, minMarginUnits)) {
+    return {
+      mode: 'narrow',
+      widthUnits: PANEL_NARROW_WIDTH_UNITS
+    };
+  }
+  return null;
 }
 
 /**
@@ -218,19 +295,15 @@ export interface AgendaEntry {
   title: string;
   color: string;
   /**
-   * The short line under the title, or `undefined` for none.
-   *
-   * A duration rather than a clock time, which is the panel's own justification going unserved.
-   *
-   * **The reason it was a duration has expired and the line has not changed.** It was affordability:
-   * `HH:MM–HH:MM` is eleven characters against the ten a 26-unit line held in 180 units. #174's type
-   * lever takes the budget to twelve, so the line now fits — and what the trailing line should *say*
-   * is #169's question rather than a consequence of this constant. A duration states a length and a
-   * clock time states a boundary; those are different claims, and the panel was justified on the
-   * second. #178 is separately deciding whether durations are shown at all, so changing this here
-   * would settle by accident what two issues are deciding on purpose.
+   * Unconditional formatted clock time range segments (#169), derived via
+   * `formatClockTimeRangeSegments(start, end, timeFormat)`.
    */
-  trailing?: string;
+  timeSegments: TimeSegment[];
+  /**
+   * Formatted event duration (e.g. `"45 min"`, `"1 hr 30"`), or `undefined` when durations are off
+   * (`showDurations = false`) or the event is shorter than one minute.
+   */
+  duration?: string;
 }
 
 /**
@@ -241,21 +314,19 @@ export interface AgendaEntry {
  * fixture is anchored to the rolling window rather than to a day. "What is running and what is next"
  * is the reading that is honest under both, and it is the placeholder #41 replaces.
  *
- * All-day events are dropped, as they are from the dial. #37 said the panel is where they belong and
- * closed without them because the panel did not exist; the fixture carries none, so there is nothing
- * to look at yet either. Filed as follow-up work rather than guessed at.
+ * All-day events are dropped, as they are from the dial.
  *
  * Ties break on id so the order is total: two events starting in the same minute must not swap
  * places between renders on a wall left up for weeks.
  *
- * `showDurations` is the panel's link of #178's chain: with it off no card carries a trailing line,
- * so the column is one line shorter per card and consistent with a dial that is also stating none.
- * Defaulted on, so a caller with no opinion — every existing spec — keeps the shipped column.
+ * Every card carries `timeSegments` unconditionally (#169); `showDurations` controls only whether
+ * `duration` is populated (#178).
  */
 export function agendaEntries(
   events: ClockEventInput[],
   now: Date,
-  showDurations = true
+  showDurations = true,
+  timeFormat: TimeFormat = '12h'
 ): AgendaEntry[] {
   const nowMs = now.getTime();
 
@@ -267,26 +338,28 @@ export function agendaEntries(
     })
     .map((event) => {
       const parsed = parseEventTitle(event.title, event.fallbackColor);
-      const minutes = Math.round(
-        (new Date(event.endDate).getTime() - new Date(event.startDate).getTime()) / 60_000
-      );
+      const start = new Date(event.startDate);
+      const end = new Date(event.endDate);
+      const minutes = Math.round((end.getTime() - start.getTime()) / 60_000);
 
       return {
         id: event.id,
         title: combineTitleWithEmoji(parsed.cleanTitle, parsed.eventEmoji),
         color: parsed.color,
-        // Empty under a minute, which `fitLabelToWidth` would treat as a zero-width line rather
-        // than as absent — the same guard `analog-clock.ts` applies to a floating label's duration.
-        // Absent for the whole panel when durations are off (#178).
-        trailing: showDurations ? formatEventDuration(minutes) || undefined : undefined
+        timeSegments: formatClockTimeRangeSegments(start, end, timeFormat),
+        // Empty under a minute, which would otherwise emit a zero-width line. Absent for the whole
+        // panel when durations are off (#178), leaving the unconditional time range untouched (#169).
+        duration: showDurations ? formatEventDuration(minutes) || undefined : undefined
       };
     });
 }
 
 /** An entry wrapped and placed in the column. */
 export interface AgendaCard extends AgendaEntry {
-  /** Wrapped text, one entry per line, with the trailing line last where there is one. */
+  /** Plain-text representation of each rendered line (title lines, then time/duration lines). */
   lines: string[];
+  /** Styled lines carrying per-line font size and superscript/inline-duration runs (#169, #144). */
+  styledLines: CardLine[];
   x: number;
   y: number;
   width: number;
@@ -295,8 +368,7 @@ export interface AgendaCard extends AgendaEntry {
    * The title did not fit its two lines and is ellipsized.
    *
    * Carried for the caller's benefit, not the renderer's: the panel draws no overflow affordance, on
-   * the grounds that the ellipsis is already the affordance and a second mark on a 180-unit column
-   * costs a character. Deliberate — do not wire one up without pricing that.
+   * the grounds that the ellipsis is already the affordance and a second mark costs a character.
    */
   didOverflow: boolean;
 }
@@ -313,13 +385,26 @@ export interface AgendaCardPlan {
   dropped: number;
 }
 
+function timeRunsForSegments(segments: readonly TimeSegment[], fontSize: number): CardTextRun[] {
+  const supSize = roundCoord(fontSize * SUPERSCRIPT_SCALE);
+  return segments.map((segment) =>
+    segment.superscript
+      ? {
+          text: segment.text,
+          fontSize: supSize,
+          fontWeight: 600,
+          superscript: true
+        }
+      : { text: segment.text }
+  );
+}
+
 /**
  * Lay entries down the column, top first, while they fit.
  *
  * A card spans the panel's full width so the character budget is the one ADR 0009 costed — the
  * column sits inside `#display`'s frame, so there is no page edge for it to crowd. Height is the
- * card's own, so a one-line title takes a two-line card and the next one starts sooner: the six in the
- * amendment is the count of the *tall* case, not a fixed slot count.
+ * card's own, summing each line's font-sized slot height (#144).
  *
  * Stops at the first card that does not fit rather than skipping it for a shorter one behind. The
  * column is in time order and a panel that showed 14:00 above 15:30 above 14:30 would be worse than
@@ -335,6 +420,13 @@ export function planAgendaCards(
     maxTitleLines?: number;
     padding?: { x: number; y: number };
     strokeWidth?: number;
+    /**
+     * When `true` (wide `252u` mode), place `timeSegments` and `duration` on a single shared
+     * trailing line whenever they fit the width budget. When `false` (narrow `183u` mode), place
+     * `duration` on a separate smaller-font line below `timeSegments`. Defaults to
+     * `width >= PANEL_WIDE_WIDTH_UNITS`.
+     */
+    sharedTrailingLine?: boolean;
   }
 ): AgendaCardPlan {
   const width = options.width ?? PANEL_WIDTH_UNITS;
@@ -343,52 +435,79 @@ export function planAgendaCards(
   const maxTitleLines = options.maxTitleLines ?? PANEL_CARD_MAX_TITLE_LINES;
   const padding = options.padding ?? PANEL_CARD_PADDING;
   const stroke = Math.max(0, options.strokeWidth ?? PANEL_CARD_STROKE);
+  const sharedTrailingLine = options.sharedTrailingLine ?? width >= PANEL_WIDE_WIDTH_UNITS;
 
   const cards: AgendaCard[] = [];
-  /**
-   * Half the border stroke, inset on every side.
-   *
-   * A border is centred on the rect's edge, and an outermost `<svg>` is `overflow: hidden` by UA
-   * default — so a card flush with the column had its left and right borders painted at half weight
-   * against the horizontals' full weight, 1.6 px of stroke clipped at 1920×1080. Found by looking;
-   * no attribute assertion could have caught it, since every attribute was correct.
-   *
-   * `overflow: visible` on the panel's SVG would have been the other fix and is the wrong one: it
-   * lets a card paint over the page's edge and over the dial, which is the whole thing the column is
-   * for. The inset also gives the column the gutter it had none of.
-   */
   const inset = stroke / 2;
   const cardWidth = Math.max(0, width - stroke);
+  if (cardWidth <= 0) return { cards: [], dropped: entries.length };
+
+  const textAreaWidth = Math.max(0, cardWidth - SWATCH_RESERVE - padding.x * 2);
+  const titleBudget = charBudget(textAreaWidth, fontSize);
+  const durFontSize = durationFontSize(fontSize);
+  const durBudget = charBudget(textAreaWidth, durFontSize);
   let y = inset;
 
   for (const entry of entries) {
-    /** Subtract `SWATCH_RESERVE` from text budget so left-aligned text clears the flush swatch (#160, #176). */
-    const fit = fitLabelToWidth(
-      entry.title,
-      Math.max(0, cardWidth - SWATCH_RESERVE),
+    const titleFit = packLines(normaliseText(entry.title), titleBudget, maxTitleLines);
+    const lines: string[] = [...titleFit.lines];
+    const styledLines: CardLine[] = titleFit.lines.map((line) => ({
+      runs: [{ text: line }],
+      fontSize
+    }));
+
+    const hasTime = entry.timeSegments.length > 0;
+    const timeWidth = hasTime
+      ? timeSegmentsVisualWidth(entry.timeSegments) * fontSize * CHAR_WIDTH_RATIO
+      : 0;
+    const timeFits = hasTime && timeWidth <= textAreaWidth;
+    const dur = entry.duration && entry.duration.length > 0 ? entry.duration : undefined;
+    const durFitsAlone = dur !== undefined && visualWidth(dur) <= durBudget;
+    const inlineDuration = sharedTrailingLine && dur !== undefined ? ` ${dur}` : undefined;
+    const sharedFits =
+      timeFits &&
+      inlineDuration !== undefined &&
+      timeWidth + textWidth(inlineDuration, durFontSize) <= textAreaWidth;
+
+    if (sharedFits && inlineDuration !== undefined) {
+      lines.push(`${segmentsToPlainText(entry.timeSegments)}${inlineDuration}`);
+      styledLines.push({
+        runs: [
+          ...timeRunsForSegments(entry.timeSegments, fontSize),
+          { text: inlineDuration, fontSize: durFontSize }
+        ],
+        fontSize
+      });
+    } else {
+      if (timeFits) {
+        lines.push(segmentsToPlainText(entry.timeSegments));
+        styledLines.push({ runs: timeRunsForSegments(entry.timeSegments, fontSize), fontSize });
+      }
+      if (dur !== undefined && durFitsAlone) {
+        lines.push(dur);
+        styledLines.push({ runs: [{ text: dur }], fontSize: durFontSize });
+      }
+    }
+
+    const height = cardHeightForLineSizes(
+      styledLines.map((line) => line.fontSize),
       fontSize,
-      maxTitleLines,
-      padding,
-      entry.trailing
+      padding.y
     );
 
-    if (y + fit.height + inset > options.height) break;
+    if (y + height + inset > options.height) break;
 
     cards.push({
       ...entry,
-      lines: fit.lines,
-      // The card is placed at the column's full width rather than at `fit.width`, which is the
-      // widest line: a ragged right edge down a column of six reads as damage, where on a floating
-      // label a card no wider than its text is what keeps it off its neighbours.
+      lines,
+      styledLines,
       x: inset,
       y,
-      // The column's width, not `fit.width`: the text was fitted inside the swatch's reserve, and a
-      // ragged right edge down a column of six reads as damage anyway.
       width: cardWidth,
-      height: fit.height,
-      didOverflow: fit.didOverflow
+      height,
+      didOverflow: titleFit.didOverflow
     });
-    y += fit.height + gap;
+    y += height + gap;
   }
 
   return { cards, dropped: entries.length - cards.length };

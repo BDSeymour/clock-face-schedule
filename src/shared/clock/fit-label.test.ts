@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DURATION_FONT_RATIO,
+  DURATION_MIN_FONT_SIZE,
+  LINE_HEIGHT_RATIO,
+  cardHeightForLineSizes,
+  durationFontSize,
   fitLabelToClearedWidth,
   fitLabelToWidth,
   labelCardHeight,
-  labelLineOffsets
+  labelLineOffsets,
+  labelLineOffsetsForSizes
 } from './fit-label';
+import { roundCoord } from './clock-utils';
+import { PANEL_CARD_FONT_SIZE } from './panel-layout';
 
 const FONT = 17.52;
 const PADDING = { x: 6, y: 3 };
@@ -280,6 +288,61 @@ describe('fitLabelToClearedWidth', () => {
     expect(result.lines).toEqual([]);
     expect(result.clearedLines).toBe(1);
     expect(result.height).toBeCloseTo(labelCardHeight(1, FONT, PADDING.y), 10);
+  });
+});
+
+describe('durationFontSize & variable-size line geometry (#144)', () => {
+  it('keeps DURATION_MIN_FONT_SIZE equal to roundCoord(PANEL_CARD_FONT_SIZE * DURATION_FONT_RATIO)', () => {
+    expect(DURATION_FONT_RATIO).toBe(0.7);
+    expect(DURATION_MIN_FONT_SIZE).toBe(roundCoord(PANEL_CARD_FONT_SIZE * DURATION_FONT_RATIO));
+  });
+
+  it('scales agenda durations to 0.7x and floors floating-label durations at 14.8803u (~0.85x)', () => {
+    expect(durationFontSize(PANEL_CARD_FONT_SIZE)).toBe(14.8803);
+    expect(durationFontSize(17.52)).toBe(14.8803);
+    expect(durationFontSize(26)).toBe(18.2);
+    // Never grows a duration larger than its own card title on tiny synthetic dials.
+    expect(durationFontSize(14)).toBe(14);
+    expect(durationFontSize(0)).toBe(0);
+  });
+
+  it('computes shorter card heights and balanced offsets when the trailing line is smaller', () => {
+    const durFs = durationFontSize(FONT);
+    const fit = fitLabelToWidth('Assembly', 400, FONT, 3, PADDING, '45 min', durFs);
+
+    expect(fit.lineFontSizes).toEqual([FONT, durFs]);
+    expect(fit.height).toBeCloseTo((FONT + durFs) * LINE_HEIGHT_RATIO + PADDING.y * 2, 6);
+    expect(fit.height).toBeCloseTo(labelCardHeight(2, FONT, PADDING.y, durFs), 6);
+    expect(fit.height).toBeCloseTo(cardHeightForLineSizes([FONT, durFs], FONT, PADDING.y), 6);
+
+    const offsets = labelLineOffsetsForSizes([FONT, durFs]);
+    const topSlotStart = fit.height / 2 + offsets[0] - (FONT * LINE_HEIGHT_RATIO) / 2;
+    const bottomSlotEnd = fit.height / 2 + offsets[1] + (durFs * LINE_HEIGHT_RATIO) / 2;
+    expect(topSlotStart).toBeCloseTo(PADDING.y, 6);
+    expect(fit.height - bottomSlotEnd).toBeCloseTo(PADDING.y, 6);
+  });
+
+  it('refuses a cleared height that a card exceeds after dropping a smaller duration line', () => {
+    // At 2 lines cleared against (17.52 + 14.8803), height is ~51.36u; if width is so narrow that
+    // the duration drops while the title wraps to 2 body lines (55.06u), lineCount=2 is rejected.
+    const durFs = durationFontSize(FONT);
+    const widthFor = (lineCount: number) => (lineCount <= 2 ? 50 : 200);
+    const result = fitLabelToClearedWidth(
+      'Alpha Beta',
+      FONT,
+      3,
+      PADDING,
+      widthFor,
+      '12 hr 45',
+      durFs
+    );
+    const maxAllowed = labelCardHeight(
+      result.clearedLines,
+      FONT,
+      PADDING.y,
+      result.clearedLines >= 2 ? durFs : undefined
+    );
+    expect(result.height).toBeLessThanOrEqual(maxAllowed + 1e-9);
   });
 });
 

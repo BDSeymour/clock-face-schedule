@@ -12,16 +12,80 @@ import { type FitTextResult, charBudget, normaliseText, packLines, textWidth } f
 /** Line spacing, as a multiple of font size. */
 export const LINE_HEIGHT_RATIO = 1.4;
 
+/** Secondary scale for card duration typography relative to the card's title font size (#144). */
+export const DURATION_FONT_RATIO = 0.7;
+
+/**
+ * Floor for card duration font size — `roundCoord(PANEL_CARD_FONT_SIZE * DURATION_FONT_RATIO)`
+ * (`21.2576 × 0.7 = 14.88032 → 14.8803`). Keeps floating-label durations (`17.52u` body) at
+ * `14.8803u` (`~0.85×`) instead of shrinking to `12.26u`, while agenda durations (`21.2576u` body)
+ * sit at `0.7×`. Literal so esbuild tree-shakes it cleanly out of `Code.gs`.
+ */
+export const DURATION_MIN_FONT_SIZE = 14.8803;
+
+/** Font size for a card's duration text at body `fontSize` (#144), never exceeding `fontSize`. */
+export function durationFontSize(fontSize: number): number {
+  if (!(fontSize > 0)) return 0;
+  const scaled = Math.round(fontSize * DURATION_FONT_RATIO * 10_000) / 10_000;
+  return Math.min(fontSize, Math.max(DURATION_MIN_FONT_SIZE, scaled));
+}
+
+export interface CardTextRun {
+  readonly text: string;
+  /** Font size override for this run; defaults to the line's fontSize. */
+  readonly fontSize?: number;
+  /** Font weight override (e.g. `600` for 12-hour superscript `A`/`P`). */
+  readonly fontWeight?: number;
+  /** Lift this run as a 12-hour superscript without shifting subsequent runs off the baseline. */
+  readonly superscript?: boolean;
+}
+
+export interface CardLine {
+  readonly runs: readonly CardTextRun[];
+  /** Base font size for this line, driving its vertical slot height and default run size. */
+  readonly fontSize: number;
+}
+
 export interface LabelLayout extends FitTextResult {
+  /** Per-line font sizes matching `lines` in order (#144). */
+  lineFontSizes: number[];
   /** Card width: the widest line, not the budget — a short label keeps a small card. */
   width: number;
-  /** Card height, growing one line at a time. */
+  /** Card height, summing each line's own vertical slot height. */
   height: number;
 }
 
-/** Card height for `lineCount` lines. Callers also need this before they know the line count. */
-export function labelCardHeight(lineCount: number, fontSize: number, paddingY: number): number {
-  return Math.max(1, lineCount) * fontSize * LINE_HEIGHT_RATIO + paddingY * 2;
+/**
+ * Card height for `lineCount` lines. When `trailingFontSize` is provided and `lineCount >= 2`,
+ * the final line uses `trailingFontSize` rather than `fontSize` (#144).
+ */
+export function labelCardHeight(
+  lineCount: number,
+  fontSize: number,
+  paddingY: number,
+  trailingFontSize?: number
+): number {
+  const count = Math.max(1, lineCount);
+  if (trailingFontSize !== undefined && count >= 2) {
+    return ((count - 1) * fontSize + trailingFontSize) * LINE_HEIGHT_RATIO + paddingY * 2;
+  }
+  return count * fontSize * LINE_HEIGHT_RATIO + paddingY * 2;
+}
+
+/** Card height for an explicit list of per-line font sizes, flooring an empty card at one line. */
+export function cardHeightForLineSizes(
+  lineFontSizes: readonly number[],
+  fallbackFontSize: number,
+  paddingY: number
+): number {
+  if (lineFontSizes.length === 0) {
+    return fallbackFontSize * LINE_HEIGHT_RATIO + paddingY * 2;
+  }
+  let textHeight = 0;
+  for (const size of lineFontSizes) {
+    textHeight += size * LINE_HEIGHT_RATIO;
+  }
+  return textHeight + paddingY * 2;
 }
 
 /**
@@ -42,22 +106,36 @@ export function fitLabelToWidth(
   fontSize: number,
   maxLines: number,
   padding: { x: number; y: number },
-  trailingLine?: string
+  trailingLine?: string,
+  trailingFontSize?: number
 ): LabelLayout {
-  const budget = charBudget(maxWidth - padding.x * 2, fontSize);
+  const textAreaWidth = maxWidth - padding.x * 2;
+  const budget = charBudget(textAreaWidth, fontSize);
   const fit = packLines(normaliseText(text), budget, maxLines);
 
+  const effectiveTrailingSize = trailingFontSize ?? fontSize;
+  const trailingBudget =
+    effectiveTrailingSize === fontSize ? budget : charBudget(textAreaWidth, effectiveTrailingSize);
   const trailing =
-    trailingLine !== undefined && visualWidth(trailingLine) <= budget ? trailingLine : undefined;
+    trailingLine !== undefined && visualWidth(trailingLine) <= trailingBudget
+      ? trailingLine
+      : undefined;
   const lines = trailing === undefined ? fit.lines : [...fit.lines, trailing];
+  const lineFontSizes = fit.lines.map(() => fontSize);
+  if (trailing !== undefined) lineFontSizes.push(effectiveTrailingSize);
 
-  const widest = lines.reduce((longest, line) => Math.max(longest, visualWidth(line)), 0);
+  const titleWidth = fit.lines.reduce(
+    (widest, line) => Math.max(widest, textWidth(line, fontSize)),
+    0
+  );
+  const trailingWidth = trailing === undefined ? 0 : textWidth(trailing, effectiveTrailingSize);
 
   return {
     ...fit,
     lines,
-    width: textWidth('x'.repeat(widest), fontSize) + padding.x * 2,
-    height: labelCardHeight(lines.length, fontSize, padding.y)
+    lineFontSizes,
+    width: Math.max(titleWidth, trailingWidth) + padding.x * 2,
+    height: cardHeightForLineSizes(lineFontSizes, fontSize, padding.y)
   };
 }
 
@@ -129,10 +207,27 @@ export function fitLabelToClearedWidth(
   maxLines: number,
   padding: { x: number; y: number },
   widthForLines: (lineCount: number) => number,
-  trailingLine?: string
+  trailingLine?: string,
+  trailingFontSize?: number
 ): ClearedLabelLayout {
   const lay = (lineCount: number): LabelLayout =>
-    fitLabelToWidth(text, widthForLines(lineCount), fontSize, maxLines, padding, trailingLine);
+    fitLabelToWidth(
+      text,
+      widthForLines(lineCount),
+      fontSize,
+      maxLines,
+      padding,
+      trailingLine,
+      trailingFontSize
+    );
+
+  const clearedHeight = (lineCount: number): number =>
+    labelCardHeight(
+      lineCount,
+      fontSize,
+      padding.y,
+      trailingLine !== undefined && lineCount >= 2 ? trailingFontSize : undefined
+    );
 
   // `maxLines` bounds the wrapped text; a trailing line sits below it and is one more line the card
   // may grow by, so the starting height counts it — and is admissible for that reason.
@@ -140,11 +235,14 @@ export function fitLabelToClearedWidth(
   let layout = lay(cleared);
 
   // Descending, so the last one adopted is the smallest admissible height and therefore the widest
-  // card. A wider budget never cuts a title the narrower one kept whole, so it is also the best
-  // reading of the text among the admissible heights.
+  // card. Compare against `clearedHeight` as well as line count so a card that dropped its smaller
+  // trailing line and wrapped into taller body lines never outgrows the height it was cleared for.
   for (let lineCount = cleared - 1; lineCount >= 1; lineCount -= 1) {
     const candidate = lay(lineCount);
-    if (drawnLines(candidate) <= lineCount) {
+    if (
+      drawnLines(candidate) <= lineCount &&
+      candidate.height <= clearedHeight(lineCount) + 1e-9
+    ) {
       cleared = lineCount;
       layout = candidate;
     }
@@ -165,4 +263,26 @@ export function labelLineOffsets(lineCount: number, fontSize: number): number[] 
     { length: lineCount },
     (_unused, index) => (index - (lineCount - 1) / 2) * lineHeight
   );
+}
+
+/**
+ * Baseline offsets for lines with per-line font sizes centred on a card, in render order (#144).
+ *
+ * Each line owns a vertical slot of `size × LINE_HEIGHT_RATIO` and sits at the midpoint of its
+ * slot, centred as a block around `0` so top and bottom insets stay equal to `paddingY`.
+ */
+export function labelLineOffsetsForSizes(lineFontSizes: readonly number[]): number[] {
+  let totalHeight = 0;
+  for (const size of lineFontSizes) {
+    totalHeight += size * LINE_HEIGHT_RATIO;
+  }
+
+  const offsets: number[] = [];
+  let cursor = -totalHeight / 2;
+  for (const size of lineFontSizes) {
+    const lineHeight = size * LINE_HEIGHT_RATIO;
+    offsets.push(cursor + lineHeight / 2);
+    cursor += lineHeight;
+  }
+  return offsets;
 }

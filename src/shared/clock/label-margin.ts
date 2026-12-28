@@ -12,15 +12,14 @@
  */
 
 /**
- * Width held back for the agenda panel (#36), per ADR 0009.
+ * Default width held back for the agenda panel (#36, #174 × #169), matching narrow mode (`183u`).
  *
  * Reserved before the panel exists, and the margin granted is the one the *finished* layout gives:
  * `(board − dial − panel) / 2`, because the dial re-centres in the remainder when the panel lands.
- * Today's room per side is `(board − dial) / 2`, which is 90 units more, so nothing clips before the
- * panel arrives and nothing has to narrow when it does. Holding the 180 out of one side instead
- * would grant 90 units less than the layout affords, permanently, and buy nothing.
+ * Wide 16:9 boards pass `PANEL_WIDE_WIDTH_UNITS` (`252u`) via `labelMarginUnits`'s optional fourth
+ * parameter so floating labels never collide with the widened panel.
  */
-export const PANEL_RESERVE_UNITS = 180;
+export const PANEL_RESERVE_UNITS = 183;
 
 /**
  * The margin above which a card's usable width stops growing — ADR 0009's knee.
@@ -64,17 +63,19 @@ export interface DrawingBox {
 export function labelMarginUnits(
   box: DrawingBox,
   viewportWidth: number,
-  size: number
+  size: number,
+  panelReserveUnits: number = PANEL_RESERVE_UNITS
 ): number | null {
   const drawn = Math.min(box.width, box.height);
   if (!(drawn > 0) || !(viewportWidth > 0) || !(size > 0)) return null;
 
   const boardUnits = (viewportWidth * size) / drawn;
+  const reserve = Number.isFinite(panelReserveUnits) ? Math.max(0, panelReserveUnits) : PANEL_RESERVE_UNITS;
 
   // Negative on a portrait or near-square board, where the reserved panel wants more width than
   // the board has spare. Zero is the honest answer to "how much of the slack is yours"; the floor
   // that stops it emptying a card belongs to `clamp-label.ts`, which owns the inherited allowance.
-  return Math.max(0, (boardUnits - size - PANEL_RESERVE_UNITS) / 2);
+  return Math.max(0, (boardUnits - size - reserve) / 2);
 }
 
 /**

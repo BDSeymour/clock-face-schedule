@@ -47,7 +47,8 @@ function isValidDate(date: Date): boolean {
   return !Number.isNaN(date.getTime());
 }
 
-function segmentsToPlainText(segments: readonly TimeSegment[]): string {
+/** Flatten styled time segments to plain text using `ᴬ`/`ᴾ` superscript glyphs. */
+export function segmentsToPlainText(segments: readonly TimeSegment[]): string {
   let out = "";
   for (const segment of segments) {
     if (segment.superscript) {

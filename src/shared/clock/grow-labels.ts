@@ -16,7 +16,7 @@
  * offer, re-displace, offer again — which terminates because every round strictly increases the
  * number of accepted lines and the card count bounds that.
  */
-import { type Rect } from './rect-edge';
+import { EDGE_EPSILON, type Rect } from './rect-edge';
 import { type VerticalBand, displaceVertically } from './stack-labels';
 
 /**
@@ -53,7 +53,7 @@ export interface GrowthPlan {
 function overlapArea(a: Rect, b: Rect): number {
   const across = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
   const down = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
-  return across > 0 && down > 0 ? across * down : 0;
+  return across > EDGE_EPSILON && down > EDGE_EPSILON ? across * down : 0;
 }
 
 /** One entry per pair of cards, in a fixed order, so two layouts compare element by element. */

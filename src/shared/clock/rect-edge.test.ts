@@ -63,5 +63,12 @@ describe('rectsOverlap', () => {
   it('does not count a shared edge, since cards abut all over this dial', () => {
     expect(rectsOverlap(card, { x: 200, y: 100, width: 50, height: 40 })).toBe(false);
     expect(rectsOverlap(card, { x: 100, y: 140, width: 100, height: 40 })).toBe(false);
+    // Floating-point ULP drift on abutting rounded SVG rects (513.0102 + 75.8884 = 588.8986000000001).
+    expect(
+      rectsOverlap(
+        { x: 408.545, y: 513.0102, width: 196.704, height: 75.8884 },
+        { x: 408.545, y: 588.8986, width: 196.704, height: 55.056 }
+      )
+    ).toBe(false);
   });
 });

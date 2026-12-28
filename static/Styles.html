@@ -360,34 +360,21 @@
   }
 
   /*
-   * The panel's column, 180 units against the dial's 600 (ADR 0009).
+   * The panel's column, adaptive between narrow 183u (16:10) and wide 252u (16:9) against the
+   * dial's 600 (#39, #174 × #169).
    *
-   * The ratio *is* the ADR's two numbers, so the stylesheet states the allocation rather than a
-   * pixel figure derived from it. `panel-layout.test.ts` reads this declaration back and compares it
-   * against `PANEL_RESERVE_UNITS` — the same width `label-margin.ts` holds out of the labels'
-   * allowance — so the column drawn and the width reserved for it cannot drift apart.
+   * `--panel-units` is written by `trackBoardLayout` alongside `panel.setMode(...)` and defaults
+   * to `183` (`PANEL_NARROW_WIDTH_UNITS` / `PANEL_RESERVE_UNITS`). `agenda-panel.test.ts` reads
+   * this declaration back so CSS, SVG viewBox, and `labelMarginUnits` cannot drift apart.
    *
    * `height: 100%` as well as the container's `stretch`, so the cross size is definite from a
    * percentage of a definite box rather than only from stretching. That is what `aspect-ratio` needs
    * in order to give a definite width.
-   *
-   * Hidden by the client, not by a media query, when the board cannot afford the panel — measured on
-   * `#board`, whose size does not depend on whether the panel is in it. Two conditions, and the
-   * second was found by rendering: the dial must keep its full height (ADR 0009's absolute), *and*
-   * the room left beside the dial must stay above ADR 0009's 75.4-unit knee, below which the panel
-   * and the labels trade width one-for-one. A card cannot land on the column at all, because the
-   * host grants the labels the room that actually exists beside the dial once this column is up --
-   * see `measureLabelMargin`. The frame above is the *vertical* allowance and was the wrong currency
-   * for this: a 1-hour dial's card reaches 138.7 units where the frame is 51.3.
-   *
-   * The dial then keeps the whole remainder, which is the layout as it was before this column
-   * existed. What a narrow board *should* show instead is #39 item 4 and is still open; absent is not
-   * collapsed.
    */
   #panel {
     flex: 0 0 auto;
     height: 100%;
-    aspect-ratio: 180 / 600;
+    aspect-ratio: var(--panel-units, 183) / 600;
   }
 
   #panel[hidden] {

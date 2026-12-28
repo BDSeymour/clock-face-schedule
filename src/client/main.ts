@@ -8,6 +8,7 @@
 import {
   type ClockEventInput,
   type DialScaleId,
+  type PanelModeConfig,
   type TimeFormat,
   createTimeSource,
   describeClockPin,
@@ -15,11 +16,11 @@ import {
   getFetchWindow,
   LABEL_MARGIN_KNEE_UNITS,
   PANEL_RESERVE_UNITS,
+  choosePanelMode,
   getPeriodBounds,
   labelMarginUnits,
   noticeFreeDialBox,
   panelAllowed,
-  panelFitsBoard,
 } from "../shared/clock";
 import {
   PREFERENCES,
@@ -314,11 +315,17 @@ function displayPreferences(mount: Element): PreferenceStore {
  * `null` on a page with no layout — the preview before paint, a jsdom spec — which leaves the
  * renderer on its inherited allowance rather than on a zero.
  */
+function visibleStatusBottom(statusLine: Element | null): number | null {
+  return statusLine && !statusLine.hasAttribute("hidden")
+    ? statusLine.getBoundingClientRect().bottom
+    : null;
+}
+
 function measureLabelMargin(
   mount: Element,
   board: Element,
   statusLine: Element | null,
-  panelShown: boolean
+  panelWidthUnits: number | null
 ): number | null {
   const dialBox = mount.getBoundingClientRect();
   const boardBox = board.getBoundingClientRect();
@@ -326,92 +333,74 @@ function measureLabelMargin(
   /**
    * The viewport, or the row — and which one it is decides whether a card can land on the panel.
    *
-   * A card may paint into `#display`'s padding: that frame exists for it (#115), so dividing the
-   * *viewport* is the right answer for three of the dial's four sides. On the fourth, once the panel
-   * is up, the frame **is** the panel — so the room that actually exists beside the dial is the row's
-   * own width minus the column, and granting more than that is granting a card permission to paint
-   * over the agenda. `analog-clock.ts` turns the grant straight into `labelAllowance`, so the reach
-   * it permits is exactly this number: measure the row and a collision stops being possible rather
-   * than becoming unlikely.
-   *
-   * Costs nothing where it matters. ADR 0009's guaranteed card width saturates at 13 characters a
-   * line for any margin at or above 75.4, and `panelFitsBoard` will not show a panel that leaves
-   * less — so 16:9 goes **300.8 → 244.1** and 16:10 **231.7 → 175.0**, both still saturated.
-   *
-   * Compensate for a visible `#status` row before measuring (`noticeFreeDialBox`, #138 Q1.4) so
-   * card widths and `bandClearingLocus` stay invariant across notice states.
+   * Subtract the exact active panel width (`252u` in wide mode, `183u` in narrow mode) so floating
+   * labels never collide with the widened column on 16:9 (#174 × #169). Compensate for a visible
+   * `#status` row before measuring (`noticeFreeDialBox`, #138 Q1.4) so card widths and
+   * `bandClearingLocus` stay invariant across notice states.
    */
-  const statusBottom =
-    statusLine && !statusLine.hasAttribute("hidden")
-      ? statusLine.getBoundingClientRect().bottom
-      : null;
-  const stableBox = noticeFreeDialBox(dialBox, boardBox.bottom, statusBottom);
+  const stableBox = noticeFreeDialBox(dialBox, boardBox.bottom, visibleStatusBottom(statusLine));
+  const panelShown = panelWidthUnits !== null;
   const available = panelShown ? boardBox.width : document.documentElement.clientWidth;
 
-  return labelMarginUnits(stableBox, available, DIAL_VIEWBOX_SIZE);
+  return labelMarginUnits(
+    stableBox,
+    available,
+    DIAL_VIEWBOX_SIZE,
+    panelShown ? panelWidthUnits : PANEL_RESERVE_UNITS
+  );
 }
 
 /**
- * Whether the board can carry the panel without the dial paying for it and without the labels paying
- * either (#39, ADR 0009).
+ * Resolve the adaptive agenda panel layout (`wide` 252u, `narrow` 183u, or `null` hidden) from
+ * `#board`'s notice-free box (#39, #174 × #169, #185).
  *
- * The second term is ADR 0009's own knee: below 75.4 units of margin the labels stop being saturated
- * and every unit the panel takes is a character off a card, which is the trade the ADR says its 180
- * units must not make. Above it, both are at their best and the panel is free.
- *
- * Measured on `#board` — the row the dial and the panel share — and never on the dial's own box. The
- * dial's width depends on whether the panel is in it, so testing the dial would flap: hiding the
- * panel widens the dial, which re-satisfies the test, which shows the panel again. `#board` is the
- * whole row either way.
- *
- * The absent case is also what an unmeasurable page falls into, which is the safe direction: a panel
- * sized from a zero would be a sliver of cards nobody can read.
- *
- * `?panel=0` can only take the column *away*, never add one — see `panelAllowed` (#185).
+ * Compensating for a visible `#status` row keeps mode selection invariant across notice states so
+ * a 16:10 board never flips into wide mode when `?demo=1` or a fetch notice appears. `?panel=0`
+ * can only take the column away, never add one — see `panelAllowed` (#185).
  */
-function showPanel(board: Element): boolean {
-  return (
-    panelPermitted &&
-    panelFitsBoard(
-      board.getBoundingClientRect(),
-      DIAL_VIEWBOX_SIZE,
-      PANEL_RESERVE_UNITS,
-      LABEL_MARGIN_KNEE_UNITS
-    )
-  );
+function resolvePanelLayout(
+  board: Element,
+  panelHost: Element | null,
+  statusLine: Element | null
+): PanelModeConfig | null {
+  if (!panelHost) return null;
+  const boardBox = board.getBoundingClientRect();
+  const stableBoard = noticeFreeDialBox(boardBox, boardBox.bottom, visibleStatusBottom(statusLine));
+
+  return panelPermitted
+    ? choosePanelMode(stableBoard, DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)
+    : null;
 }
 
 /**
  * Grant the labels' margin and settle the panel's column, now and again whenever the row the two
  * sit in changes size.
  *
- * Watching a *box* rather than the window is the difference between a live figure and one taken at
- * load: a board rotated or a projector re-detected at a different resolution fires `resize`, but the
- * status line appearing does not — and it takes height from the dial, which changes both how many
- * viewBox units of the board are spare and whether the panel still fits. Both routes come out as a
- * box resize, so there is one seam, which is why the panel's test rides along here rather than
- * bringing its own observer.
- *
- * `#board` is what is observed, since it is the element whose size neither answer depends on.
- *
- * `setLabelMargin` ignores an unchanged value, so a resize that does not move the allocation costs
- * no rebuild. Falls back to `resize` where `ResizeObserver` is missing, which loses the status-line
- * case and keeps the rest.
+ * `#board` is what is observed, since its own box does not depend on whether `#panel` is hidden
+ * or switched between `183u` and `252u`, preventing ResizeObserver flapping.
  */
 function trackBoardLayout(
   board: Element,
   mount: Element,
   panelHost: Element | null,
   statusLine: Element | null,
-  clock: AnalogClockHandle
+  clock: AnalogClockHandle,
+  panel: AgendaPanelHandle | null
 ): void {
   const apply = (): void => {
-    // The panel first, and its answer reused rather than asked twice: it decides both the dial's
-    // width and which width the margin is measured against, so a box read before the column
-    // settled would hand the renderer the wrong allowance for a frame.
-    const shown = showPanel(board);
+    const layout = resolvePanelLayout(board, panelHost, statusLine);
+    const shown = layout !== null;
+    if (panelHost instanceof HTMLElement && layout) {
+      const nextUnits = String(layout.widthUnits);
+      if (panelHost.style.getPropertyValue("--panel-units") !== nextUnits) {
+        panelHost.style.setProperty("--panel-units", nextUnits);
+      }
+    }
     panelHost?.toggleAttribute("hidden", !shown);
-    clock.setLabelMargin(measureLabelMargin(mount, board, statusLine, shown));
+    if (layout) panel?.setMode(layout.mode);
+    clock.setLabelMargin(
+      measureLabelMargin(mount, board, statusLine, layout ? layout.widthUnits : null)
+    );
   };
 
   apply();
@@ -459,6 +448,7 @@ function startDisplay(): void {
    * picture #178 exists to remove, arriving from the plumbing instead of from the geometry.
    */
   const showDurations = chosenDurations(mount, preferences);
+  const timeFormat = chosenTimeFormat(mount, preferences.get().timeFormat);
 
   /**
    * One read for the whole of the load, so everything the first frame is built from agrees about
@@ -514,11 +504,13 @@ function startDisplay(): void {
    * Empty until the first fetch answers, like the dial. Appended before the panel is known to fit,
    * because `trackBoardLayout` decides that from `#board`'s box and hides the host either way.
    */
-  panel = panelHost ? agendaPanel({ events: [], time: loadedAt, showDurations }) : null;
+  panel = panelHost
+    ? agendaPanel({ events: [], time: loadedAt, showDurations, timeFormat })
+    : null;
   if (panel && panelHost) panelHost.append(panel.element);
 
   // After the append, so the box being measured is the one the drawing is laid out in.
-  trackBoardLayout(board ?? mount, mount, panelHost, statusLine, clock);
+  trackBoardLayout(board ?? mount, mount, panelHost, statusLine, clock, panel);
 
   // Hands before data. A google.script.run round trip runs 0.5–2s and the server cache does not
   // help a cold start, so the wall shows a working clock rather than an empty panel.
@@ -827,8 +819,15 @@ async function renderDiagnostics(list: Element): Promise<void> {
   // viewport rather than the row, which is the intrusion this panel exists to make visible.
   const board = document.querySelector("#board");
   if (mount && board) {
-    const shown = showPanel(board);
-    const margin = measureLabelMargin(mount, board, document.querySelector("#status"), shown);
+    const panelHost = document.querySelector("#panel");
+    const statusLine = document.querySelector("#status");
+    const layout = resolvePanelLayout(board, panelHost, statusLine);
+    const margin = measureLabelMargin(
+      mount,
+      board,
+      statusLine,
+      layout ? layout.widthUnits : null
+    );
     const { width, height } = mount.getBoundingClientRect();
 
     addRow(
@@ -836,7 +835,7 @@ async function renderDiagnostics(list: Element): Promise<void> {
       "label margin",
       margin === null
         ? "not measurable — the dial has no layout"
-        : `${margin.toFixed(1)} units per side past the viewBox, at ${Math.min(width, height).toFixed(0)} px of dial, panel ${shown ? "drawn" : "absent"}`,
+        : `${margin.toFixed(1)} units per side past the viewBox, at ${Math.min(width, height).toFixed(0)} px of dial, panel ${layout ? `${layout.mode} (${layout.widthUnits}u)` : "absent"}`,
       margin === null ? "fail" : "ok"
     );
   }

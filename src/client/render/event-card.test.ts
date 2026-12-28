@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  DURATION_MIN_FONT_SIZE,
+  SUPERSCRIPT_SCALE,
   SWATCH_GAP,
   SWATCH_RESERVE,
   SWATCH_WIDTH,
   compositeOver,
   contrastRatio,
   readableTextColor,
+  roundCoord,
   textWidth,
 } from "../../shared/clock";
 import { ARC_FILL_OPACITY, BAND_BACKGROUND, arcFillColor, arcOutlineColor } from "./event-arc";
@@ -13,6 +16,7 @@ import {
   RECT_BORDER_OPACITY,
   RECT_CORNER_RADIUS,
   RECT_PADDING_X,
+  SUPERSCRIPT_DY_RATIO,
   SWATCH_SEAM_OPACITY,
   SWATCH_SEAM_WIDTH,
   WASH_OPACITY,
@@ -257,6 +261,78 @@ describe("eventCardNodes", () => {
         4
       );
     });
+  });
+
+  it("renders structured superscript A/P runs with 0.55x Semi-Bold 600 and paired dy counter-shifts (#169, #144)", () => {
+    const bodySize = 21.2576;
+    const shift = roundCoord(bodySize * SUPERSCRIPT_DY_RATIO);
+    const supSize = roundCoord(bodySize * SUPERSCRIPT_SCALE);
+    const group = render({
+      fontSize: bodySize,
+      lines: [
+        "Lunch Break",
+        {
+          fontSize: bodySize,
+          runs: [
+            { text: "11:30" },
+            { text: "A", fontSize: supSize, fontWeight: 600, superscript: true },
+            { text: "–12:15" },
+            { text: "P", fontSize: supSize, fontWeight: 600, superscript: true },
+            { text: " 45 min", fontSize: DURATION_MIN_FONT_SIZE },
+          ],
+        },
+      ],
+    });
+
+    const trailing = line(group, 1);
+    const tspans = trailing ? [...trailing.querySelectorAll("tspan")] : [];
+    expect(trailing?.textContent).toBe("11:30A–12:15P 45 min");
+    expect(tspans).toHaveLength(5);
+    // 11:30 on main baseline
+    expect(tspans[0].getAttribute("dy")).toBeNull();
+    // A lifted up as 0.55x Semi-Bold 600
+    expect(tspans[1].getAttribute("font-size")).toBe(String(supSize));
+    expect(tspans[1].getAttribute("font-weight")).toBe("600");
+    expect(Number(tspans[1].getAttribute("dy"))).toBe(-shift);
+    // –12:15 counter-shifted back onto main baseline
+    expect(Number(tspans[2].getAttribute("dy"))).toBe(shift);
+    // P lifted up as 0.55x Semi-Bold 600
+    expect(tspans[3].getAttribute("font-size")).toBe(String(supSize));
+    expect(tspans[3].getAttribute("font-weight")).toBe("600");
+    expect(Number(tspans[3].getAttribute("dy"))).toBe(-shift);
+    // inline duration counter-shifted back onto main baseline at 14.8803u
+    expect(Number(tspans[4].getAttribute("dy"))).toBe(shift);
+    expect(tspans[4].getAttribute("font-size")).toBe(String(DURATION_MIN_FONT_SIZE));
+  });
+
+  it("handles consecutive superscripts, trailing superscripts, and empty runs cleanly", () => {
+    const bodySize = 21.2576;
+    const shift = roundCoord(bodySize * SUPERSCRIPT_DY_RATIO);
+
+    // Consecutive superscripts only shift up once; empty non-superscript run is skipped so the
+    // counter-shift lands on the next visible text run rather than an ignored empty <tspan>.
+    const consecutive = render({
+      fontSize: bodySize,
+      lines: [
+        {
+          fontSize: bodySize,
+          runs: [
+            { text: "9:00" },
+            { text: "A", superscript: true },
+            { text: "M", superscript: true },
+            { text: "" },
+            { text: "–9:30" },
+            { text: "A", superscript: true },
+          ],
+        },
+      ],
+    });
+    const tspans = [...(line(consecutive, 0)?.querySelectorAll("tspan") ?? [])];
+    expect(tspans.map((sp) => sp.textContent)).toEqual(["9:00", "A", "M", "–9:30", "A"]);
+    expect(Number(tspans[1].getAttribute("dy"))).toBe(-shift);
+    expect(tspans[2].getAttribute("dy")).toBeNull();
+    expect(Number(tspans[3].getAttribute("dy"))).toBe(shift);
+    expect(Number(tspans[4].getAttribute("dy"))).toBe(-shift);
   });
 
   it("distinguishes callers by idPrefix, so two components never collide on one page", () => {

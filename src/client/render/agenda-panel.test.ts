@@ -15,16 +15,21 @@ import { describe, expect, it } from "vitest";
 import styles from "../../../static/Styles.html?raw";
 import {
   type ClockEventInput,
-  PANEL_CARD_FONT_SIZE,
+  DURATION_MIN_FONT_SIZE,
   LABEL_MARGIN_KNEE_UNITS,
+  PANEL_CARD_FONT_SIZE,
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
+  PANEL_NARROW_WIDTH_UNITS,
   PANEL_RESERVE_UNITS,
+  PANEL_WIDE_WIDTH_UNITS,
+  SUPERSCRIPT_SCALE,
   SWATCH_GAP,
   SWATCH_WIDTH,
+  choosePanelMode,
   computeArcTitleLayout,
   labelMarginUnits,
-  panelFitsBoard,
+  roundCoord,
 } from "../../shared/clock";
 import {
   PANEL_VIEWBOX_HEIGHT,
@@ -82,12 +87,15 @@ describe("the panel's column, against the width reserved for it", () => {
    * the column is `0.3` of the dial's box and a unit is the same length in both drawings. If either
    * end moves alone, cards land on a panel that is no longer where the labels were told it is.
    */
-  it("declares the ADR's ratio, and it is the reserve over the dial's viewBox", () => {
-    const declared = /aspect-ratio:\s*([\d.]+)\s*\/\s*([\d.]+)/.exec(block("#panel"));
+  it("declares the adaptive var(--panel-units, 183) / 600 ratio matching narrow mode and viewBox", () => {
+    const declared = /aspect-ratio:\s*var\(--panel-units,\s*([\d.]+)\)\s*\/\s*([\d.]+)/.exec(
+      block("#panel")
+    );
 
-    expect(declared, "#panel declares its width as a ratio of its height").not.toBeNull();
+    expect(declared, "#panel declares its adaptive width as a ratio of its height").not.toBeNull();
     const [, width, height] = declared as RegExpExecArray;
 
+    expect(Number(width)).toBe(PANEL_NARROW_WIDTH_UNITS);
     expect(Number(width)).toBe(PANEL_RESERVE_UNITS);
     expect(Number(height)).toBe(DIAL_VIEWBOX_SIZE);
   });
@@ -198,43 +206,32 @@ describe("the panel's column, against the width reserved for it", () => {
 
     for (const [width, height] of boards) {
       const board = boardBox(width, height);
-      const shown = panelFitsBoard(
-        board,
-        DIAL_VIEWBOX_SIZE,
-        PANEL_RESERVE_UNITS,
-        LABEL_MARGIN_KNEE_UNITS
-      );
-      if (!shown) continue;
+      const layout = choosePanelMode(board, DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS);
+      if (!layout) continue;
       shownCount += 1;
 
-      // The dial's box: the row less the column, at full height because the panel only shows when
-      // that holds.
-      const panelPx = (board.height * PANEL_RESERVE_UNITS) / DIAL_VIEWBOX_SIZE;
+      const panelPx = (board.height * layout.widthUnits) / DIAL_VIEWBOX_SIZE;
       const dialBox = { width: board.width - panelPx, height: board.height };
 
-      // What the host grants, and the room that actually exists beside the dial.
-      const granted = labelMarginUnits(dialBox, board.width, DIAL_VIEWBOX_SIZE);
+      const granted = labelMarginUnits(dialBox, board.width, DIAL_VIEWBOX_SIZE, layout.widthUnits);
       const boardUnits = (board.width * DIAL_VIEWBOX_SIZE) / board.height;
-      const room = (boardUnits - DIAL_VIEWBOX_SIZE - PANEL_RESERVE_UNITS) / 2;
+      const room = (boardUnits - DIAL_VIEWBOX_SIZE - layout.widthUnits) / 2;
 
       expect(granted, `${width}×${height} is measurable`).not.toBeNull();
       expect(granted as number, `${width}×${height} grants no more than the room beside the panel`)
         .toBeLessThanOrEqual(room + 1e-9);
 
-      // And the grant stays above the knee, so the panel never costs a card its characters.
       expect(granted as number, `${width}×${height} keeps the labels saturated`)
         .toBeGreaterThanOrEqual(LABEL_MARGIN_KNEE_UNITS - 1e-9);
     }
 
-    // 16:9 and 16:10 are ADR 0009's two target boards and both must be in the shown set.
     expect(shownCount).toBeGreaterThanOrEqual(4);
-    expect(panelFitsBoard(boardBox(1920, 1080), DIAL_VIEWBOX_SIZE, PANEL_RESERVE_UNITS, LABEL_MARGIN_KNEE_UNITS)).toBe(true);
-    expect(panelFitsBoard(boardBox(1920, 1200), DIAL_VIEWBOX_SIZE, PANEL_RESERVE_UNITS, LABEL_MARGIN_KNEE_UNITS)).toBe(true);
+    expect(choosePanelMode(boardBox(1920, 1080), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode).toBe("wide");
+    expect(choosePanelMode(boardBox(1920, 1200), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode).toBe("narrow");
 
-    // The boards a card was measured intruding on, and a 4:3 projector.
-    expect(panelFitsBoard(boardBox(1330, 1000), DIAL_VIEWBOX_SIZE, PANEL_RESERVE_UNITS, LABEL_MARGIN_KNEE_UNITS)).toBe(false);
-    expect(panelFitsBoard(boardBox(1410, 1000), DIAL_VIEWBOX_SIZE, PANEL_RESERVE_UNITS, LABEL_MARGIN_KNEE_UNITS)).toBe(false);
-    expect(panelFitsBoard(boardBox(1024, 768), DIAL_VIEWBOX_SIZE, PANEL_RESERVE_UNITS, LABEL_MARGIN_KNEE_UNITS)).toBe(false);
+    expect(choosePanelMode(boardBox(1330, 1000), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)).toBeNull();
+    expect(choosePanelMode(boardBox(1410, 1000), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)).toBeNull();
+    expect(choosePanelMode(boardBox(1024, 768), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)).toBeNull();
   });
 });
 
@@ -262,15 +259,23 @@ describe("agendaPanel", () => {
     expect(text?.textContent).toBe("Yoga");
   });
 
-  it("states a duration under the title", () => {
+  it("shows unconditional 12h time range with superscript A/P and duration on a separate 14.8803u line in narrow mode", () => {
     const { element } = agendaPanel({ events: [event("a", "Yoga", 0, 22)], time: NOW });
+    const timeLine = element.querySelector('[data-testid="agenda-card-text-a-1"]');
+    const durLine = element.querySelector('[data-testid="agenda-card-text-a-2"]');
+    const tspans = timeLine ? [...timeLine.querySelectorAll("tspan")] : [];
 
-    expect(element.querySelector('[data-testid="agenda-card-text-a-1"]')?.textContent).toBe("22 min");
+    expect(timeLine?.textContent).toBe("9:00–9:22A");
+    expect(tspans).toHaveLength(2);
+    expect(tspans[1].getAttribute("font-size")).toBe(
+      String(roundCoord(PANEL_CARD_FONT_SIZE * SUPERSCRIPT_SCALE))
+    );
+    expect(tspans[1].getAttribute("font-weight")).toBe("600");
+    expect(durLine?.textContent).toBe("22 min");
+    expect(durLine?.getAttribute("font-size")).toBe(String(DURATION_MIN_FONT_SIZE));
   });
 
-  it("states no duration under the title when durations are off (#178)", () => {
-    // The panel link of the chain: the same card that carries "22 min" with the default has only its
-    // title line — the card is not blanked, its second line is.
+  it("keeps the unconditional time line when durations are off (#178 × #169)", () => {
     const { element } = agendaPanel({
       events: [event("a", "Yoga", 0, 22)],
       time: NOW,
@@ -278,7 +283,56 @@ describe("agendaPanel", () => {
     });
 
     expect(element.querySelector('[data-testid="agenda-card-text-a-0"]')?.textContent).toBe("Yoga");
-    expect(element.querySelector('[data-testid="agenda-card-text-a-1"]')).toBeNull();
+    expect(element.querySelector('[data-testid="agenda-card-text-a-1"]')?.textContent).toBe("9:00–9:22A");
+    expect(element.querySelector('[data-testid="agenda-card-text-a-2"]')).toBeNull();
+  });
+
+  it("renders 24h time ranges without superscripts when timeFormat is 24h", () => {
+    const { element } = agendaPanel({
+      events: [event("a", "Lunch", 150, 195)],
+      time: NOW,
+      timeFormat: "24h",
+      mode: "wide",
+    });
+    const trailing = element.querySelector('[data-testid="agenda-card-text-a-1"]');
+    const tspans = trailing ? [...trailing.querySelectorAll("tspan")] : [];
+
+    expect(trailing?.textContent).toBe("11:30–12:15 45 min");
+    expect(tspans).toHaveLength(2);
+    expect(tspans[0].textContent).toBe("11:30–12:15");
+    expect(tspans[0].getAttribute("font-weight")).toBeNull();
+    expect(tspans[1].textContent).toBe(" 45 min");
+    expect(tspans[1].getAttribute("font-size")).toBe(String(DURATION_MIN_FONT_SIZE));
+  });
+
+  it("switches dynamically between narrow (183u) and wide (252u) via setMode", () => {
+    const panel = agendaPanel({
+      events: [event("noon", "Lunch", 150, 195)],
+      time: NOW,
+      mode: "narrow",
+    });
+
+    expect(panel.element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
+    expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-1"]')?.textContent).toBe("11:30A–12:15P");
+    expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-2"]')?.textContent).toBe("45 min");
+
+    panel.setMode("wide");
+    expect(panel.element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_WIDE_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
+    expect(panel.element.getAttribute("width")).toBe(String(PANEL_WIDE_WIDTH_UNITS));
+    expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-1"]')?.textContent).toBe("11:30A–12:15P 45 min");
+    expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-2"]')).toBeNull();
+
+    // Same-mode call is a DOM no-op (keeps the existing card node).
+    const wideRect = panel.element.querySelector('[data-testid="agenda-card-rect-noon"]');
+    panel.setMode("wide");
+    expect(panel.element.querySelector('[data-testid="agenda-card-rect-noon"]')).toBe(wideRect);
+
+    // Reverting wide -> narrow restores 183u viewBox and separate lines.
+    panel.setMode("narrow");
+    expect(panel.element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
+    expect(panel.element.getAttribute("width")).toBe(String(PANEL_NARROW_WIDTH_UNITS));
+    expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-1"]')?.textContent).toBe("11:30A–12:15P");
+    expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-2"]')?.textContent).toBe("45 min");
   });
 
   /**
