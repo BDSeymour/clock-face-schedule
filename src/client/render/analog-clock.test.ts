@@ -6,7 +6,6 @@ import {
   ONE_HOUR_SCALE,
   PANEL_CARD_STROKE,
   TITLE_EDGE_CLEARANCE,
-  TITLE_FONT_SIZE_RATIO,
   agendaUpcomingMidpointAngles,
   chooseAgendaSide,
   choosePanelMode,
@@ -28,6 +27,7 @@ import {
 } from "../sample-events";
 import { type AgendaCardAnchor, agendaPanel } from "./agenda-panel";
 import { type AnalogClockParams, analogClock } from "./analog-clock";
+import { MAX_ON_ARC_TITLE_DEPTH } from "./event-arc";
 import { cardStrokeWidth } from "./event-card";
 import { CONNECTOR_OPACITY, connectorColor } from "./floating-label";
 
@@ -374,20 +374,18 @@ describe("analogClock", () => {
     /**
      * #67: the dial derives each arc's title layout before the arc renders, so it is the dial that
      * has to hand the layout the stroke that arc will draw on its own ring edges. Miss it and a
-     * two-line title on a four-deep ring sits 0.55 units from the outline — inside the one unit
+     * two-line title on a four-deep ring sat 0.55 units from the outline — inside the one unit
      * below which two marks stop reading as two — and every number here still looks right in
-     * isolation, which is why this measures the rendered attributes against each other.
+     * isolation, which is why this measures the rendered attributes against each other. #70 retired
+     * titles on rings that deep, so this now drives the deepest stack that still carries one; the
+     * three- and four-deep clearance is still pinned on the layout itself in `event-arc.test.ts`.
      */
     it("keeps a stacked ring's two-line title clear of its own elapsed outline", () => {
-      // Four mutually overlapping events; "a" takes the outermost ring and a title long enough to
-      // wrap at that ring's font size. All four have ended by MORNING, so the outline is drawn.
+      // Two mutually overlapping events — the deepest stack that still carries a title on the arc
+      // (#70) — with "a" on the outermost ring and a title long enough to wrap at that ring's font
+      // size. Both have ended by MORNING, so the outline is drawn.
       const wrapping = "Parent Teacher Conference Planning Committee Meeting Notes and Actions";
-      const { element } = build([
-        input("a", 2, 3, { title: wrapping }),
-        input("b", 2, 4),
-        input("c", 2.2, 4),
-        input("d", 2.4, 4),
-      ]);
+      const { element } = build([input("a", 2, 4, { title: wrapping }), input("b", 2, 5)]);
 
       const group = element.querySelector('[data-testid="event-arc-group-a"]');
       const { inner, outer } = arcRadii(group!.querySelector('[data-arc-part="fill"]')!);
@@ -400,8 +398,8 @@ describe("analogClock", () => {
       const strokeReach =
         Number(group!.querySelector('[data-arc-part="outline"]')?.getAttribute("stroke-width")) / 2;
 
-      // The premise: four rings deep, and a title that really did take two lines.
-      expect(outer - inner).toBeCloseTo((ARC_THICKNESS - 3 * RING_GAP) / 4, 4);
+      // The premise: two rings deep, and a title that really did take two lines.
+      expect(outer - inner).toBeCloseTo((ARC_THICKNESS - RING_GAP) / 2, 4);
       expect(radii).toHaveLength(2);
 
       // Real ink, not the em box (#90). `fontSize / 2` here was the same model the cap carried, and
@@ -416,13 +414,13 @@ describe("analogClock", () => {
     });
 
     /**
-     * The fixture's own three-deep two-line case (#90 moved that depth from "the ring ratio wins" to
-     * "the outline wins", and the 12-hour fixture's stacked title is four deep). Driven through the
-     * real fixture and the real dial so it guards the *placement*, not a string: everything asserted
-     * here is read off the rendered attributes, so retiming `s` out of the cluster, shortening its
-     * title back to one line, or losing it to a floating label each fails a different line.
+     * The fixture's own three-deep case, which used to be the 1-hour dial's two-line title (#90) and
+     * is now where #70 shows: three deep is past `MAX_ON_ARC_TITLE_DEPTH`, so `s` hands its title to
+     * a card and keeps only the ring. Driven through the real fixture and the real dial so it guards
+     * the *placement*, not a string: retiming `s` out of the cluster, or losing its card, each fails a
+     * different line.
      */
-    it("keeps the 1-hour fixture's three-deep ring on two capped lines", () => {
+    it("hands the 1-hour fixture's three-deep ring to a card rather than a title (#70)", () => {
       // Seeded exactly as demo mode seeds it — from the window's own start — so the fixture's own
       // offsets decide where `s` lands rather than a time chosen to suit the assertion.
       const time = new Date(2026, 7, 15, 4, 20, 0);
@@ -431,24 +429,145 @@ describe("analogClock", () => {
 
       const group = element.querySelector('[data-testid="event-arc-group-s"]');
       const { inner, outer } = arcRadii(group!.querySelector('[data-arc-part="fill"]')!);
-      const radii = [...group!.querySelectorAll("defs > path")].map((node) =>
-        Number(/A ([\d.]+) /.exec(node.getAttribute("d") ?? "")?.[1])
-      );
-      const fontSize = Number(
-        group!.querySelector('[data-testid="event-title-s"] text')?.getAttribute("font-size")
-      );
       const ring = (ARC_THICKNESS - 2 * RING_GAP) / 3;
 
       // Three rings deep, and `s` on the innermost of them — where the fixture's comment says it is.
       expect(outer - inner).toBeCloseTo(ring, 4);
       expect(outer).toBeCloseTo(OUTER_RADIUS - 2 * (ring + RING_GAP), 4);
 
-      // Two lines, drawn on the arc rather than promoted to a card that would sidestep the geometry.
-      expect(radii).toHaveLength(2);
-      expect(element.querySelector('[data-testid="floating-label-s"]')).toBeNull();
+      // No title on the ring, however well it would have fitted; the title is on a card instead.
+      expect(group!.querySelector('[data-testid="event-title-s"]')).toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-s"]')).not.toBeNull();
+    });
+  });
 
-      // And the cap binds there, which is the boundary this case exists to show.
-      expect(fontSize).toBeLessThan((outer - inner) * TITLE_FONT_SIZE_RATIO);
+  /**
+   * #70: past `MAX_ON_ARC_TITLE_DEPTH` a title is too small to read on its ring, so it goes to a card
+   * or an agenda leader whether or not it would have fitted, and the arc keeps its emoji alone — at
+   * the ring's whole height, since that glyph is all the arc can say.
+   */
+  describe("deep clusters carry no title on the arc (#70)", () => {
+    /** `depth` events that all overlap, so each opens its own ring. Short titles: they would fit. */
+    function stack(depth: number, overrides: Partial<ClockEventInput> = {}) {
+      return Array.from({ length: depth }, (_unused, index) =>
+        input(`s${index}`, 2, 5, { title: `🟢 Go${index}`, ...overrides })
+      );
+    }
+
+    const glyphOf = (element: SVGSVGElement, id: string) =>
+      element.querySelector(`[data-testid="event-emoji-${id}"]`);
+    const ringOf = (element: SVGSVGElement, id: string) => {
+      const { inner, outer } = arcRadii(
+        element.querySelector(`[data-testid="event-arc-group-${id}"] [data-arc-part="fill"]`)!
+      );
+      return outer - inner;
+    };
+
+    it("keeps a title that fits on a two-deep ring", () => {
+      const { element } = build(stack(MAX_ON_ARC_TITLE_DEPTH, { title: "🟢 Go" }));
+
+      for (let index = 0; index < MAX_ON_ARC_TITLE_DEPTH; index += 1) {
+        expect(element.querySelector(`[data-testid="event-title-s${index}"]`)).not.toBeNull();
+        expect(element.querySelector(`[data-testid="floating-label-s${index}"]`)).toBeNull();
+      }
+    });
+
+    it.each([
+      [MAX_ON_ARC_TITLE_DEPTH + 1],
+      [MAX_RINGS],
+      // Past the cap, where the extra members share the innermost ring: still a deep cluster.
+      [MAX_RINGS + 1],
+    ])("routes every arc of a %i-deep cluster to a card, fitting title or not", (depth) => {
+      const { element } = build(stack(depth, { title: "🟢 Go" }));
+
+      for (let index = 0; index < depth; index += 1) {
+        expect(element.querySelector(`[data-testid="event-title-s${index}"]`)).toBeNull();
+        expect(element.querySelector(`[data-testid="event-duration-s${index}"]`)).toBeNull();
+        expect(element.querySelector(`[data-testid="floating-label-s${index}"]`)).not.toBeNull();
+      }
+    });
+
+    it.each([[3], [MAX_RINGS]])(
+      "draws the emoji at the whole ring's height on a %i-deep ring",
+      (depth) => {
+        const { element } = build(stack(depth, { title: "🟢 🎮 Go" }));
+
+        for (let index = 0; index < depth; index += 1) {
+          const glyph = glyphOf(element, `s${index}`);
+          expect(glyph).not.toBeNull();
+          // The ring including its border, not the 0.3 of it an inline glyph would take.
+          expect(Number(glyph!.getAttribute("font-size"))).toBeCloseTo(
+            ringOf(element, `s${index}`),
+            1
+          );
+        }
+      }
+    );
+
+    it("draws the full-height emoji on a draining and an elapsed deep arc too", () => {
+      // MORNING is 4:00: the first has ended, the second straddles it, the third is still to come.
+      const { element } = build([
+        input("gone", 1.5, 3.5, { title: "🟢 🎮 Go" }),
+        input("now", 3, 5, { title: "🟢 🎮 Go" }),
+        input("next", 3.2, 6, { title: "🟢 🎮 Go" }),
+      ]);
+
+      for (const id of ["gone", "now", "next"]) {
+        expect(glyphOf(element, id), id).not.toBeNull();
+        expect(Number(glyphOf(element, id)!.getAttribute("font-size")), id).toBeCloseTo(
+          ringOf(element, id),
+          1
+        );
+      }
+      expect(
+        element.querySelector('[data-testid="event-arc-group-gone"] [data-arc-part="outline"]')
+      ).not.toBeNull();
+      expect(
+        element.querySelector('[data-testid="event-arc-group-now"] [data-arc-part="outline"]')
+      ).not.toBeNull();
+    });
+
+    it("draws no glyph for a deep arc whose event has no emoji", () => {
+      const { element } = build(stack(3));
+
+      for (let index = 0; index < 3; index += 1) {
+        expect(glyphOf(element, `s${index}`)).toBeNull();
+      }
+    });
+
+    it("leaves an ordinary overflowing arc's emoji on its card, as #33 has it", () => {
+      // Two deep and over-long: promoted by overflow, not by depth, so no glyph on the arc.
+      const { element } = build([
+        input("a", 2, 3, { title: `🔵 📚 ${LONG_TITLE}` }),
+        input("b", 2, 3, { title: `🔵 📚 ${LONG_TITLE}` }),
+      ]);
+
+      expect(element.querySelector('[data-testid="floating-label-a"]')).not.toBeNull();
+      expect(glyphOf(element, "a")).toBeNull();
+      expect(glyphOf(element, "b")).toBeNull();
+    });
+
+    it("depends on the cluster, not the event: a lone arc beside the stack keeps its title", () => {
+      const { element } = build([...stack(3), input("lone", 8, 10, { title: "🟢 Go" })]);
+
+      expect(element.querySelector('[data-testid="event-title-lone"]')).not.toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-lone"]')).toBeNull();
+    });
+
+    it("suppresses the title on a clipped window-edge sliver in a deep cluster without emitting a card (#146)", () => {
+      // MORNING is 4:00 so the rolling 12h window is [1:00, 12:00). A 2-hour event ending at 1:06
+      // leaves a 6-minute (3° < EMOJI_MIN_SPAN_DEGREES) clipped sliver inside a 3-deep stack: #70
+      // hides the on-arc title, and #146 still withholds a floating card for a clipped sliver.
+      const { element } = build([
+        input("sliver", -0.9, 1.1, { title: "🟢 🎮 Long Crossing Event" }),
+        input("b", 1, 3, { title: "🟢 Go B" }),
+        input("c", 1, 3, { title: "🟢 Go C" }),
+      ]);
+
+      expect(element.querySelector('[data-testid="event-title-sliver"]')).toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-sliver"]')).toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-b"]')).not.toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-c"]')).not.toBeNull();
     });
   });
 
@@ -2072,7 +2191,10 @@ describe("analogClock's side placement default (#138)", () => {
     const stableClear = measure(SIXTEEN_NINE, "clear");
     expect(rawClear.maxWidth).toBeGreaterThan(400);
     expect(rawClear.maxWidth).toBeGreaterThan(stableClear.maxWidth);
-    expect(rawClear.maxVerticalReach).toBeLessThan(55);
+    // #70 promotes the 4-deep cluster out to floating cards (10 cards total at 19:00), so the
+    // unfixed raw-margin inflation pushes the stacked side pile past 55u while notice-free stays
+    // strictly inside it.
+    expect(rawClear.maxVerticalReach).toBeGreaterThan(stableClear.maxVerticalReach);
 
     expect(stableClear.minDist).toBeGreaterThanOrEqual(OUTER_RADIUS);
     expect(stableClear.maxVerticalReach).toBeLessThan(55);
@@ -2254,6 +2376,8 @@ describe("analogClock's side placement default (#138)", () => {
     expect(fixedRightStats.totalBandCovers).toBe(0);
     expect(autoStats.totalLeaders).toBeGreaterThan(0);
     expect(autoStats.totalLeaders).toBeGreaterThanOrEqual(fixedRightStats.totalLeaders);
-    expect(autoStats.peakSideOccupancy).toBeLessThanOrEqual(6);
+    // #70 promotes all 5 members of the 4-deep cluster into the card/leader pipeline, raising
+    // peak single-side occupancy from 6 to 8 (at 03:00) while preserving 0 overlaps/band covers.
+    expect(autoStats.peakSideOccupancy).toBeLessThanOrEqual(8);
   });
 });
