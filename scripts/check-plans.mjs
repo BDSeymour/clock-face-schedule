@@ -4,21 +4,10 @@ import { dirname, join, resolve } from "node:path";
 
 import { checkArchivedBrainstorms, checkArchivedPlans, checkPlans } from "./plan-status.mjs";
 
-export const PLANS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "docs", "plans");
-export const ARCHIVE_PLANS_DIR = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "docs",
-  "archive",
-  "plans",
-);
-export const ARCHIVE_BRAINSTORMS_DIR = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "docs",
-  "archive",
-  "brainstorms",
-);
+const DOCS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "docs");
+export const PLANS_DIR = join(DOCS_DIR, "plans");
+export const ARCHIVE_PLANS_DIR = join(DOCS_DIR, "archive", "plans");
+export const ARCHIVE_BRAINSTORMS_DIR = join(DOCS_DIR, "archive", "brainstorms");
 
 /** Sorted, which the filename rule makes date order, so a report reads oldest-first. */
 export async function readPlans(dir = PLANS_DIR) {
@@ -60,7 +49,11 @@ export async function readArchivedBrainstorms(dir = ARCHIVE_BRAINSTORMS_DIR) {
 }
 
 async function main() {
-  const plans = await readPlans();
+  const [plans, archivedPlans, archivedBrainstorms] = await Promise.all([
+    readPlans(),
+    readArchivedPlans(),
+    readArchivedBrainstorms(),
+  ]);
 
   if (plans.length === 0) {
     console.error(`No plan documents found in ${PLANS_DIR}`);
@@ -68,41 +61,30 @@ async function main() {
     return;
   }
 
-  const stale = checkPlans(plans);
+  const groups = [
+    ["docs/plans", checkPlans(plans)],
+    ["docs/archive/plans", checkArchivedPlans(archivedPlans)],
+    ["docs/archive/brainstorms", checkArchivedBrainstorms(archivedBrainstorms)],
+  ];
 
-  for (const { name, problems } of stale) {
-    for (const problem of problems) console.error(`docs/plans/${name} ${problem}`);
-  }
-
-  const [archivedPlans, archivedBrainstorms] = await Promise.all([
-    readArchivedPlans(),
-    readArchivedBrainstorms(),
-  ]);
-
-  const badArchivedPlans = checkArchivedPlans(archivedPlans);
-  for (const { name, problems } of badArchivedPlans) {
-    for (const problem of problems) {
-      console.error(`docs/archive/plans/${name} ${problem}`);
+  let failures = 0;
+  for (const [prefix, bad] of groups) {
+    failures += bad.length;
+    for (const { name, problems } of bad) {
+      for (const problem of problems) console.error(`${prefix}/${name} ${problem}`);
     }
   }
 
-  const badArchivedBrainstorms = checkArchivedBrainstorms(archivedBrainstorms);
-  for (const { name, problems } of badArchivedBrainstorms) {
-    for (const problem of problems) {
-      console.error(`docs/archive/brainstorms/${name} ${problem}`);
-    }
-  }
-
-  const failures = stale.length + badArchivedPlans.length + badArchivedBrainstorms.length;
+  const archivedCount = archivedPlans.length + archivedBrainstorms.length;
+  const archivedNote = archivedCount > 0 ? ` (+ ${archivedCount} archived docs terminal)` : "";
 
   // The verdict goes to stdout so it can be captured; the problems stay on stderr with it.
   const verdict =
     failures === 0
       ? `${plans.length} plans checked, all three headers present and every status still true ` +
-        "after its merge."
+        `after its merge${archivedNote}.`
       : // Not "a header edit": a plan can fail on its filename alone, and the fix is a rename.
-        `${failures} of ${plans.length + archivedPlans.length + archivedBrainstorms.length} ` +
-        "documents need an edit.";
+        `${failures} of ${plans.length + archivedCount} documents need an edit.`;
 
   if (failures === 0) console.log(verdict);
   else console.error(verdict);

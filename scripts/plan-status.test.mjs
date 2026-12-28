@@ -293,6 +293,7 @@ describe("every plan in docs/plans", () => {
     expect(report).toEqual([]);
   });
 });
+
 describe("archived plans in docs/archive/plans", () => {
   const archived = "2026-08-21-shipped-plan.md";
   const plan = (markdown) => ({ name: archived, markdown });
@@ -343,6 +344,8 @@ describe("archived brainstorms in docs/archive/brainstorms", () => {
     ["# An idea\n\nNo status header.\n"],
     ["# An idea\n\n**Status:** open\n"],
     ["# An idea\n\n**Status:** in progress — #10\n"],
+    ["# An idea\n\n**Status:** retire\n"],
+    ["# An idea\n\n**Status:** archivedish\n"],
   ])("rejects %j", (markdown) => {
     expect(checkArchivedBrainstorm(brainstorm(markdown))).not.toEqual([]);
   });

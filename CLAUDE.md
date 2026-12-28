@@ -178,13 +178,11 @@ board, and waiting for someone's real day to contain a useful overlap is not a p
   The last two are checked for being *there* rather than for what they say: a plan for work nobody
   filed writes `**Issue:** none — <why>`, and saying so is the point. 40 of the first 41 plans
   carried both by hand, which says the convention was followed, not that the next one will be.
-- **Retire promoted plans and finished brainstorms to `docs/archive/`** (#202). Once a `done` or
-  `superseded` plan's durable decisions are promoted to `docs/DESIGN.md` / `CLAUDE.md` (or verified
-  not to need promotion), move it to `docs/archive/plans/` in a promotion or hygiene PR — never in
-  the shipping PR itself (#111). Retire individual brainstorm items in place with strikethrough +
-  bold outcome; once all items in a brainstorm are resolved, move it to `docs/archive/brainstorms/`
-  with an `archived`/`retired`/`superseded` status header. See `docs/archive/README.md`;
-  `npm run check-plans` guards both active and archived docs offline.
+- **Retire promoted plans and finished brainstorms to `docs/archive/`** (#202). Move settled
+  plans (`done` / `superseded`) to `docs/archive/plans/` in a promotion or hygiene PR (never the
+  shipping PR, #111), and retire brainstorm items in place until all durable rules/rejections are
+  promoted and the file moves to `docs/archive/brainstorms/`. See `docs/archive/README.md`;
+  `npm run check-plans` guards active and archived docs offline.
 - **No ClickUp in this repo.** Work is tracked in GitHub issues and PRs — never associate a session
   with a ticket, and never post progress to one.
 - **SVG attribute names are the real ones** — `stroke-width`, not `strokeWidth`. A camelCase name is
