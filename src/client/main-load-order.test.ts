@@ -450,4 +450,65 @@ describe("main.ts's load path", () => {
     expect(panelCall).toMatch(/\bagendaSide\b/);
     expect(panelCall).toMatch(/\bagendaMode\b/);
   });
+
+  it("mounts #timer-view dynamically after #dial, guards hidden dial measurements, and preserves effectiveShowSeconds (#42, #46, #47, #48)", () => {
+    expect(LOAD_PATH).toMatch(/timerHost\.id\s*=\s*["']timer-view["']/);
+    expect(LOAD_PATH).toMatch(/board\.insertBefore\(\s*timerHost,\s*dial\.nextSibling\s*\)/);
+    expect(callArguments("analogClock")).toMatch(/\beffectiveShowSeconds\(/);
+
+    const [measureFn] = sourceSays(
+      /function measureLabelMargin\([\s\S]*?\n\}/,
+      "`measureLabelMargin` is no longer a top-level function"
+    );
+    expect(measureFn).toMatch(/if\s*\(\s*mount\.hasAttribute\(\s*["']hidden["']\s*\)\s*\)\s*return\s+null;/);
+
+    const [trackFn] = sourceSays(
+      /function trackBoardLayout\([\s\S]*?\n\}/,
+      "`trackBoardLayout` is no longer a top-level function"
+    );
+    expect(trackFn).toMatch(/if\s*\(\s*!mount\.hasAttribute\(\s*["']hidden["']\s*\)\s*\)/);
+  });
+
+  it("drives the timer on the single per-second tick loop, unlocks audio on start, and auto-returns to timer view on expiration (#42, #45, #47)", () => {
+    // Only one TICK_INTERVAL_MS loop exists in main.ts.
+    expect(LOAD_PATH.match(/TICK_INTERVAL_MS/g)).toHaveLength(1);
+
+    const [tickSeam] = sourceSays(
+      /window\.setInterval\(\(\) => \{[\s\S]*?\n\s*\}, TICK_INTERVAL_MS\)/,
+      "tick interval no longer matches"
+    );
+    expect(tickSeam).toMatch(/\btick\(\s*prev,\s*at\s*\)/);
+    expect(tickSeam).toMatch(/\bshouldPlayCompletionCue\(\s*prev,\s*next\s*\)/);
+    expect(tickSeam).toMatch(/\bplayTimerCompletionChime\(/);
+    expect(tickSeam).toMatch(/setDisplayView\(\s*["']timer["']\s*\)/);
+
+    const [chimeFn] = sourceSays(
+      /function playTimerCompletionChime\([\s\S]*?\n  \}/,
+      "`playTimerCompletionChime` is no longer present in `startDisplay`"
+    );
+    expect(chimeFn).toMatch(/\bif\s*\(\s*muted\b/);
+    expect(chimeFn).toMatch(/\bplayCompletionCue\(\s*getCompletionAudioContext\(\)/);
+
+    const [unlockFn] = sourceSays(
+      /function unlockTimerAudio\([\s\S]*?\n  \}/,
+      "`unlockTimerAudio` is no longer present in `startDisplay`"
+    );
+    expect(unlockFn).toMatch(/\bif\s*\(\s*muted\b/);
+    expect(unlockFn).toMatch(/\bgetCompletionAudioContext\(\)/);
+
+    const [startFn] = sourceSays(
+      /function startFromPopover\([\s\S]*?\n  \}/,
+      "`startFromPopover` is no longer present in `startDisplay`"
+    );
+    expect(startFn).toMatch(/unlockTimerAudio\(/);
+    expect(startFn).toMatch(/preferences\.set\(/);
+    expect(startFn).toMatch(/startTimer\(/);
+    expect(startFn).toMatch(/setDisplayView\(\s*["']timer["']\s*\)/);
+
+    const [barCall] = sourceSays(
+      /teacherBar\(\{[\s\S]*?\}\)/,
+      "`teacherBar` is no longer called in `startDisplay`"
+    );
+    expect(barCall).toMatch(/\bonTimerClick:\s*handleTimerBarClick\b/);
+  });
 });
