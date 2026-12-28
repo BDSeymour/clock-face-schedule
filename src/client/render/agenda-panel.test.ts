@@ -22,6 +22,9 @@ import {
   DURATION_MIN_FONT_SIZE,
   EVENT_GAP_CARD_ID,
   LABEL_MARGIN_KNEE_UNITS,
+  PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS,
+  PANEL_BOTTOM_DEFAULT_WIDTH_UNITS,
+  PANEL_BOTTOM_HEIGHT_UNITS,
   PANEL_CARD_FONT_SIZE,
   PANEL_CARD_GAP,
   PANEL_CARD_PADDING,
@@ -226,7 +229,7 @@ describe("the panel's column, against the width reserved for it", () => {
     for (const [width, height] of boards) {
       const board = boardBox(width, height);
       const layout = choosePanelMode(board, DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS);
-      if (!layout) continue;
+      if (!layout || layout.mode === "bottom") continue;
       shownCount += 1;
 
       const panelPx = (board.height * layout.widthUnits) / DIAL_VIEWBOX_SIZE;
@@ -248,9 +251,39 @@ describe("the panel's column, against the width reserved for it", () => {
     expect(choosePanelMode(boardBox(1920, 1080), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode).toBe("wide");
     expect(choosePanelMode(boardBox(1920, 1200), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)?.mode).toBe("narrow");
 
-    expect(choosePanelMode(boardBox(1330, 1000), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)).toBeNull();
-    expect(choosePanelMode(boardBox(1410, 1000), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)).toBeNull();
-    expect(choosePanelMode(boardBox(1024, 768), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)).toBeNull();
+    expect(choosePanelMode(boardBox(1330, 1000), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)).toEqual({
+      mode: "bottom",
+      widthUnits: 0,
+    });
+    expect(choosePanelMode(boardBox(1410, 1000), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)).toEqual({
+      mode: "bottom",
+      widthUnits: 0,
+    });
+    expect(choosePanelMode(boardBox(1024, 768), DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)).toEqual({
+      mode: "bottom",
+      widthUnits: 0,
+    });
+  });
+
+  it("declares #board[data-panel-mode='bottom'] rules overriding left-side row-reverse with definite strip clearance", () => {
+    const cleanCss = withoutComments(styles);
+    const leftIdx = cleanCss.indexOf('#board[data-agenda-side="left"]');
+    const bottomIdx = cleanCss.indexOf('#board[data-panel-mode="bottom"]');
+    expect(leftIdx).toBeGreaterThanOrEqual(0);
+    expect(bottomIdx).toBeGreaterThan(leftIdx);
+
+    const bottomBoard = block('#board\\[data-panel-mode="bottom"\\]');
+    expect(bottomBoard).toMatch(/flex-direction:\s*column/);
+
+    const bottomDial = block('#board\\[data-panel-mode="bottom"\\]\\s+#dial');
+    expect(bottomDial).toMatch(/flex:\s*1\s+1\s+0/);
+    expect(bottomDial).toMatch(/min-height:\s*0/);
+    expect(bottomDial).toMatch(/width:\s*100%/);
+
+    const bottomPanel = block('#board\\[data-panel-mode="bottom"\\]\\s+#panel');
+    expect(bottomPanel).toMatch(/width:\s*100%/);
+    expect(bottomPanel).toMatch(/height:\s*clamp\(/);
+    expect(bottomPanel).toMatch(/margin-top:\s*var\(--label-frame\)/);
   });
 });
 
@@ -862,19 +895,133 @@ describe("agendaPanel", () => {
           events: [event("ending", "Assembly", -45, 0.2), event("next", "Lunch", 0.2, 55)],
           time: NOW,
         });
-        panelReduced.setTime(new Date(NOW.getTime() + 13_000));
-        const reducedGroup = panelReduced.element.querySelector('[data-testid="agenda-card-group-next"]') as SVGGElement;
-        expect(reducedGroup.style.transform).toBe("");
-        expect(nextRafId).toBe(rafCountBefore);
-      } finally {
-        rafSpy.mockRestore();
-        cancelSpy.mockRestore();
-        Object.defineProperty(window, "matchMedia", {
-          configurable: true,
-          writable: true,
-          value: originalMatchMedia,
-        });
-      }
+      panelReduced.setTime(new Date(NOW.getTime() + 13_000));
+      const reducedGroup = panelReduced.element.querySelector('[data-testid="agenda-card-group-next"]') as SVGGElement;
+      expect(reducedGroup.style.transform).toBe("");
+      expect(nextRafId).toBe(rafCountBefore);
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+});
+
+  describe("bottom horizontal strip mode (#171)", () => {
+    it("uses 124u viewBox height, orders cards L->R by nearest end time, and returns empty cardAnchors", () => {
+      const panel = agendaPanel({
+        events: [
+          event("later-end", "Staff Debrief", 60, 90),
+          event("earlier-end", "Soccer", 62, 86),
+          event("active", "Tidy Up", -30, 14),
+        ],
+        time: NOW,
+        mode: "bottom",
+        bottomWidth: 1015,
+      });
+
+      expect(panel.element.getAttribute("viewBox")).toBe(`0 0 1015 ${PANEL_BOTTOM_HEIGHT_UNITS}`);
+      expect(cardIds(panel.element)).toEqual(["active", "earlier-end", "later-end"]);
+      expect(rect(panel.element, "active").x).toBeLessThan(rect(panel.element, "earlier-end").x);
+      expect(rect(panel.element, "earlier-end").x).toBeLessThan(rect(panel.element, "later-end").x);
+      expect(panel.cardAnchors().size).toBe(0);
+      expect(panel.namedIds()).toEqual(new Set(["active", "earlier-end", "later-end"]));
+      expect(
+        panel.element.querySelector('[data-testid="agenda-concurrency-layer"]')?.children
+      ).toHaveLength(0);
+      expect(
+        panel.element.querySelector('[data-testid="agenda-card-progress-fill-active"]')?.getAttribute("fill")
+      ).toBe(PROGRESS_BAR_FILL);
+      expect(
+        panel.element.querySelector('[data-testid="agenda-card-swatch-active"]')?.tagName.toLowerCase()
+      ).toBe("path");
+      expect(
+        panel.element.querySelector('[data-testid="agenda-card-swatch-seam-active"]')?.tagName.toLowerCase()
+      ).toBe("line");
+    });
+
+    it("places Now · Free gap card first on the left with 5u white bottom progress bar", () => {
+      const panel = agendaPanel({
+        events: [event("prev", "Morning", -45, -15), event("next", "Lunch", 15, 60)],
+        time: NOW,
+        mode: "bottom",
+        bottomWidth: 900,
+      });
+
+      expect(cardIds(panel.element)).toEqual([EVENT_GAP_CARD_ID, "next"]);
+      expect(rect(panel.element, EVENT_GAP_CARD_ID).x).toBeLessThan(rect(panel.element, "next").x);
+      expect(
+        panel.element
+          .querySelector('[data-testid="agenda-card-progress-fill-__event-gap__"]')
+          ?.getAttribute("fill")
+      ).toBe(PROGRESS_BAR_FILL);
+      expect(panel.cardAnchors().size).toBe(0);
+    });
+
+    it("places compact all-day prefix pills on the left without colliding with timed cards", () => {
+      const allDayStart = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate(), 0, 0, 0).toISOString();
+      const allDayEnd = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + 1, 0, 0, 0).toISOString();
+      const panel = agendaPanel({
+        events: [
+          {
+            id: "ad1",
+            title: "🟣 🏫 Spirit Day",
+            startDate: allDayStart,
+            endDate: allDayEnd,
+            isAllDay: true,
+            fallbackColor: "#3b82f6",
+          },
+          event("timed-1", "Assembly", 0, 45),
+          event("timed-2", "Lunch", 60, 100),
+        ],
+        time: NOW,
+        mode: "bottom",
+        bottomWidth: 1015,
+      });
+
+      const pill = panel.element.querySelector('[data-testid="agenda-allday-rect-ad1"]');
+      expect(pill).not.toBeNull();
+      const pillRight = Number(pill?.getAttribute("x")) + Number(pill?.getAttribute("width"));
+      expect(pillRight).toBeLessThanOrEqual(PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS);
+      expect(rect(panel.element, "timed-1").x).toBeGreaterThanOrEqual(
+        PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS + PANEL_CARD_GAP
+      );
+    });
+
+    it("honors showDigitalTimes, showDurations, timeFormat, agendaMode, and dynamic setMode", () => {
+      const panel = agendaPanel({
+        events: [
+          event("past", "Breakfast", -120, -60),
+          event("live", "Assembly", 0, 45),
+        ],
+        time: NOW,
+        mode: "bottom",
+        showDigitalTimes: false,
+        showDurations: true,
+        timeFormat: "24h",
+        agendaMode: "day",
+      });
+
+      expect(panel.element.getAttribute("viewBox")).toBe(
+        `0 0 ${PANEL_BOTTOM_DEFAULT_WIDTH_UNITS} ${PANEL_BOTTOM_HEIGHT_UNITS}`
+      );
+      const pastGroup = panel.element.querySelector('[data-testid="agenda-card-group-past"]');
+      expect(pastGroup?.getAttribute("data-elapsed")).toBe("true");
+      expect(pastGroup?.getAttribute("opacity")).toBe("0.55");
+      expect(panel.element.querySelector('[data-testid="agenda-card-text-live-1"]')?.textContent).toBe("45m left");
+      expect(panel.element.textContent).not.toMatch(/9:00/);
+
+      panel.setMode("narrow");
+      expect(panel.element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
+      expect(panel.cardAnchors().size).toBe(2);
+
+      panel.setMode("bottom", 980);
+      expect(panel.element.getAttribute("viewBox")).toBe(`0 0 980 ${PANEL_BOTTOM_HEIGHT_UNITS}`);
+      expect(panel.cardAnchors().size).toBe(0);
     });
   });
 });
