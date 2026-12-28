@@ -1,0 +1,10 @@
+root = true
+
+[*]
+end_of_line = lf
+charset = utf-8
+insert_final_newline = true
+
+[*.{png,jpg,ico}]
+end_of_line = unset
+insert_final_newline = unset
