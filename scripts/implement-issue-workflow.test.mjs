@@ -175,4 +175,27 @@ describe("the branch liveness check", () => {
       expect(lookup).not.toMatch(/claude\/issue-/);
     }
   });
+
+  /**
+   * #228's trap: a `git ls-remote` hit alone reads as "a run died here", but the branch may belong
+   * to a slice PR that *merged* (the run finished cleanly and the branch just was not deleted) or
+   * to a closed-unmerged PR (a superseded or redirected decision). Posting the resume marker over
+   * a merged slice's branch, or merging a closed PR's branch blind, resurrects work that already
+   * concluded. So the branch check must consult PR history for that head before classifying.
+   */
+  it("checks PR history for merged or closed PRs before calling a branch a resume", () => {
+    expect(guide).toMatch(/gh pr list --state all --head/);
+
+    const mergedCase = guide.indexOf("A `MERGED` PR exists for that head branch");
+    const closedCase = guide.indexOf("A `CLOSED` (unmerged) PR exists for that head branch");
+    const lsRemote = guide.indexOf("git ls-remote --heads origin");
+
+    expect(mergedCase).toBeGreaterThan(-1);
+    expect(closedCase).toBeGreaterThan(-1);
+    // The history check sits right after the ls-remote lookup and before the resume instruction.
+    expect(guide.indexOf("gh pr list --state all --head")).toBeGreaterThan(lsRemote);
+    expect(guide.indexOf("gh pr list --state all --head")).toBeLessThan(
+      guide.indexOf(RESUME + "\nBranch: "),
+    );
+  });
 });
