@@ -238,7 +238,8 @@ describe("the store", () => {
       timerMuted: true,
       timerDurationSeconds: 600,
       showEventDurations: true,
-      dialScale: "12h"
+      dialScale: "12h",
+      timeFormat: "12h"
     });
 
     await flush();
@@ -1050,7 +1051,7 @@ describe("resetting, against the write in flight", () => {
     store.reset(PREFERENCE_KEYS);
 
     expect(sent).toEqual([
-      "showSeconds;timerMuted;timerDurationSeconds;showEventDurations;dialScale"
+      "showSeconds;timerMuted;timerDurationSeconds;showEventDurations;dialScale;timeFormat"
     ]);
   });
 });

@@ -22,7 +22,7 @@
  * rather than read from `DIAL_SCALES`, and `preferences.test.ts` compares the two so a third scale
  * cannot be added to one without the other.
  */
-import type { DialScaleId } from "./clock";
+import type { DialScaleId, TimeFormat } from "./clock";
 
 /**
  * One preference.
@@ -100,6 +100,9 @@ const TWELVE_HOURS_SECONDS = 12 * 60 * 60;
  */
 const DIAL_SCALE_IDS: readonly DialScaleId[] = ["12h", "1h"];
 
+/** Restated locally rather than read from `TIME_FORMATS` for the same ADR 0003 bundle rule. */
+const TIME_FORMATS_LOCAL: readonly TimeFormat[] = ["12h", "24h"];
+
 /**
  * Every preference there is. Insertion order is the wire order, which makes an encoded string
  * deterministic and therefore comparable in a test.
@@ -174,7 +177,15 @@ export const PREFERENCES = {
    *
    * `12h` matches `analogClock`'s own default, so registering this moves nothing until a press.
    */
-  dialScale: oneOf<DialScaleId>("12h", DIAL_SCALE_IDS)
+  dialScale: oneOf<DialScaleId>("12h", DIAL_SCALE_IDS),
+
+  /**
+   * Global 12-hour or 24-hour clock time formatting (#169).
+   *
+   * Settings/preference-only (no top-bar toggle). `?timeFormat=12h|24h` overrides it for checking
+   * on a display without overwriting the stored value.
+   */
+  timeFormat: oneOf<TimeFormat>("12h", TIME_FORMATS_LOCAL)
 };
 
 /**

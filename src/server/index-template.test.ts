@@ -118,6 +118,13 @@ describe("the page template", () => {
     expect(TEMPLATE).not.toContain("<?!= durationsParam");
   });
 
+  it("templates the timeFormat parameter onto the mount element", () => {
+    expect(TEMPLATE).toContain('data-time-format="<?= timeFormatParam ?>"');
+    expect(withoutGuardedRegions(TEMPLATE)).toContain("data-time-format=");
+    expect(TEMPLATE.replace(SCRIPTLET, "")).toContain('data-time-format=""');
+    expect(TEMPLATE).not.toContain("<?!= timeFormatParam");
+  });
+
   it("templates the panel parameter onto the mount element", () => {
     // #185's preview flag. `panelAllowed` is handed this attribute and nothing else, so the
     // hyphenated name is what has to match across the boundary.
