@@ -22,7 +22,7 @@
  * rather than read from `DIAL_SCALES`, and `preferences.test.ts` compares the two so a third scale
  * cannot be added to one without the other.
  */
-import type { DialScaleId, TimeFormat } from "./clock";
+import type { AgendaSide, DialScaleId, TimeFormat } from "./clock";
 
 /**
  * One preference.
@@ -103,6 +103,9 @@ const DIAL_SCALE_IDS: readonly DialScaleId[] = ["12h", "1h"];
 /** Restated locally rather than read from `TIME_FORMATS` for the same ADR 0003 bundle rule. */
 const TIME_FORMATS_LOCAL: readonly TimeFormat[] = ["12h", "24h"];
 
+/** Restated locally rather than read from `AGENDA_SIDES` for the same ADR 0003 bundle rule. */
+const AGENDA_SIDES_LOCAL: readonly AgendaSide[] = ["auto", "right", "left"];
+
 /**
  * Every preference there is. Insertion order is the wire order, which makes an encoded string
  * deterministic and therefore comparable in a test.
@@ -180,7 +183,10 @@ export const PREFERENCES = {
   dialScale: oneOf<DialScaleId>("12h", DIAL_SCALE_IDS),
 
   /** Global 12-hour or 24-hour clock time formatting (#169); overridable via `?timeFormat=`. */
-  timeFormat: oneOf<TimeFormat>("12h", TIME_FORMATS_LOCAL)
+  timeFormat: oneOf<TimeFormat>("12h", TIME_FORMATS_LOCAL),
+
+  /** Dynamic left/right agenda panel placement (#172); overridable via `?agendaSide=`. */
+  agendaSide: oneOf<AgendaSide>("auto", AGENDA_SIDES_LOCAL)
 };
 
 /**

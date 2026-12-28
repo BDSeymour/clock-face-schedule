@@ -1,4 +1,13 @@
 export {
+  AGENDA_SIDES,
+  AGENDA_SIDE_HYSTERESIS,
+  agendaUpcomingMidpointAngles,
+  chooseAgendaSide,
+  type AgendaSide,
+  type ChooseAgendaSideParams,
+  type ResolvedAgendaSide
+} from './agenda-side';
+export {
   INK_HEIGHT_RATIO,
   TITLE_EDGE_CLEARANCE,
   TITLE_FONT_SIZE_RATIO,

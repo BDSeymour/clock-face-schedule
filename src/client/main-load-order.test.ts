@@ -302,5 +302,34 @@ describe("main.ts's load path", () => {
     );
 
     expect(barCall[0]).not.toMatch(/timeFormat/i);
+    expect(barCall[0]).not.toMatch(/agendaSide/i);
+  });
+
+  it("resolves agendaSide through resolveOverride with templated attribute ahead of query (#172)", () => {
+    const [fn] = sourceSays(
+      /function chosenAgendaSide\([\s\S]*?\n\}/,
+      "`chosenAgendaSide` is no longer a top-level function"
+    );
+    const body = fn as string;
+
+    expect(body).toMatch(/dataset\["agendaSide"\]/);
+    expect(body).toMatch(/\.get\("agendaSide"\)/);
+    expect(body).toMatch(
+      /resolveOverride\(\s*PREFERENCES\.agendaSide,\s*\[templated,\s*query\],\s*stored\s*\)/
+    );
+  });
+
+  it("applies resolved agenda side onto #board across load, events, scale swaps, and ticks (#172)", () => {
+    expect(LOAD_PATH).toMatch(/board\.dataset\["agendaSide"\]\s*=\s*nextSide/);
+    const [tickSeam] = sourceSays(
+      /window\.setInterval\(\(\) => \{[\s\S]*?\n\s*\}, TICK_INTERVAL_MS\)/,
+      "tick interval no longer matches"
+    );
+    expect(tickSeam).toMatch(/updateAgendaSide\(/);
+    const [scaleSeam] = sourceSays(
+      /function drawScale\([\s\S]*?\n\s*\}/,
+      "`drawScale` no longer matches"
+    );
+    expect(scaleSeam).toMatch(/updateAgendaSide\(/);
   });
 });
