@@ -1,7 +1,8 @@
 node_modules/
 
-# Per-run worktrees created by .agents/legacy/implement-issue.md
+# Per-run worktrees created by .agents/legacy/implement-issue.md (and legacy Claude runs)
 .agents/worktrees/
+.claude/worktrees/
 
 # esbuild output — this is what clasp pushes
 build/

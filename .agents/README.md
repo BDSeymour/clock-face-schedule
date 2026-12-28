@@ -6,9 +6,10 @@ Repository rules, quality gates, and visual verification habits live in
 
 | Path | Role |
 | --- | --- |
-| [`skills/delivery-cycle/SKILL.md`](./skills/delivery-cycle/SKILL.md) | **Primary workflow (auto-discovered):** Semi-autonomous delivery cycle — backlog triage, front-loaded interactive decision prototyping, tiered local-GPU (`/local-swarm`) vs. cloud (`/swarm`) execution, serialized `/pr-review-4lens`, and sequential merges with worktree reclamation. |
-| [`legacy/`](./legacy/README.md) | **Archived unattended fallback:** The prior Claude Code single-agent `/implement-issue` runbook and hourly Routine prompt mirror, preserved with its claim-protocol test guard in `scripts/implement-issue-workflow.test.mjs`. |
+| [`skills/delivery-cycle/SKILL.md`](./skills/delivery-cycle/SKILL.md) | **Primary workflow (auto-discovered):** Five-stage semi-autonomous delivery cycle replacing the legacy hourly routine. |
+| [`legacy/`](./legacy/README.md) | **Archived unattended fallback:** Prior Claude Code single-agent `/implement-issue` runbook and Routine prompt mirror (`scripts/implement-issue-workflow.test.mjs`). |
 
 ## Worktrees
 
-Any ad-hoc local worktrees created under `.agents/worktrees/` are gitignored.
+Local worktrees under `.agents/worktrees/` (and transitional `.claude/worktrees/`)
+are gitignored.

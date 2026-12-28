@@ -6,11 +6,9 @@
 
 ## Goal
 
-Make the proven semi-autonomous workflow (backlog triage -> front-loaded interactive decision
-prototyping -> tiered local-GPU `/local-swarm` vs. cloud `/swarm` execution -> serialized
-`/pr-review-4lens` -> sequential merges with worktree reclamation) automatically discoverable in
-every future agent session under `.agents/`, while consolidating `.claude/` into `.agents/legacy/`
-and promoting `AGENTS.md` as the canonical project rules file.
+Make the repo's proven five-stage semi-autonomous workflow (see `.agents/README.md`) automatically
+discoverable in every future agent session under `.agents/`, while consolidating `.claude/` into
+`.agents/legacy/` and promoting `AGENTS.md` as the canonical project rules file.
 
 ## Changes
 
