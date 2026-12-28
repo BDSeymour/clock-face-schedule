@@ -20,7 +20,7 @@ without this file a change to it has no diff, no review and no history. A copy t
 drift beats a decision nobody can see. **If you change the Routine, update this file in the
 same breath, and say in the PR that you did.**
 
-## The prompt, as of 2026-08-22
+## The prompt, as of 2026-12-27
 
 ```
 Run /implement-issue against this repository. The issue list may be large, so start by
@@ -48,20 +48,30 @@ PICK THE SESSION'S MODE BY QUEUE DEPTH. Count the open PRs, including drafts.
   twice as complete.
 
 REVIEW MODE. Take the open PR where a session of your time removes the most of the
-maintainer's. Skip any PR whose head SHA has not changed since an agent last reviewed it -
-re-reviewing an unchanged head is waste. Age is NOT the filter: a PR opened ten minutes
-ago is a good candidate if nothing has scrubbed it yet, and it arriving pre-scrubbed is
-the point.
+maintainer's. Read the PR's comments first and skip any PR that already carries
+`🤖 implement-issue reviewing this at head <sha>.` matching its full 40-character
+`headRefOid` under 6 hours old; a claim at a stale head SHA does not block reviewing
+the new head. Age
+is NOT the filter: a PR opened ten minutes ago is a good candidate if nothing has
+scrubbed it yet, and it arriving pre-scrubbed is the point.
+
+Before any review work - before the first render - post that same marker with the
+full `headRefOid` as a PR comment, then re-read comments and stand down if an
+earlier claim for the same head landed first:
+
+`🤖 implement-issue reviewing this at head <sha>.`
 
 For any PR that changes rendered output, the highest-value thing you can do is
-`npm run build`, render the pins its body names, LOOK at them, and attach the screenshots
-to the PR. Per CLAUDE.md this project's entire defect history is legibility bugs that
-passed a full green suite, so this is the part of review the test suite cannot do and the
-maintainer currently does by hand.
+`npm run build`, render the pins its body names, LOOK at them, and post the
+screenshots as a PR comment. Per CLAUDE.md this project's entire defect history is
+legibility bugs that passed a full green suite, so this is the part of review the
+test suite cannot do and the maintainer currently does by hand.
 
-Then run the full quality gate, verify every figure the PR body claims rather than
-trusting it, fix what is broken, tighten the body so a reader can judge it without a
-checkout, and mark it ready-for-review if it is a draft. Stop there - do not merge.
+Then run the full quality gate and verify every figure the PR body claims rather
+than trusting it, but stay comment-only: post findings, measurements and
+screenshots as PR comments. Do NOT push commits to another session's PR and do NOT
+overwrite or rewrite the PR body - let the PR owner apply fixes, update the body,
+and mark it ready-for-review if it is a draft. Stop there - do not merge.
 
 DECISION MODE. If every open PR has already been reviewed at its current head, spend the
 session on the single decision-bound issue with the largest downstream fan-out. Do the
@@ -126,6 +136,11 @@ work arrives on the maintainer's desk pre-reviewed.
 that passed a full green suite, and the maintainer's stated reason for reviewing by hand is
 catching exactly that class. So the single most valuable thing a review session can do for
 him is take the pictures. Left to initiative it was being skipped.
+
+### The review claim and comment-only reviews (#218)
+
+Parallel review sessions re-rendered the same head, and a review pass rewrote a PR
+body out from under its owner (#216).
 
 ### Capturing corrections
 

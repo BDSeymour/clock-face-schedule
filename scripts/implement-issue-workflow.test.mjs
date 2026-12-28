@@ -32,11 +32,12 @@ const markers = guide.match(/🤖 implement-issue [^`\n]+/g) ?? [];
 const CLAIM = "🤖 implement-issue claiming this for the next session.";
 const TAKE_OVER = "🤖 implement-issue taking this over from a claim that has gone quiet.";
 const RESUME = "🤖 implement-issue resuming this from a claim that stopped pushing.";
+const REVIEW = "🤖 implement-issue reviewing this at head <sha>.";
 
-/** Only the closed set of three, so a typo in a name is a failure rather than a pattern. */
+/** Only the closed set of four, so a typo in a name is a failure rather than a pattern. */
 const escaped = (marker) => marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-describe("the claim protocol's three markers", () => {
+describe("the claim protocol's four markers", () => {
   /**
    * The step-2 filter reads a marker the step-2 instruction writes, and the step-7 return check
    * reads a marker the take-over instruction writes. If either pair drifts by a word, the reader
@@ -44,12 +45,12 @@ describe("the claim protocol's three markers", () => {
    * passes, which is worse than no check because the run then says so in its PR body.
    */
   it("writes and reads each marker in exactly one spelling", () => {
-    expect(new Set(markers)).toStrictEqual(new Set([CLAIM, TAKE_OVER, RESUME]));
+    expect(new Set(markers)).toStrictEqual(new Set([CLAIM, TAKE_OVER, RESUME, REVIEW]));
   });
 
   /** A marker quoted once is a marker with only a writer or only a reader. */
   it("quotes each marker at both the writing and the reading site", () => {
-    for (const marker of [CLAIM, TAKE_OVER, RESUME]) {
+    for (const marker of [CLAIM, TAKE_OVER, RESUME, REVIEW]) {
       expect(markers.filter((found) => found === marker).length).toBeGreaterThanOrEqual(2);
     }
   });
@@ -196,5 +197,47 @@ describe("the branch liveness check", () => {
     expect(section).toMatch(/Do NOT\s+post the resume marker/);
     expect(section).toMatch(/do NOT merge that branch/);
     expect(section).toMatch(/re-read the issue\s+comments/);
+  });
+});
+
+describe("the PR review claim protocol", () => {
+  const reviewSection = guide.indexOf("### Reviewing an open PR");
+  const nextHeading = guide.indexOf("## Scope & guardrails", reviewSection);
+  const section =
+    reviewSection > -1 && nextHeading > reviewSection
+      ? guide.slice(reviewSection, nextHeading)
+      : "";
+  const routinePrompt = readFileSync(
+    new URL("../.claude/routine-prompt.md", import.meta.url),
+    "utf8",
+  );
+
+  it("checks comments and posts the full-SHA review marker before rendering, then verifies", () => {
+    expect(reviewSection).toBeGreaterThan(-1);
+    expect(nextHeading).toBeGreaterThan(reviewSection);
+    expect(section).toContain("gh pr view <num> --json headRefOid,comments");
+    expect(section).toMatch(/full 40-character `headRefOid`/);
+    expect(section).toMatch(/before the first render/);
+    expect(section).toMatch(/before any inspection or rendering/);
+    expect(section).toMatch(/re-read comments and stand down/);
+
+    const skipCheck = section.indexOf("Skip the PR");
+    const postFence = section.indexOf("```\n" + REVIEW);
+    expect(skipCheck).toBeGreaterThan(-1);
+    expect(postFence).toBeGreaterThan(skipCheck);
+  });
+
+  it("enforces comment-only review on a PR you do not own", () => {
+    expect(section).toMatch(/Keep reviewing \*\*comment-only\*\*/);
+    expect(section).toMatch(/not.*push commits/);
+    expect(section).toMatch(/not.*overwrite/);
+  });
+
+  it("keeps .claude/routine-prompt.md aligned on the marker, 6-hour window, and comment-only rule", () => {
+    expect(routinePrompt).toContain(REVIEW);
+    expect(routinePrompt).toMatch(/under 6 hours old/);
+    expect(routinePrompt).toMatch(/stay comment-only/);
+    expect(routinePrompt).toMatch(/Do NOT push commits/);
+    expect(routinePrompt).toMatch(/do NOT\s+overwrite or rewrite the PR body/);
   });
 });

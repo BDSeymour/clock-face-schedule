@@ -448,6 +448,29 @@ left mid-conversation.
 - **Delete any scratch artefacts you created outside the repo.** Screenshot and
   temp-server output belong in the scratchpad, not in the parent directory.
 
+### Reviewing an open PR
+
+Before starting a review of an open PR — and **before the first render** — read its
+comments and current full 40-character `headRefOid`:
+
+```bash
+gh pr view <num> --json headRefOid,comments
+```
+
+Skip the PR if it already carries `🤖 implement-issue reviewing this at head <sha>.`
+matching that full 40-character `headRefOid` under 6 hours old; a claim at a stale
+head SHA does not block reviewing the new head. Post the claim comment with the full
+`headRefOid` before any inspection or rendering, then re-read comments and stand down
+if an earlier claim for the same head landed first:
+
+```
+🤖 implement-issue reviewing this at head <sha>.
+```
+
+Keep reviewing **comment-only**. Post findings, measurements and screenshots as a
+PR comment; do **not** push commits to a PR you do not own, and do **not** overwrite
+or rewrite the PR body — leave code fixes and PR-body updates to the PR owner.
+
 ## Scope & guardrails
 
 - If the issue is too large for one session, ship a meaningful slice and note
