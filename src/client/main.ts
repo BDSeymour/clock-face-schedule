@@ -13,6 +13,9 @@ import {
   type PanelModeConfig,
   type ResolvedAgendaSide,
   type TimeFormat,
+  type TimerDirection,
+  type TimerState,
+  type TimerStyle,
   agendaUpcomingMidpointAngles,
   chooseAgendaSide,
   createTimeSource,
@@ -21,6 +24,8 @@ import {
   dialOrigin,
   dialScale,
   dialWindow,
+  effectiveShowSeconds,
+  formatTimerPillReadout,
   getFetchWindow,
   LABEL_MARGIN_KNEE_UNITS,
   PANEL_BOTTOM_HEIGHT_UNITS,
@@ -30,6 +35,14 @@ import {
   labelMarginUnits,
   noticeFreeDialBox,
   panelNamedKey,
+  pauseTimer,
+  remainingSeconds,
+  restartTimer,
+  resumeTimer,
+  shouldPlayCompletionCue,
+  startTimer,
+  stopTimer,
+  tick,
 } from "../shared/clock";
 import {
   PREFERENCES,
@@ -53,9 +66,18 @@ import {
   DIAL_VIEWBOX_SIZE,
   analogClock,
 } from "./render/analog-clock";
+import { type TimerFaceHandle, timerFace } from "./render/timer-face";
 import { type ScheduleStatus, describeStatus, nextStatus } from "./schedule-status";
 import { prefersReducedMotion, scaleSwapper, withQueryParam } from "./scale-swap";
-import { teacherBar } from "./teacher-bar";
+import { type TeacherBarHandle, type TeacherBarTimerView, teacherBar } from "./teacher-bar";
+import { getCompletionAudioContext, playCompletionCue } from "./timer-audio-cue";
+import {
+  type TimerClearConfirmDialogHandle,
+  type TimerPopoverSettings,
+  type TimerSetupPopoverHandle,
+  timerClearConfirmDialog,
+  timerSetupPopover,
+} from "./timer-popover";
 
 const TICK_INTERVAL_MS = 1_000;
 const POLL_INTERVAL_MS = 5 * 60 * 1_000;
@@ -378,6 +400,7 @@ function measureLabelMargin(
   statusLine: Element | null,
   panelWidthUnits: number | null
 ): number | null {
+  if (mount.hasAttribute("hidden")) return null;
   const dialBox = mount.getBoundingClientRect();
   const boardBox = board.getBoundingClientRect();
 
@@ -456,7 +479,7 @@ function trackBoardLayout(
   clock: AnalogClockHandle,
   panel: AgendaPanelHandle | null,
   onLayoutChange?: () => void
-): void {
+): () => void {
   const apply = (): void => {
     const layout = resolvePanelLayout(board, panelHost, statusLine);
     const shown = layout !== null;
@@ -483,23 +506,26 @@ function trackBoardLayout(
       }
       panel?.setMode(layout.mode, bottomWidthUnits);
     }
-    clock.setLabelMargin(
-      measureLabelMargin(
-        mount,
-        board,
-        statusLine,
-        layout ? (layout.mode === "bottom" ? 0 : layout.widthUnits) : null
-      )
-    );
-    onLayoutChange?.();
+    if (!mount.hasAttribute("hidden")) {
+      clock.setLabelMargin(
+        measureLabelMargin(
+          mount,
+          board,
+          statusLine,
+          layout ? (layout.mode === "bottom" ? 0 : layout.widthUnits) : null
+        )
+      );
+      onLayoutChange?.();
+    }
   };
 
   apply();
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(apply).observe(board);
-    return;
+    return apply;
   }
   window.addEventListener("resize", apply);
+  return apply;
 }
 
 function startDisplay(): void {
@@ -585,7 +611,7 @@ function startDisplay(): void {
   const labelPlacement = chosenLabelPlacement(mount);
   const clock = analogClock({
     events: [],
-    showSeconds: preferences.get().showSeconds,
+    showSeconds: effectiveShowSeconds(preferences.get().showSeconds, undefined),
     time: loadedAt,
     scale: currentScale,
     showDurations,
@@ -596,6 +622,15 @@ function startDisplay(): void {
     labelLocus: chosenLabelLocus(mount, labelPlacement)
   });
   mount.append(clock.element);
+
+  const timerHost = document.createElement("div");
+  timerHost.id = "timer-view";
+  timerHost.toggleAttribute("hidden", true);
+  if (board) {
+    board.insertBefore(timerHost, dial.nextSibling);
+  } else {
+    dial.parentElement?.insertBefore(timerHost, dial.nextSibling);
+  }
 
   /**
    * Built from the same instant the dial's first frame was — the property #152 is about, extended to
@@ -660,9 +695,234 @@ function startDisplay(): void {
   }
 
   // After the append, so the box being measured is the one the drawing is laid out in.
-  trackBoardLayout(board ?? mount, mount, panelHost, statusLine, clock, panel, () => {
-    updateAgendaSide(lastTickAt);
-  });
+  const applyBoardLayout = trackBoardLayout(
+    board ?? mount,
+    mount,
+    panelHost,
+    statusLine,
+    clock,
+    panel,
+    () => {
+      updateAgendaSide(lastTickAt);
+    }
+  );
+
+  interface ActiveTimerSettings {
+    style: TimerStyle;
+    direction: TimerDirection;
+    showDigital: boolean;
+    muted: boolean;
+  }
+
+  const displayRoot = document.querySelector("#display");
+  let barHandle: TeacherBarHandle | null = null;
+  let activeTimer: TimerState | null = null;
+  let activeTimerSettings: ActiveTimerSettings = {
+    style: preferences.get().timerStyle,
+    direction: preferences.get().timerDirection,
+    showDigital: preferences.get().timerShowDigital,
+    muted: preferences.get().timerMuted,
+  };
+  let currentView: TeacherBarTimerView = "clock";
+  let timerFaceHandle: TimerFaceHandle | null = null;
+  let popoverHandle: TimerSetupPopoverHandle | null = null;
+  let detachOutsideClick: (() => void) | null = null;
+  let clearDialogBackdrop: HTMLElement | null = null;
+  let clearDialogHandle: TimerClearConfirmDialogHandle | null = null;
+
+  function setDisplayView(nextView: TeacherBarTimerView): void {
+    currentView = nextView;
+    const showTimer = nextView === "timer" && activeTimer !== null;
+    dial.toggleAttribute("hidden", showTimer);
+    timerHost.toggleAttribute("hidden", !showTimer);
+    if (!showTimer) {
+      applyBoardLayout();
+    }
+  }
+
+  function syncTimerBar(at: Date): void {
+    if (!barHandle) return;
+    if (!activeTimer) {
+      barHandle.setTimerState({ active: false });
+      return;
+    }
+    const expired =
+      activeTimer.status === "finished" && activeTimer.completionReason === "expired";
+    const paused = activeTimer.status === "paused";
+    const remainingText = expired
+      ? "00:00"
+      : formatTimerPillReadout(remainingSeconds(activeTimer, at));
+    barHandle.setTimerState({
+      active: true,
+      remainingText,
+      view: currentView,
+      expired,
+      paused,
+    });
+  }
+
+  function updateTimerFace(at: Date): void {
+    if (!activeTimer) return;
+    const snapshot = {
+      state: activeTimer,
+      now: at,
+      style: activeTimerSettings.style,
+      direction: activeTimerSettings.direction,
+      showDigital: activeTimerSettings.showDigital,
+    };
+    if (!timerFaceHandle) {
+      timerFaceHandle = timerFace({
+        ...snapshot,
+        onPause: () => {
+          if (!activeTimer) return;
+          const instant = now();
+          activeTimer = pauseTimer(activeTimer, instant);
+          updateTimerFace(instant);
+          syncTimerBar(instant);
+        },
+        onResume: () => {
+          if (!activeTimer) return;
+          const instant = now();
+          activeTimer = resumeTimer(activeTimer, instant);
+          updateTimerFace(instant);
+          syncTimerBar(instant);
+        },
+        onRestart: () => {
+          if (!activeTimer) return;
+          getCompletionAudioContext();
+          const instant = now();
+          activeTimer = restartTimer(activeTimer, instant);
+          updateTimerFace(instant);
+          syncTimerBar(instant);
+        },
+        onClear: openClearConfirmDialog,
+        onDismiss: clearActiveTimer,
+      });
+      timerHost.textContent = "";
+      timerHost.append(timerFaceHandle.element);
+      return;
+    }
+    timerFaceHandle.update(snapshot);
+  }
+
+  function closePopover(): void {
+    if (detachOutsideClick) {
+      detachOutsideClick();
+      detachOutsideClick = null;
+    }
+    if (popoverHandle) {
+      popoverHandle.destroy();
+      popoverHandle.element.remove();
+      popoverHandle = null;
+    }
+    barHandle?.setTimerPopoverOpen(false);
+  }
+
+  function closeClearConfirmDialog(): void {
+    if (clearDialogHandle) {
+      clearDialogHandle.destroy();
+      clearDialogHandle = null;
+    }
+    if (clearDialogBackdrop) {
+      clearDialogBackdrop.remove();
+      clearDialogBackdrop = null;
+    }
+  }
+
+  function clearActiveTimer(): void {
+    closeClearConfirmDialog();
+    if (activeTimer) {
+      activeTimer = stopTimer(activeTimer, now());
+    }
+    activeTimer = null;
+    timerFaceHandle = null;
+    timerHost.textContent = "";
+    setDisplayView("clock");
+    barHandle?.setTimerState({ active: false });
+  }
+
+  function openClearConfirmDialog(): void {
+    if (clearDialogHandle || !activeTimer) return;
+    const backdrop = document.createElement("div");
+    backdrop.className = "timer-clear-backdrop";
+    backdrop.dataset["testid"] = "timer-clear-backdrop";
+
+    const dialog = timerClearConfirmDialog({
+      onConfirm: clearActiveTimer,
+      onCancel: closeClearConfirmDialog,
+    });
+    backdrop.append(dialog.element);
+    (displayRoot ?? document.body).append(backdrop);
+    clearDialogBackdrop = backdrop;
+    clearDialogHandle = dialog;
+  }
+
+  function startFromPopover(settings: TimerPopoverSettings): void {
+    getCompletionAudioContext();
+    preferences.set({
+      timerDurationSeconds: settings.durationSeconds,
+      timerStyle: settings.style,
+      timerDirection: settings.direction,
+      timerShowDigital: settings.showDigital,
+      timerMuted: settings.muted,
+    });
+    activeTimerSettings = {
+      style: settings.style,
+      direction: settings.direction,
+      showDigital: settings.showDigital,
+      muted: settings.muted,
+    };
+    const startInstant = now();
+    activeTimer = startTimer(settings.durationSeconds, startInstant);
+    closePopover();
+    updateTimerFace(startInstant);
+    setDisplayView("timer");
+    syncTimerBar(startInstant);
+  }
+
+  function openPopover(): void {
+    if (popoverHandle) return;
+    const prefs = preferences.get();
+    const popover = timerSetupPopover({
+      initial: {
+        durationSeconds: prefs.timerDurationSeconds,
+        style: prefs.timerStyle,
+        direction: prefs.timerDirection,
+        showDigital: prefs.timerShowDigital,
+        muted: prefs.timerMuted,
+      },
+      onStart: startFromPopover,
+      onClose: closePopover,
+    });
+
+    (displayRoot ?? document.body).append(popover.element);
+    popoverHandle = popover;
+    barHandle?.setTimerPopoverOpen(true);
+
+    const onDocumentClick = (event: MouseEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (popover.element.contains(target)) return;
+      const timerButton = barHost?.querySelector('[data-testid="timer-bar-button"]');
+      if (timerButton && timerButton.contains(target)) return;
+      closePopover();
+    };
+    document.addEventListener("click", onDocumentClick);
+    detachOutsideClick = () => {
+      document.removeEventListener("click", onDocumentClick);
+    };
+  }
+
+  function handleTimerBarClick(): void {
+    if (!activeTimer) {
+      if (popoverHandle) closePopover();
+      else openPopover();
+      return;
+    }
+    const nextView: TeacherBarTimerView = currentView === "timer" ? "clock" : "timer";
+    setDisplayView(nextView);
+    syncTimerBar(now());
+  }
 
   // Hands before data. A google.script.run round trip runs 0.5–2s and the server cache does not
   // help a cold start, so the wall shows a working clock rather than an empty panel.
@@ -689,6 +949,19 @@ function startDisplay(): void {
       updateAgendaSide(at);
     }
     clock.setTime(at);
+    if (activeTimer) {
+      const prev = activeTimer;
+      const next = tick(prev, at);
+      activeTimer = next;
+      if (shouldPlayCompletionCue(prev, next)) {
+        playCompletionCue(getCompletionAudioContext(), { muted: activeTimerSettings.muted });
+        if (currentView !== "timer") {
+          setDisplayView("timer");
+        }
+      }
+      updateTimerFace(at);
+      syncTimerBar(at);
+    }
   }, TICK_INTERVAL_MS);
 
   /**
@@ -792,14 +1065,14 @@ function startDisplay(): void {
   }
 
   if (barHost) {
-    barHost.append(
-      teacherBar({
-        scale: currentScale,
-        onScaleChange: changeScale,
-        agendaMode: currentAgendaMode,
-        onAgendaModeChange: changeAgendaMode
-      }).element
-    );
+    barHandle = teacherBar({
+      scale: currentScale,
+      onScaleChange: changeScale,
+      agendaMode: currentAgendaMode,
+      onAgendaModeChange: changeAgendaMode,
+      onTimerClick: handleTimerBarClick
+    });
+    barHost.append(barHandle.element);
   }
 
   if (showingFixture) {

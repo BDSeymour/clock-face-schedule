@@ -1,0 +1,221 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { pauseTimer, startTimer, tick } from "../../shared/clock";
+import { timerFace } from "./timer-face";
+
+function callbacks() {
+  return {
+    onPause: vi.fn(),
+    onResume: vi.fn(),
+    onRestart: vi.fn(),
+    onClear: vi.fn(),
+    onDismiss: vi.fn(),
+  };
+}
+
+describe("timerFace", () => {
+  beforeEach(() => {
+    document.body.textContent = "";
+  });
+
+  it("renders equal-area bands with full annulus rings, sweeping active band, outer ticks, and center readout", () => {
+    const t0 = new Date("2026-08-17T10:00:00.000Z");
+    const state = startTimer(5 * 60, t0);
+    const tMid = new Date("2026-08-17T10:00:30.000Z"); // 4:30 remaining -> 4 full + 1 half band
+
+    const handle = timerFace({
+      state,
+      now: tMid,
+      style: "bands",
+      direction: "empties",
+      showDigital: true,
+      ...callbacks(),
+    });
+    document.body.append(handle.element);
+
+    const svgEl = handle.element.querySelector('[data-testid="timer-face-svg"]');
+    expect(svgEl?.getAttribute("viewBox")).toBe("0 0 600 600");
+    expect(svgEl?.getAttribute("role")).toBe("img");
+    expect(svgEl?.getAttribute("aria-label")).toContain("04:30");
+
+    // 5 track rings + 5 filled rings (4 full annulus + 1 180° arc).
+    expect(handle.element.querySelectorAll('[data-testid^="timer-band-track-"]')).toHaveLength(5);
+    const fills = handle.element.querySelectorAll('[data-testid^="timer-band-fill-"]');
+    expect(fills).toHaveLength(5);
+    expect(fills[0].getAttribute("fill-rule")).toBe("evenodd");
+    expect(fills[0].getAttribute("fill")).toBe("#38bdf8");
+    // Outermost active band sweeps clockwise from 12 o'clock (0° -> 180°) with single sector path.
+    expect(fills[4].getAttribute("fill-rule")).toBeNull();
+    expect(fills[4].getAttribute("d")).toContain("A ");
+
+    // Outer 12/3/6/9 ticks.
+    for (const angle of [0, 90, 180, 270]) {
+      expect(handle.element.querySelector(`[data-testid="timer-outer-tick-${angle}"]`)).not.toBeNull();
+    }
+
+    // Center badge + digital readout; no band scale caption for 1 min/band.
+    expect(handle.element.querySelector('[data-testid="timer-center-badge"]')?.tagName).toBe("circle");
+    expect(handle.element.querySelector('[data-testid="timer-face-readout"]')?.textContent).toBe("04:30");
+    expect(
+      handle.element.querySelector('[data-testid="timer-band-scale"]')?.hasAttribute("hidden")
+    ).toBe(true);
+  });
+
+  it("shows scaled band caption when duration > 9m and wider center badge pill for >= 1h", () => {
+    const t0 = new Date("2026-08-17T10:00:00.000Z");
+    const state = startTimer(90 * 60, t0);
+
+    const handle = timerFace({
+      state,
+      now: t0,
+      style: "bands",
+      direction: "empties",
+      showDigital: false, // auto-enabled by effectiveTimerShowDigital (> 60s/band)
+      ...callbacks(),
+    });
+    document.body.append(handle.element);
+
+    expect(handle.element.querySelector('[data-testid="timer-center-badge"]')?.tagName).toBe("rect");
+    expect(handle.element.querySelector('[data-testid="timer-face-readout"]')?.textContent).toBe("1:30:00");
+
+    const caption = handle.element.querySelector('[data-testid="timer-band-scale"]');
+    expect(caption?.hasAttribute("hidden")).toBe(false);
+    expect(caption?.textContent).toBe("10 min / band");
+  });
+
+  it("renders solid pie mode across full circle, partial sweep, and empty states", () => {
+    const t0 = new Date("2026-08-17T10:00:00.000Z");
+    const state = startTimer(120, t0);
+    const cbs = callbacks();
+
+    const handle = timerFace({
+      state,
+      now: t0,
+      style: "pie",
+      direction: "empties",
+      showDigital: true,
+      ...cbs,
+    });
+    document.body.append(handle.element);
+
+    // Full circle at t=0 -> <circle> sector.
+    const fullSector = handle.element.querySelector('[data-testid="timer-pie-sector"]');
+    expect(fullSector?.tagName).toBe("circle");
+    expect(fullSector?.getAttribute("fill")).toBe("#38bdf8");
+
+    // Partial sweep at t=30s -> <path> sector.
+    handle.update({
+      state,
+      now: new Date("2026-08-17T10:00:30.000Z"),
+      style: "pie",
+      direction: "empties",
+      showDigital: true,
+    });
+    const partialSector = handle.element.querySelector('[data-testid="timer-pie-sector"]');
+    expect(partialSector?.tagName).toBe("path");
+    expect(partialSector?.getAttribute("d")).toContain("M 300 300");
+
+    // Empty sweep in 'fills' at t=0 -> zero sector path.
+    handle.update({
+      state,
+      now: t0,
+      style: "pie",
+      direction: "fills",
+      showDigital: true,
+    });
+    expect(handle.element.querySelector('[data-testid="timer-pie-sector"]')).toBeNull();
+    expect(handle.element.querySelector('[data-testid="timer-pie-bg"]')).not.toBeNull();
+  });
+
+  it("shows PAUSED subtitle and switches controls across running, paused, and calm-blue expired states", () => {
+    const t0 = new Date("2026-08-17T10:00:00.000Z");
+    const running = startTimer(120, t0);
+    const cbs = callbacks();
+
+    const handle = timerFace({
+      state: running,
+      now: t0,
+      style: "bands",
+      direction: "empties",
+      showDigital: false, // suppressed above 60s when preference is false
+      ...cbs,
+    });
+    document.body.append(handle.element);
+
+    // Digital readout hidden when > 60s and showDigital=false.
+    expect(handle.element.querySelector('[data-testid="timer-face-readout"]')).toBeNull();
+
+    // Running controls: Pause, Restart, Clear.
+    const pauseBtn = handle.element.querySelector('[data-testid="timer-btn-pause"]') as HTMLButtonElement;
+    const restartBtn = handle.element.querySelector('[data-testid="timer-btn-restart"]') as HTMLButtonElement;
+    const clearBtn = handle.element.querySelector('[data-testid="timer-btn-clear"]') as HTMLButtonElement;
+    expect(pauseBtn).not.toBeNull();
+    expect(restartBtn).not.toBeNull();
+    expect(clearBtn).not.toBeNull();
+    pauseBtn.click();
+    restartBtn.click();
+    clearBtn.click();
+    expect(cbs.onPause).toHaveBeenCalledTimes(1);
+    expect(cbs.onRestart).toHaveBeenCalledTimes(1);
+    expect(cbs.onClear).toHaveBeenCalledTimes(1);
+
+    // Paused state: PAUSED subtitle + Resume, Restart, Clear.
+    const paused = pauseTimer(running, new Date("2026-08-17T10:00:15.000Z"));
+    handle.update({
+      state: paused,
+      now: new Date("2026-08-17T10:00:15.000Z"),
+      style: "bands",
+      direction: "empties",
+      showDigital: true,
+    });
+    expect(handle.element.querySelector('[data-testid="timer-face-status"]')?.textContent).toBe("PAUSED");
+    const resumeBtn = handle.element.querySelector('[data-testid="timer-btn-resume"]') as HTMLButtonElement;
+    expect(resumeBtn).not.toBeNull();
+    expect(handle.element.querySelector('[data-testid="timer-btn-pause"]')).toBeNull();
+    resumeBtn.click();
+    expect(cbs.onResume).toHaveBeenCalledTimes(1);
+
+    // Expired state: calm blue pulsing ring (never red), 00:00, TIME'S UP, Dismiss + Restart.
+    const expired = tick(running, new Date("2026-08-17T10:02:00.000Z"));
+    handle.update({
+      state: expired,
+      now: new Date("2026-08-17T10:02:00.000Z"),
+      style: "bands",
+      direction: "empties",
+      showDigital: false, // auto-enabled at <= 60s
+    });
+
+    const ring = handle.element.querySelector('[data-testid="timer-expired-ring"]');
+    expect(ring).not.toBeNull();
+    expect(ring?.classList.contains("timer-expired-ring")).toBe(true);
+    expect(ring?.getAttribute("stroke")).toBe("#38bdf8");
+    expect(handle.element.querySelector('[data-testid="timer-face-readout"]')?.textContent).toBe("00:00");
+    expect(handle.element.querySelector('[data-testid="timer-face-expired"]')?.textContent).toBe("TIME'S UP");
+
+    const dismissBtn = handle.element.querySelector('[data-testid="timer-btn-dismiss"]') as HTMLButtonElement;
+    expect(dismissBtn).not.toBeNull();
+    expect(handle.element.querySelector('[data-testid="timer-btn-pause"]')).toBeNull();
+    expect(handle.element.querySelector('[data-testid="timer-btn-clear"]')).toBeNull();
+    dismissBtn.click();
+    expect(cbs.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps SVG markup strictly kebab-case without innerHTML", () => {
+    const t0 = new Date("2026-08-17T10:00:00.000Z");
+    const state = startTimer(180, t0);
+    const handle = timerFace({
+      state,
+      now: new Date("2026-08-17T10:00:20.000Z"),
+      style: "bands",
+      direction: "empties",
+      showDigital: true,
+      ...callbacks(),
+    });
+
+    const html = handle.element.innerHTML;
+    expect(html).not.toContain("strokeWidth");
+    expect(html).not.toContain("strokeOpacity");
+    expect(html).not.toContain("fillRule");
+    expect(html).not.toContain("textAnchor");
+    expect(html).not.toContain("dominantBaseline");
+  });
+});

@@ -111,6 +111,7 @@
      */
     --bar-height: 8.2vh;
 
+    position: relative;
     height: 100vh;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -368,6 +369,24 @@
     opacity: 0;
   }
 
+  #dial[hidden] {
+    display: none;
+  }
+
+  #timer-view {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #timer-view[hidden] {
+    display: none;
+  }
+
   /*
    * The panel's column, adaptive between narrow 183u (16:10) and wide 252u (16:9) against the
    * dial's 600 (#39, #174 × #169).
@@ -387,6 +406,13 @@
   }
 
   #board[data-panel-mode="bottom"] #dial {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    height: auto;
+  }
+
+  #board[data-panel-mode="bottom"] #timer-view {
     flex: 1 1 0;
     min-height: 0;
     width: 100%;
@@ -460,6 +486,301 @@
     .agenda-card-group {
       transition: none;
     }
+
+    .timer-expired-ring {
+      animation: none;
+    }
+  }
+
+  /* ----- Class timer bar pill, popover, clear dialog, and timer face (#42, #46, #47, #48) ----- */
+
+  .timer-bar-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+    padding: 0 1.25rem;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--card-foreground);
+    font-size: clamp(0.95rem, 1.9vmin, 1.35rem);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .timer-bar-button[data-timer-state="idle"][aria-expanded="true"],
+  .timer-bar-button[data-timer-state="running"],
+  .timer-bar-button[data-timer-state="paused"] {
+    border-color: #38bdf8;
+    color: #7dd3fc;
+  }
+
+  .timer-bar-button[data-timer-view="timer"],
+  .timer-bar-button[data-timer-state="expired"] {
+    background: #38bdf8;
+    border-color: #38bdf8;
+    color: var(--page);
+  }
+
+  .timer-bar-button:focus-visible,
+  .timer-control-button:focus-visible,
+  .timer-preset-button:focus-visible,
+  .timer-stepper-button:focus-visible,
+  .timer-popover-segment:focus-visible,
+  .timer-popover-cancel:focus-visible,
+  .timer-popover-start:focus-visible,
+  .timer-clear-cancel:focus-visible,
+  .timer-clear-confirm:focus-visible {
+    outline: 3px solid var(--destructive);
+    outline-offset: 2px;
+  }
+
+  .timer-popover {
+    position: absolute;
+    top: max(var(--bar-height), 3.75rem);
+    right: var(--label-frame);
+    z-index: 30;
+    width: min(24rem, calc(100vw - 2 * var(--label-frame)));
+    padding: 1.25rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.58);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .timer-popover-presets {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+
+  .timer-preset-button,
+  .timer-stepper-button,
+  .timer-popover-segment,
+  .timer-popover-cancel,
+  .timer-popover-start,
+  .timer-clear-cancel,
+  .timer-clear-confirm,
+  .timer-control-button {
+    min-height: 2.75rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--page);
+    color: var(--card-foreground);
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0 0.75rem;
+  }
+
+  .timer-preset-button[aria-pressed="true"],
+  .timer-popover-segment[data-active="true"] {
+    background: #38bdf8;
+    border-color: #38bdf8;
+    color: var(--page);
+  }
+
+  .timer-popover-duration-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+  }
+
+  .timer-stepper-button {
+    padding: 0 0.65rem;
+    font-size: 0.9rem;
+  }
+
+  .timer-stepper-button[aria-disabled="true"] {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .timer-popover-duration {
+    min-width: 4.5rem;
+    text-align: center;
+    font-size: 1.45rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--card-foreground);
+  }
+
+  .timer-popover-options {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .timer-popover-segmented {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.35rem;
+    padding: 0.25rem;
+    background: var(--page);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+  }
+
+  .timer-popover-segment {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground);
+  }
+
+  .timer-popover-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-height: 2.5rem;
+    padding: 0 0.35rem;
+    cursor: pointer;
+    color: var(--card-foreground);
+    font-size: 0.98rem;
+    font-weight: 500;
+  }
+
+  .timer-popover-checkbox {
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: #38bdf8;
+    cursor: pointer;
+  }
+
+  .timer-popover-actions,
+  .timer-clear-actions {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.65rem;
+  }
+
+  .timer-popover-start {
+    background: #38bdf8;
+    border-color: #38bdf8;
+    color: var(--page);
+    font-weight: 700;
+  }
+
+  .timer-clear-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(12, 14, 18, 0.78);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+  }
+
+  .timer-clear-dialog {
+    width: min(26rem, 100%);
+    padding: 1.5rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.68);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .timer-clear-title {
+    margin: 0;
+    font-size: 1.3rem;
+    color: var(--card-foreground);
+  }
+
+  .timer-clear-description {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 1rem;
+  }
+
+  .timer-clear-confirm {
+    background: #38bdf8;
+    border-color: #38bdf8;
+    color: var(--page);
+    font-weight: 700;
+  }
+
+  .timer-view-shell {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+  }
+
+  .timer-face-stage {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .timer-face-stage svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .timer-band-scale {
+    margin: 0;
+    font-size: clamp(0.85rem, 1.7vmin, 1.05rem);
+    color: var(--muted-foreground);
+  }
+
+  .timer-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .timer-control-button {
+    background: var(--card);
+    padding: 0 1.4rem;
+    font-size: clamp(0.95rem, 1.9vmin, 1.2rem);
+  }
+
+  .timer-control-primary {
+    background: #38bdf8;
+    border-color: #38bdf8;
+    color: var(--page);
+    font-weight: 700;
+  }
+
+  @keyframes timer-expired-pulse {
+    0%,
+    100% {
+      stroke: #38bdf8;
+      stroke-opacity: 1;
+      stroke-width: 6;
+    }
+    50% {
+      stroke: #7dd3fc;
+      stroke-opacity: 0.5;
+      stroke-width: 9;
+    }
+  }
+
+  .timer-expired-ring {
+    animation: timer-expired-pulse 1.8s ease-in-out infinite;
   }
 
   /* ----- Bring-up diagnostics, only present with ?check=1 ----- */
