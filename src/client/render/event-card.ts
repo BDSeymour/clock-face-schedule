@@ -33,6 +33,16 @@ export const WASH_OPACITY = 0.2;
 export const SWATCH_SEAM_OPACITY = 0.35;
 export const SWATCH_SEAM_WIDTH = 1;
 
+/** Height and fill of the right-anchored remaining-time bar on active/gap agenda cards (#40). */
+export const PROGRESS_BAR_HEIGHT = 5;
+export const PROGRESS_BAR_FILL = "#ffffff";
+export const PROGRESS_BAR_TRACK_OPACITY = 0.55;
+
+const GAP_NEUTRAL_COLOR = "#6b7280";
+const GAP_WASH_OPACITY = 0.16;
+const GAP_BORDER_OPACITY = 0.8;
+const GAP_TEXT_COLOR = "#f2f4f8";
+
 /**
  * Connector and border weight, as a fraction of the card's font size with an absolute floor. A
  * card scales with the band it belongs to, so its linework should too — a fixed 1-unit hairline
@@ -53,7 +63,7 @@ export function cardStrokeWidth(fontSize: number): number {
  */
 export const SUPERSCRIPT_DY_RATIO = 0.26;
 
-export type EventCardVariant = "single" | "list";
+export type EventCardVariant = "single" | "list" | "gap";
 
 export type EventCardLine = string | CardLine;
 
@@ -76,9 +86,16 @@ export interface EventCardParams extends EventCardGeometry {
   fontSize: number;
   /**
    * Card surface mode: `"single"` (default) paints the dark-mode arc-matched card (#176, #161);
-   * `"list"` keeps the light chip surface for combined-list cards (#180) on the same swatch layout.
+   * `"list"` keeps the light chip surface for combined-list cards (#180); `"gap"` paints a calm
+   * neutral dark surface for free-time event-gap cards (#40).
    */
   variant?: EventCardVariant;
+  /**
+   * Optional remaining-time fraction in `[0, 1]` (#40). When finite, draws a `5u` recessed dark
+   * track and a right-anchored white fill along the card's bottom edge, clipped to the card's
+   * rounded corners, and shifts text upward by `PROGRESS_BAR_HEIGHT / 2`.
+   */
+  progressRemaining?: number;
 }
 
 /** Attributes shared by the card's three stacked rects — same rounded rectangle, different paint. */
@@ -192,6 +209,7 @@ export function eventCardNodes({
   lines,
   fontSize,
   variant = "single",
+  progressRemaining,
 }: EventCardParams): SVGElement[] {
   const geometry = cardRect({ x, y, width, height });
   const { swatch, textX } = cardSwatchLayout({ x, y, width, height });
@@ -212,15 +230,25 @@ export function eventCardNodes({
           borderOpacity: RECT_BORDER_OPACITY,
           textFill: "var(--card)",
         }
-      : {
-          baseFill: BAND_BACKGROUND,
-          washFill: fillColor,
-          washOpacity: ARC_FILL_OPACITY,
-          swatchFill: outlineColor,
-          borderStroke: outlineColor,
-          borderOpacity: 1,
-          textFill: readableTextColor(paintedField),
-        };
+      : variant === "gap"
+        ? {
+            baseFill: BAND_BACKGROUND,
+            washFill: GAP_NEUTRAL_COLOR,
+            washOpacity: GAP_WASH_OPACITY,
+            swatchFill: GAP_NEUTRAL_COLOR,
+            borderStroke: GAP_NEUTRAL_COLOR,
+            borderOpacity: GAP_BORDER_OPACITY,
+            textFill: GAP_TEXT_COLOR,
+          }
+        : {
+            baseFill: BAND_BACKGROUND,
+            washFill: fillColor,
+            washOpacity: ARC_FILL_OPACITY,
+            swatchFill: outlineColor,
+            borderStroke: outlineColor,
+            borderOpacity: 1,
+            textFill: readableTextColor(paintedField),
+          };
 
   const seamX = roundCoord(swatch.x + swatch.width);
   const seam =
@@ -238,6 +266,43 @@ export function eventCardNodes({
           }),
         ]
       : [];
+
+  const hasProgressBar = progressRemaining !== undefined && Number.isFinite(progressRemaining);
+  const clampedRemaining = hasProgressBar ? Math.max(0, Math.min(1, progressRemaining)) : 0;
+  const clipId = `${idPrefix}-clip-${id}`.replace(/[^A-Za-z0-9_-]/g, "_");
+  const safeWidth = Math.max(0, width);
+  const barY = roundCoord(y + height - PROGRESS_BAR_HEIGHT);
+  const barWidth = roundCoord(safeWidth * clampedRemaining);
+  const progressBar = hasProgressBar
+    ? [
+        svg("defs", {}, [
+          svg("clipPath", { id: clipId }, [svg("rect", geometry)]),
+        ]),
+        svg("g", { "clip-path": `url(#${clipId})` }, [
+          svg("rect", {
+            "data-testid": `${idPrefix}-progress-track-${id}`,
+            x: geometry.x,
+            y: barY,
+            width: geometry.width,
+            height: PROGRESS_BAR_HEIGHT,
+            fill: BAND_BACKGROUND,
+            "fill-opacity": PROGRESS_BAR_TRACK_OPACITY,
+          }),
+          svg("rect", {
+            "data-testid": `${idPrefix}-progress-fill-${id}`,
+            x: roundCoord(x + safeWidth - barWidth),
+            y: barY,
+            width: barWidth,
+            height: PROGRESS_BAR_HEIGHT,
+            fill: PROGRESS_BAR_FILL,
+          }),
+        ]),
+      ]
+    : [];
+
+  const textCenterY = hasProgressBar
+    ? y + height / 2 - PROGRESS_BAR_HEIGHT / 2
+    : y + height / 2;
 
   return [
     svg("rect", {
@@ -257,6 +322,7 @@ export function eventCardNodes({
       fill: surface.swatchFill,
     }),
     ...seam,
+    ...progressBar,
     svg("rect", {
       "data-testid": `${idPrefix}-border-${id}`,
       ...geometry,
@@ -271,7 +337,7 @@ export function eventCardNodes({
         {
           "data-testid": `${idPrefix}-text-${id}-${index}`,
           x: roundCoord(textX),
-          y: roundCoord(y + height / 2 + offsets[index]),
+          y: roundCoord(textCenterY + offsets[index]),
           "text-anchor": "start",
           "dominant-baseline": "central",
           "font-size": line.fontSize,

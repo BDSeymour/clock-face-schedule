@@ -13,6 +13,9 @@ import {
 } from "../../shared/clock";
 import { ARC_FILL_OPACITY, BAND_BACKGROUND, arcFillColor, arcOutlineColor } from "./event-arc";
 import {
+  PROGRESS_BAR_FILL,
+  PROGRESS_BAR_HEIGHT,
+  PROGRESS_BAR_TRACK_OPACITY,
   RECT_BORDER_OPACITY,
   RECT_CORNER_RADIUS,
   RECT_PADDING_X,
@@ -346,6 +349,132 @@ describe("eventCardNodes", () => {
     });
 
     expect(nodes[0].getAttribute("data-testid")).toBe("floating-label-rect-e1");
+  });
+
+  describe("5u right-anchored bottom progress bar primitive (#40)", () => {
+    it("exports PROGRESS_BAR_HEIGHT = 5 and calm white PROGRESS_BAR_FILL = #ffffff", () => {
+      expect(PROGRESS_BAR_HEIGHT).toBe(5);
+      expect(PROGRESS_BAR_FILL).toBe("#ffffff");
+    });
+
+    it("omits progress bar nodes and clipPath when progressRemaining is undefined or non-finite", () => {
+      for (const value of [undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const group = render({ progressRemaining: value });
+        expect(part(group, "progress-track")).toBeNull();
+        expect(part(group, "progress-fill")).toBeNull();
+        expect(group.querySelector("clipPath")).toBeNull();
+        expect(Number(line(group)?.getAttribute("y"))).toBeCloseTo(
+          GEOMETRY.y + GEOMETRY.height / 2,
+          4
+        );
+      }
+    });
+
+    it("draws a clipped 5u dark track and right-anchored white fill that drains left-to-right", () => {
+      const group = render({ progressRemaining: 0.25 });
+      const clipPath = group.querySelector("clipPath#agenda-card-clip-e1");
+      const clipRect = clipPath?.querySelector("rect");
+      const clippedGroup = group.querySelector('g[clip-path="url(#agenda-card-clip-e1)"]');
+      const track = part(group, "progress-track");
+      const fill = part(group, "progress-fill");
+
+      expect(clipPath).not.toBeNull();
+      expect(numbers(clipRect ?? null, "x", "y", "width", "height", "rx", "ry")).toEqual([
+        GEOMETRY.x,
+        GEOMETRY.y,
+        GEOMETRY.width,
+        GEOMETRY.height,
+        RECT_CORNER_RADIUS,
+        RECT_CORNER_RADIUS,
+      ]);
+      expect(clippedGroup).not.toBeNull();
+      expect(track?.parentElement).toBe(clippedGroup);
+      expect(fill?.parentElement).toBe(clippedGroup);
+
+      const expectedBarY = GEOMETRY.y + GEOMETRY.height - PROGRESS_BAR_HEIGHT;
+      expect(numbers(track, "x", "y", "width", "height")).toEqual([
+        GEOMETRY.x,
+        expectedBarY,
+        GEOMETRY.width,
+        PROGRESS_BAR_HEIGHT,
+      ]);
+      expect(track?.getAttribute("fill")).toBe(BAND_BACKGROUND);
+      expect(Number(track?.getAttribute("fill-opacity"))).toBe(PROGRESS_BAR_TRACK_OPACITY);
+
+      const expectedFillWidth = roundCoord(GEOMETRY.width * 0.25);
+      expect(numbers(fill, "x", "y", "width", "height")).toEqual([
+        roundCoord(GEOMETRY.x + GEOMETRY.width - expectedFillWidth),
+        expectedBarY,
+        expectedFillWidth,
+        PROGRESS_BAR_HEIGHT,
+      ]);
+      expect(fill?.getAttribute("fill")).toBe(PROGRESS_BAR_FILL);
+    });
+
+    it("clamps progressRemaining to [0, 1] and keeps the fill right-anchored", () => {
+      const over = render({ progressRemaining: 1.5 });
+      expect(numbers(part(over, "progress-fill"), "x", "width")).toEqual([
+        GEOMETRY.x,
+        GEOMETRY.width,
+      ]);
+
+      const under = render({ progressRemaining: -0.4 });
+      expect(numbers(part(under, "progress-fill"), "x", "width")).toEqual([
+        GEOMETRY.x + GEOMETRY.width,
+        0,
+      ]);
+    });
+
+    it("shifts text vertical center upward by PROGRESS_BAR_HEIGHT / 2 above the 5u bar", () => {
+      const group = render({ lines: ["First", "Second"], progressRemaining: 0.6 });
+      const first = line(group, 0);
+      const second = line(group, 1);
+      const shiftedCenter = GEOMETRY.y + (GEOMETRY.height - PROGRESS_BAR_HEIGHT) / 2;
+
+      expect((Number(first?.getAttribute("y")) + Number(second?.getAttribute("y"))) / 2).toBeCloseTo(
+        shiftedCenter,
+        4
+      );
+    });
+
+    it("paints the clipped progress bar above the swatch/seam and beneath the border", () => {
+      const group = render({ progressRemaining: 0.5 });
+      const children = [...group.children];
+      const clippedGroup = group.querySelector('g[clip-path="url(#agenda-card-clip-e1)"]') as Element;
+      const border = part(group, "border") as Element;
+      const seam = part(group, "swatch-seam") as Element;
+
+      expect(children.indexOf(seam)).toBeLessThan(children.indexOf(clippedGroup));
+      expect(children.indexOf(clippedGroup)).toBeLessThan(children.indexOf(border));
+    });
+  });
+
+  describe('neutral "gap" variant (#40)', () => {
+    it("renders a calm dark neutral field, muted border, and WCAG AA readable light text", () => {
+      const group = render({
+        variant: "gap",
+        color: "#6b7280",
+        lines: ["Now · Free", "15 min until next"],
+        progressRemaining: 0.5,
+      });
+
+      const rect = part(group, "rect");
+      const wash = part(group, "wash");
+      const swatch = part(group, "swatch");
+      const border = part(group, "border");
+      const text = line(group, 0);
+
+      expect(rect?.getAttribute("fill")).toBe(BAND_BACKGROUND);
+      expect(swatch?.getAttribute("fill")).toBe("#6b7280");
+      expect(border?.getAttribute("stroke")).toBe("#6b7280");
+
+      const painted = compositeOver(
+        BAND_BACKGROUND,
+        wash?.getAttribute("fill") ?? "",
+        Number(wash?.getAttribute("fill-opacity"))
+      )!;
+      expect(contrastRatio(text?.getAttribute("fill") ?? "", painted)!).toBeGreaterThanOrEqual(4.5);
+    });
   });
 });
 
