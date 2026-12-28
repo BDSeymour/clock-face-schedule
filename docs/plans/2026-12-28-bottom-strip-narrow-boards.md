@@ -1,6 +1,6 @@
 # Option N2 Bottom Horizontal Strip for Narrow / 4:3 / Square Boards
 
-**Status:** in progress — tracked in #171
+**Status:** done — shipped in #251
 **Issue:** #171
 **Docs:** ADR 0003 (shared/pure split), ADR 0009 (agenda column), #171 (Option N2 bottom horizontal strip + notice-invariant layout), #169 (12h/24h time format), #178 (duration toggle), #241 (digital times toggle), #40/#41 (playhead progress bar, gap card, scrolling/day modes)
 
