@@ -39,6 +39,18 @@ const AGENDA_MODE_OPTIONS: readonly { id: AgendaMode; label: string }[] = [
 const SCALE_INPUT_NAME = "dial-scale";
 const AGENDA_MODE_INPUT_NAME = "agenda-mode";
 
+export type TeacherBarTimerView = "clock" | "timer";
+
+export type TeacherBarTimerState =
+  | { active: false }
+  | {
+      active: true;
+      remainingText: string;
+      view: TeacherBarTimerView;
+      expired?: boolean;
+      paused?: boolean;
+    };
+
 export interface TeacherBarParams {
   /** Which scale the dial opened on — the switch shows it rather than deciding it. */
   scale: DialScaleId;
@@ -54,10 +66,19 @@ export interface TeacherBarParams {
   agendaMode?: AgendaMode;
   /** Called with the agenda mode a press selected, and never with the one already showing. */
   onAgendaModeChange?(mode: AgendaMode): void;
+  /** Initial timer state shown by the top-bar timer button / view-toggle pill. */
+  timerState?: TeacherBarTimerState;
+  /**
+   * Called when the timer button / view-toggle pill is pressed. When omitted, no timer button is
+   * rendered so existing callers without timer wiring keep an unchanged toolbar DOM.
+   */
+  onTimerClick?(): void;
 }
 
 export interface TeacherBarHandle {
   element: HTMLElement;
+  setTimerState(state: TeacherBarTimerState): void;
+  setTimerPopoverOpen(open: boolean): void;
 }
 
 interface SegmentedSwitchConfig<T extends string> {
@@ -119,14 +140,32 @@ function buildSegmentedSwitch<T extends string>({
   return group;
 }
 
+function activeTimerAriaLabel(
+  state: Extract<TeacherBarTimerState, { active: true }>
+): string {
+  if (state.expired) {
+    return state.view === "timer"
+      ? "Timer finished — return to clock schedule"
+      : "Timer finished — show timer view";
+  }
+  const suffix = state.paused
+    ? `${state.remainingText} remaining, paused`
+    : `${state.remainingText} remaining`;
+  return state.view === "timer"
+    ? `Return to clock schedule (${suffix})`
+    : `Show timer view (${suffix})`;
+}
+
 export function teacherBar({
   scale,
   onScaleChange,
   agendaMode = "scrolling",
-  onAgendaModeChange
+  onAgendaModeChange,
+  timerState = { active: false },
+  onTimerClick
 }: TeacherBarParams): TeacherBarHandle {
-  // `role="toolbar"` now that ADR 0008's bar carries two controls (the agenda-mode switch and the
-  // dial-scale switch) rather than a single radiogroup.
+  // `role="toolbar"` now that ADR 0008's bar carries multiple controls rather than a single
+  // radiogroup.
   const element = document.createElement("div");
   element.className = "bar-controls";
   element.setAttribute("role", "toolbar");
@@ -153,5 +192,64 @@ export function teacherBar({
   });
 
   element.append(agendaGroup, scaleGroup);
-  return { element };
+
+  let currentTimerState: TeacherBarTimerState = timerState;
+  let popoverOpen = false;
+  let timerButton: HTMLButtonElement | null = null;
+
+  function renderTimerButton(state: TeacherBarTimerState): void {
+    if (!timerButton) return;
+
+    if (!state.active) {
+      timerButton.textContent = "⏱ Timer";
+      timerButton.dataset["timerState"] = "idle";
+      timerButton.removeAttribute("data-timer-view");
+      timerButton.removeAttribute("aria-pressed");
+      timerButton.removeAttribute("aria-label");
+      timerButton.setAttribute("aria-haspopup", "dialog");
+      timerButton.setAttribute("aria-expanded", String(popoverOpen));
+      return;
+    }
+
+    const visualState = state.expired ? "expired" : state.paused ? "paused" : "running";
+    timerButton.textContent = `⏱ ${state.remainingText}`;
+    timerButton.dataset["timerState"] = visualState;
+    timerButton.dataset["timerView"] = state.view;
+    timerButton.setAttribute("aria-pressed", state.view === "timer" ? "true" : "false");
+    timerButton.setAttribute("aria-label", activeTimerAriaLabel(state));
+    timerButton.removeAttribute("aria-haspopup");
+    timerButton.removeAttribute("aria-expanded");
+  }
+
+  if (onTimerClick) {
+    timerButton = document.createElement("button");
+    timerButton.type = "button";
+    timerButton.className = "timer-bar-button";
+    timerButton.dataset["testid"] = "timer-bar-button";
+    timerButton.addEventListener("click", () => {
+      onTimerClick();
+    });
+    renderTimerButton(currentTimerState);
+    element.append(timerButton);
+  }
+
+  function setTimerState(state: TeacherBarTimerState): void {
+    if (state.active || currentTimerState.active) {
+      popoverOpen = false;
+    }
+    currentTimerState = state;
+    renderTimerButton(state);
+  }
+
+  function setTimerPopoverOpen(open: boolean): void {
+    popoverOpen = open;
+    if (!timerButton || currentTimerState.active) return;
+    timerButton.setAttribute("aria-expanded", String(open));
+  }
+
+  return {
+    element,
+    setTimerState,
+    setTimerPopoverOpen
+  };
 }
