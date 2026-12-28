@@ -8,6 +8,7 @@ import {
 import type { ClockEventInput } from './types';
 
 const BASE = new Date(2026, 7, 22, 9, 0, 0);
+const INACTIVE = { isActive: false, remainingMs: 0, remainingFraction: 0 };
 
 function atMinutes(offsetMinutes: number, offsetSeconds = 0): Date {
   return new Date(BASE.getTime() + offsetMinutes * 60_000 + offsetSeconds * 1000);
@@ -82,29 +83,13 @@ describe('eventProgress', () => {
   });
 
   it('reports elapsed events at or past end as inactive with remainingFraction = 0', () => {
-    expect(eventProgress(start, end, end)).toEqual({
-      isActive: false,
-      remainingMs: 0,
-      remainingFraction: 0
-    });
-    expect(eventProgress(start, end, atMinutes(90))).toEqual({
-      isActive: false,
-      remainingMs: 0,
-      remainingFraction: 0
-    });
+    expect(eventProgress(start, end, end)).toEqual(INACTIVE);
+    expect(eventProgress(start, end, atMinutes(90))).toEqual(INACTIVE);
   });
 
   it('handles non-finite or zero/negative-span events safely', () => {
-    expect(eventProgress(start, start, start)).toEqual({
-      isActive: false,
-      remainingMs: 0,
-      remainingFraction: 0
-    });
-    expect(eventProgress('not-a-date', end, start)).toEqual({
-      isActive: false,
-      remainingMs: 0,
-      remainingFraction: 0
-    });
+    expect(eventProgress(start, start, start)).toEqual(INACTIVE);
+    expect(eventProgress('not-a-date', end, start)).toEqual(INACTIVE);
   });
 });
 
@@ -136,18 +121,7 @@ describe('findCurrentEventGap', () => {
   });
 
   it('anchors remainingFraction to 1 when no ended event exists on the same calendar day', () => {
-    const yesterdayEnd = new Date(2026, 7, 21, 23, 30, 0);
-    const events: ClockEventInput[] = [
-      {
-        id: 'yesterday',
-        title: 'Yesterday',
-        startDate: new Date(2026, 7, 21, 22, 0, 0).toISOString(),
-        endDate: yesterdayEnd.toISOString(),
-        isAllDay: false,
-        fallbackColor: '#3b82f6'
-      },
-      event('next', 20, 50)
-    ];
+    const events = [event('yesterday', -660, -570), event('next', 20, 50)];
 
     const gap = findCurrentEventGap(events, BASE);
     expect(gap).not.toBeNull();
@@ -156,17 +130,23 @@ describe('findCurrentEventGap', () => {
     expect(gap?.subtitle).toBe('20 min until next');
   });
 
-  it('formats sub-minute gaps cleanly without emitting 0 min', () => {
-    const events = [event('prev', -30, 0), event('next', 0, 30)];
-    // Shift next to start 30s after now, prev ended 30s before now.
-    events[0].endDate = atMinutes(0, -30).toISOString();
-    events[1].startDate = atMinutes(0, 30).toISOString();
+  it('formats sub-minute gaps cleanly and matches ceiling-minute rounding', () => {
+    const events = [
+      { ...event('prev', -30, 0), endDate: atMinutes(0, -30).toISOString() },
+      { ...event('next', 0, 30), startDate: atMinutes(0, 30).toISOString() }
+    ];
 
     const gap = findCurrentEventGap(events, BASE);
     expect(gap).not.toBeNull();
     expect(gap?.remainingMs).toBe(30_000);
     expect(gap?.remainingFraction).toBeCloseTo(0.5, 6);
     expect(gap?.subtitle).toBe('<1 min until next');
+
+    const ceilingGap = findCurrentEventGap(
+      [{ ...event('next-ceil', 1, 30), startDate: atMinutes(1, 29).toISOString() }],
+      BASE
+    );
+    expect(ceilingGap?.subtitle).toBe('2 min until next');
   });
 
   it('picks the latest ended event today and earliest upcoming event', () => {
@@ -219,6 +199,21 @@ describe('findConcurrentGroups', () => {
         { startMs: 100, endMs: 200 },
         { startMs: 100, endMs: 100 },
         { startMs: 150, endMs: 220 }
+      ])
+    ).toEqual([]);
+
+    expect(
+      findConcurrentGroups([
+        { startMs: 100, endMs: 200 },
+        { startMs: 150, endMs: 150 }
+      ])
+    ).toEqual([]);
+
+    expect(
+      findConcurrentGroups([
+        { startMs: 100, endMs: 200 },
+        { startMs: 150, endMs: 150 },
+        { startMs: 160, endMs: 220 }
       ])
     ).toEqual([]);
 

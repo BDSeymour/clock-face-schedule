@@ -107,7 +107,7 @@ export function eventProgress(
 
 function formatGapSubtitle(remainingMs: number): string {
   if (remainingMs < MS_PER_MINUTE) return '<1 min until next';
-  const duration = formatEventDuration(remainingMs / MS_PER_MINUTE);
+  const duration = formatEventDuration(Math.ceil(remainingMs / MS_PER_MINUTE));
   return duration ? `${duration} until next` : '<1 min until next';
 }
 
@@ -195,7 +195,11 @@ export function findConcurrentGroups(
 
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
-    if (!Number.isFinite(item.startMs) || !Number.isFinite(item.endMs)) {
+    if (
+      !Number.isFinite(item.startMs) ||
+      !Number.isFinite(item.endMs) ||
+      item.endMs <= item.startMs
+    ) {
       flush(i - 1);
       groupStart = -1;
       groupMinStart = Infinity;

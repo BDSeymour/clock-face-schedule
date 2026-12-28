@@ -270,8 +270,9 @@ export function eventCardNodes({
   const hasProgressBar = progressRemaining !== undefined && Number.isFinite(progressRemaining);
   const clampedRemaining = hasProgressBar ? Math.max(0, Math.min(1, progressRemaining)) : 0;
   const clipId = `${idPrefix}-clip-${id}`.replace(/[^A-Za-z0-9_-]/g, "_");
+  const safeWidth = Math.max(0, width);
   const barY = roundCoord(y + height - PROGRESS_BAR_HEIGHT);
-  const barWidth = roundCoord(Math.max(0, width) * clampedRemaining);
+  const barWidth = roundCoord(safeWidth * clampedRemaining);
   const progressBar = hasProgressBar
     ? [
         svg("defs", {}, [
@@ -289,7 +290,7 @@ export function eventCardNodes({
           }),
           svg("rect", {
             "data-testid": `${idPrefix}-progress-fill-${id}`,
-            x: roundCoord(x + width - barWidth),
+            x: roundCoord(x + safeWidth - barWidth),
             y: barY,
             width: barWidth,
             height: PROGRESS_BAR_HEIGHT,
