@@ -454,12 +454,66 @@ describe("analogClock", () => {
       expect(element.querySelector('[data-testid="event-title-a"]')).not.toBeNull();
     });
 
-    it("does not label an arc too narrow to see", () => {
-      // Six minutes, widened to the 7.5° floor — still under the 10° visibility threshold, so a
-      // label would point at a sliver nobody can find.
-      const { element } = build([input("a", 2, 2.1, { title: LONG_TITLE })]);
+    it("promotes a truly short overflowing sliver (< EMOJI_MIN_SPAN_DEGREES = 10°) on both 12h and 1h scales (#146)", () => {
+      const twelveHour = build([
+        input("short12", 8, 8 + 10 / 60, { title: "📚 Reading" }),
+        input("tiny12", 2, 2.1, { title: LONG_TITLE }),
+      ]);
+      for (const id of ["short12", "tiny12"]) {
+        expect(twelveHour.element.querySelector(`[data-testid="floating-label-${id}"]`)).not.toBeNull();
+        expect(twelveHour.element.querySelector(`[data-testid="event-title-${id}"]`)).toBeNull();
+      }
+      expect(
+        [...twelveHour.element.querySelectorAll('[data-testid^="floating-label-text-short12-"]')]
+          .map((node) => node.textContent ?? "")
+          .join(" ")
+      ).toContain("Reading");
 
-      expect(element.querySelector('[data-testid="floating-label-a"]')).toBeNull();
+      const oneHour = build([input("short1h", 4 + 31 / 60, 4 + 32 / 60, { title: "🟠 Bell" })], {
+        scale: "1h",
+      });
+      expect(oneHour.element.querySelector('[data-testid="floating-label-short1h"]')).not.toBeNull();
+      expect(oneHour.element.querySelector('[data-testid="event-title-short1h"]')).toBeNull();
+    });
+
+    it("does not promote a longer event (including exact 10° EMOJI_MIN_SPAN_DEGREES boundary) clipped to a sliver at the window edge (#146)", () => {
+      const twelveHour = build([
+        input("leading12", 0 + 10 / 60, 1 + 10 / 60, { title: LONG_TITLE }),
+        input("trailing12", 11 + 50 / 60, 12 + 50 / 60, { title: LONG_TITLE }),
+        // Exact boundary: 20 min = 10° === EMOJI_MIN_SPAN_DEGREES, clipped to 5 min (7.5° drawn).
+        input("boundary12", 0 + 45 / 60, 1 + 5 / 60, { title: LONG_TITLE }),
+      ]);
+      expect(twelveHour.element.querySelector('[data-testid="floating-label-leading12"]')).toBeNull();
+      expect(twelveHour.element.querySelector('[data-testid="floating-label-trailing12"]')).toBeNull();
+      expect(twelveHour.element.querySelector('[data-testid="floating-label-boundary12"]')).toBeNull();
+
+      const oneHour = build(
+        [
+          input("leading1h", 3 + 46 / 60, 3 + 56 / 60, { title: LONG_TITLE }),
+          // Exact boundary: 100 s = 10° === EMOJI_MIN_SPAN_DEGREES on 1h, clipped to 1 min (7.5° drawn).
+          {
+            ...input("boundary1h", 3.9, 3.95, { title: LONG_TITLE }),
+            startDate: new Date(2026, 7, 15, 3, 54, 20).toISOString(),
+            endDate: new Date(2026, 7, 15, 3, 56, 0).toISOString(),
+          },
+        ],
+        { scale: "1h" }
+      );
+      expect(oneHour.element.querySelector('[data-testid="floating-label-leading1h"]')).toBeNull();
+      expect(oneHour.element.querySelector('[data-testid="floating-label-boundary1h"]')).toBeNull();
+    });
+
+    it("does not promote a zero- or negative-duration sliver (#146)", () => {
+      const zero = input("zero", 2, 2, { title: LONG_TITLE });
+      const negative = {
+        ...input("neg", 2, 2.5, { title: LONG_TITLE }),
+        startDate: new Date(2026, 7, 15, 2, 30, 0).toISOString(),
+        endDate: new Date(2026, 7, 15, 2, 10, 0).toISOString(),
+      };
+      const { element } = build([zero, negative]);
+
+      expect(element.querySelector('[data-testid="floating-label-zero"]')).toBeNull();
+      expect(element.querySelector('[data-testid="floating-label-neg"]')).toBeNull();
     });
 
     it("orders labels clockwise regardless of input order", () => {
@@ -1948,12 +2002,32 @@ describe("analogClock's side placement default (#138)", () => {
     expect(rawFixed.minDist).toBeLessThan(OUTER_RADIUS);
 
     const rawClear = measure(345.0, "clear");
-    expect(rawClear.maxVerticalReach).toBeGreaterThan(65);
-
     const stableClear = measure(SIXTEEN_NINE, "clear");
+    expect(rawClear.maxWidth).toBeGreaterThan(400);
+    expect(rawClear.maxWidth).toBeGreaterThan(stableClear.maxWidth);
+    expect(rawClear.maxVerticalReach).toBeLessThan(55);
+
     expect(stableClear.minDist).toBeGreaterThanOrEqual(OUTER_RADIUS);
     expect(stableClear.maxVerticalReach).toBeLessThan(55);
-    expect(stableClear.maxWidth).toBeLessThan(450);
+    expect(stableClear.maxWidth).toBeLessThan(400);
+  });
+
+  it("targets horizontal connectors (y1 ≈ y2) for uncrowded side cards on 16:9", () => {
+    const { element } = build(
+      [
+        input("upperRight", 1.2, 1.7, { title: LONG_TITLE }),
+        input("lowerLeft", 7.0, 7.5, { title: LONG_TITLE }),
+      ],
+      { labelMargin: SIXTEEN_NINE }
+    );
+
+    for (const id of ["upperRight", "lowerLeft"]) {
+      const line = element.querySelector(`[data-testid="floating-label-connector-${id}"]`);
+      expect(line, `missing connector for ${id}`).not.toBeNull();
+      const y1 = Number(line?.getAttribute("y1"));
+      const y2 = Number(line?.getAttribute("y2"));
+      expect(Math.abs(y1 - y2)).toBeLessThan(0.01);
+    }
   });
 
   /** #138 Q1.3: `displaceVertically` remains active as a safety net when a side sector saturates. */
