@@ -1,6 +1,9 @@
-# The hourly driver's prompt
+# The hourly driver's prompt (legacy fallback)
 
-The unattended driver described under "Automation" in `.claude/commands/README.md` is a
+> **Archived fallback:** Superseded for interactive and multi-agent sessions by
+> [`.agents/skills/delivery-cycle/SKILL.md`](../skills/delivery-cycle/SKILL.md).
+
+The unattended driver described under "Automation" in `.agents/legacy/README.md` is a
 **Claude Code Routine** named `Clock-Face-Schedule Hourly (Cloud)`
 (`trig_01VjvqvQhmqADznY3YmkdTRA`), firing at `39 * * * *`. Its prompt is what turns
 `/implement-issue` from a command into a policy — how a session picks its work, what it

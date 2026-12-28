@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
- * `.claude/commands/implement-issue.md` is executed by a language model rather than by a shell, so
+ * `.agents/legacy/implement-issue.md` is executed by a language model rather than by a shell, so
  * every property here is a property of the prose. That makes the failure mode worse than a broken
  * script, not better: a protocol that has drifted still *reads* as though it held, and the only
  * evidence is a duplicate PR two sessions later (#114, #133).
@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
  * as a third spelling; that is the price of not parsing markdown, which the sibling file pays too.
  */
 const guide = readFileSync(
-  new URL("../.claude/commands/implement-issue.md", import.meta.url),
+  new URL("../.agents/legacy/implement-issue.md", import.meta.url),
   "utf8",
 );
 
@@ -216,7 +216,7 @@ describe("the PR review claim protocol", () => {
       ? guide.slice(reviewSection, nextHeading)
       : "";
   const routinePrompt = readFileSync(
-    new URL("../.claude/routine-prompt.md", import.meta.url),
+    new URL("../.agents/legacy/routine-prompt.md", import.meta.url),
     "utf8",
   );
 
@@ -241,7 +241,7 @@ describe("the PR review claim protocol", () => {
     expect(section).toMatch(/not.*overwrite/);
   });
 
-  it("keeps .claude/routine-prompt.md aligned on the marker, 6-hour window, and comment-only rule", () => {
+  it("keeps .agents/legacy/routine-prompt.md aligned on the marker, 6-hour window, and comment-only rule", () => {
     expect(routinePrompt).toContain(REVIEW);
     expect(routinePrompt).toMatch(/under 6 hours old/);
     expect(routinePrompt).toMatch(/stay comment-only/);
@@ -253,18 +253,18 @@ describe("the PR review claim protocol", () => {
 describe("line endings", () => {
   it("workflow markdown files use LF line endings (no CR/CRLF)", () => {
     const routinePrompt = readFileSync(
-      new URL("../.claude/routine-prompt.md", import.meta.url),
+      new URL("../.agents/legacy/routine-prompt.md", import.meta.url),
       "utf8",
     );
-    expect(() => assertLf(guide, ".claude/commands/implement-issue.md")).not.toThrow();
-    expect(() => assertLf(routinePrompt, ".claude/routine-prompt.md")).not.toThrow();
+    expect(() => assertLf(guide, ".agents/legacy/implement-issue.md")).not.toThrow();
+    expect(() => assertLf(routinePrompt, ".agents/legacy/routine-prompt.md")).not.toThrow();
   });
 
   it("fails fast with a clear file-naming diagnostic on CR/CRLF", () => {
-    expect(() => assertLf("a\r\nb", ".claude/commands/implement-issue.md")).toThrow(
+    expect(() => assertLf("a\r\nb", ".agents/legacy/implement-issue.md")).toThrow(
       /implement-issue\.md.*CRLF/i,
     );
-    expect(() => assertLf("a\rb", ".claude/commands/implement-issue.md")).toThrow(
+    expect(() => assertLf("a\rb", ".agents/legacy/implement-issue.md")).toThrow(
       /implement-issue\.md.*CR/i,
     );
   });

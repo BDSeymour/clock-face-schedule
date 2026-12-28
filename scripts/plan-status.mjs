@@ -57,7 +57,8 @@ function withoutExamples(markdown) {
 }
 
 /**
- * The two headers besides the status, both asked for by `.claude/commands/implement-issue.md` step 4
+ * The two headers besides the status, both asked for by `AGENTS.md` (and legacy
+ * `.agents/legacy/implement-issue.md` step 4)
  * and neither checked until #126. `**Issue:**` is the one that makes a plan findable from the issue a
  * later run is triaging; `**Docs:**` is what a cold reader reads first.
  *
