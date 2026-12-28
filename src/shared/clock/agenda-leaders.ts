@@ -2,8 +2,8 @@
  * Pure leader geometry and fixed-point corridor guard for agenda-named overflowing arcs
  * (#172, #217, Decision #4 Wave 2).
  *
- * Replaces the silent collision-drop (`labelsDischargedByPanel`) with visible cross-panel leader
- * lines wherever a straight segment `B -> P` clears both:
+ * Replaces the retired collision-drop suppression with visible cross-panel leader lines wherever a
+ * straight segment `B -> P` clears both:
  * 1. The sliding tangent half-plane at the arc's outer anchor `B` (`(P - B) · n̂ >= 0`), so no
  *    leader cuts back across the arc band or clock face.
  * 2. Every remaining floating label's final rendered rect (`segmentIntersectsRect`), including
@@ -18,6 +18,27 @@ import type { Rect } from './rect-edge';
 export interface Point {
   x: number;
   y: number;
+}
+
+function clipSlab(
+  origin: number,
+  delta: number,
+  min: number,
+  max: number,
+  range: [number, number]
+): boolean {
+  if (delta === 0) return origin >= min && origin <= max;
+  const inv = 1 / delta;
+  let t1 = (min - origin) * inv;
+  let t2 = (max - origin) * inv;
+  if (t1 > t2) {
+    const tmp = t1;
+    t1 = t2;
+    t2 = tmp;
+  }
+  if (t1 > range[0]) range[0] = t1;
+  if (t2 < range[1]) range[1] = t2;
+  return range[0] <= range[1];
 }
 
 /**
@@ -39,7 +60,9 @@ export function segmentIntersectsRect(
     !Number.isFinite(rect.y) ||
     !Number.isFinite(rect.width) ||
     !Number.isFinite(rect.height) ||
-    !Number.isFinite(margin)
+    !Number.isFinite(margin) ||
+    rect.width < 0 ||
+    rect.height < 0
   ) {
     return false;
   }
@@ -50,44 +73,11 @@ export function segmentIntersectsRect(
   const maxY = rect.y + rect.height + margin;
   if (maxX < minX || maxY < minY) return false;
 
-  let tMin = 0;
-  let tMax = 1;
-
-  const dx = b.x - a.x;
-  if (dx === 0) {
-    if (a.x < minX || a.x > maxX) return false;
-  } else {
-    const invDx = 1 / dx;
-    let t1 = (minX - a.x) * invDx;
-    let t2 = (maxX - a.x) * invDx;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  const dy = b.y - a.y;
-  if (dy === 0) {
-    if (a.y < minY || a.y > maxY) return false;
-  } else {
-    const invDy = 1 / dy;
-    let t1 = (minY - a.y) * invDy;
-    let t2 = (maxY - a.y) * invDy;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return false;
-  }
-
-  return true;
+  const range: [number, number] = [0, 1];
+  return (
+    clipSlab(a.x, b.x - a.x, minX, maxX, range) &&
+    clipSlab(a.y, b.y - a.y, minY, maxY, range)
+  );
 }
 
 /**

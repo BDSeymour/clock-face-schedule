@@ -14,6 +14,7 @@ export {
   AGENDA_SIDE_HYSTERESIS,
   agendaUpcomingMidpointAngles,
   chooseAgendaSide,
+  panelNamedKey,
   type AgendaSide,
   type ChooseAgendaSideParams,
   type ResolvedAgendaSide
@@ -174,11 +175,6 @@ export {
   overlapComponents,
   type VerticalBand
 } from './stack-labels';
-export {
-  labelsDischargedByPanel,
-  panelNamedKey,
-  type SuppressibleLabel
-} from './suppress-labels';
 export {
   ONE_HOUR_SCALE,
   TWELVE_HOUR_SCALE,

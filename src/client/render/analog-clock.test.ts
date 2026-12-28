@@ -971,6 +971,13 @@ describe("analogClock", () => {
       clock.setTime(new Date(MORNING.getTime() + 15_000));
       expect(clock.element.querySelector('path[data-testid="event-arc-r1"]')).toBe(arc);
 
+      // Card y-shift on next tick: leader endpoint updates immediately.
+      anchors = anchorMap([["r1", { x: 1, y: 190, width: 180, height: 60 }]]);
+      clock.setTime(new Date(MORNING.getTime() + 20_000));
+      expect(
+        Number(clock.element.querySelector('[data-testid="agenda-leader-r1"]')?.getAttribute("y2"))
+      ).toBeCloseTo(220, 4);
+
       // Anchor removed from panel on next tick: leader disappears and floating label returns.
       anchors = new Map();
       clock.setTime(new Date(MORNING.getTime() + 30_000));
@@ -978,14 +985,21 @@ describe("analogClock", () => {
       expect(cardIds(clock.element)).toEqual(["r1"]);
     });
 
-    it("updates leaders via setAgendaLayout and no-ops when side and edgeX are unchanged", () => {
+    it("updates leaders via setAgendaLayout, supports right->left flips, and no-ops when unchanged", () => {
       const box: AgendaCardAnchor = { x: 1, y: 270, width: 180, height: 60 };
-      const clock = build([input("r1", 2.5, 3.0, { title: LONG_TITLE })], {
-        labelMargin: 244.1,
-        agendaSide: "right",
-        panelEdgeX: 844.1,
-        panelAnchors: () => anchorMap([["r1", box]]),
-      });
+      let activeAnchors = anchorMap([["r1", box]]);
+      const clock = build(
+        [
+          input("r1", 2.5, 3.0, { title: LONG_TITLE }),
+          input("l1", 8.5, 9.0, { title: LONG_TITLE }),
+        ],
+        {
+          labelMargin: 244.1,
+          agendaSide: "right",
+          panelEdgeX: 844.1,
+          panelAnchors: () => activeAnchors,
+        }
+      );
 
       const beforeLine = clock.element.querySelector('[data-testid="agenda-leader-r1"]');
       expect(beforeLine).not.toBeNull();
@@ -999,9 +1013,18 @@ describe("analogClock", () => {
         4
       );
 
-      clock.setAgendaLayout("right", null);
-      expect(leaderIds(clock.element)).toEqual([]);
+      activeAnchors = anchorMap([["l1", box]]);
+      clock.setAgendaLayout("left", -244.1);
+      expect(leaderIds(clock.element)).toEqual(["l1"]);
       expect(cardIds(clock.element)).toEqual(["r1"]);
+      expect(Number(clock.element.querySelector('[data-testid="agenda-leader-l1"]')?.getAttribute("x2"))).toBeCloseTo(
+        -245.1,
+        4
+      );
+
+      clock.setAgendaLayout("left", null);
+      expect(leaderIds(clock.element)).toEqual([]);
+      expect(cardIds(clock.element)).toEqual(["l1", "r1"]);
     });
   });
 
@@ -1976,6 +1999,16 @@ describe("analogClock's side placement default (#138)", () => {
     }
   });
 
+  const cardsOverlap = (
+    a: { x: number; y: number; width: number; height: number },
+    b: { x: number; y: number; width: number; height: number }
+  ) =>
+    // 0.001u tolerance matches roundCoord(4 decimals) on abutting edges.
+    a.x < b.x + b.width - 0.001 &&
+    b.x < a.x + a.width - 0.001 &&
+    a.y < b.y + b.height - 0.001 &&
+    b.y < a.y + a.height - 0.001;
+
   /** #138 Q1.2: both 16:9 and 16:10 achieve 0 band covers and 0 card overlaps across fixture pins. */
   it.each([
     ["16:9", SIXTEEN_NINE],
@@ -1991,15 +2024,7 @@ describe("analogClock's side placement default (#138)", () => {
         );
 
         for (let j = i + 1; j < rects.length; j += 1) {
-          // 0.001u tolerance matches roundCoord(4 decimals) on abutting edges.
-          const a = rects[i];
-          const b = rects[j];
-          const overlaps =
-            a.x < b.x + b.width - 0.001 &&
-            b.x < a.x + a.width - 0.001 &&
-            a.y < b.y + b.height - 0.001 &&
-            b.y < a.y + a.height - 0.001;
-          expect(overlaps, `card overlap at ${hour}:${minute}`).toBe(false);
+          expect(cardsOverlap(rects[i], rects[j]), `card overlap at ${hour}:${minute}`).toBe(false);
         }
       }
     }
@@ -2090,11 +2115,7 @@ describe("analogClock's side placement default (#138)", () => {
 
     const runSweep = (preference: "auto" | "right") => {
       let currentSide: "right" | "left" = "right";
-      let totalOverflow = 0;
-      let totalAgendaNamedOverflow = 0;
       let totalLeaders = 0;
-      let totalTangentCleared = 0;
-      let totalCorridorBlocked = 0;
       let totalOrphans = 0;
       let totalOverlaps = 0;
       let totalBandCovers = 0;
@@ -2145,13 +2166,11 @@ describe("analogClock's side placement default (#138)", () => {
           leaderEls.map((el) => el.getAttribute("data-testid")?.replace("agenda-leader-", "") ?? "")
         );
 
-        totalOverflow += baselineIds.size;
         for (const id of baselineIds) {
           const inRects = rectIds.has(id);
           const inLeaders = leaderIds.has(id);
           expect(inRects && inLeaders).toBe(false);
           if (!inRects && !inLeaders) totalOrphans += 1;
-          if (anchors.has(id)) totalAgendaNamedOverflow += 1;
         }
 
         totalLeaders += leaderIds.size;
@@ -2169,33 +2188,9 @@ describe("analogClock's side placement default (#138)", () => {
           for (const rect of rects) {
             expect(segmentIntersectsRect({ x: x1, y: y1 }, { x: x2, y: y2 }, rect)).toBe(false);
           }
-          // Check endpoint matches card anchor edge
           const card = anchors.get(id)!;
           expect(x2).toBeCloseTo(currentSide === "right" ? edgeX + card.x : edgeX - card.x, 3);
           expect(y2).toBeCloseTo(card.y + card.height / 2, 3);
-        }
-
-        // Count tangent-clearing vs corridor-blocked fallbacks
-        const baselineLines = new Map(
-          [...baseline.querySelectorAll('[data-testid^="floating-label-connector-"]')].map(
-            (line) => [
-              line.getAttribute("data-testid")?.replace("floating-label-connector-", "") ?? "",
-              { x: Number(line.getAttribute("x1")), y: Number(line.getAttribute("y1")) },
-            ]
-          )
-        );
-        for (const id of baselineIds) {
-          const card = anchors.get(id);
-          const anchor = baselineLines.get(id);
-          if (!card || !anchor) continue;
-          const target = {
-            x: currentSide === "right" ? edgeX + card.x : edgeX - card.x,
-            y: card.y + card.height / 2,
-          };
-          if (clearsTangentWindow(anchor, target, { x: CX, y: CY })) {
-            totalTangentCleared += 1;
-            if (!leaderIds.has(id)) totalCorridorBlocked += 1;
-          }
         }
 
         let leftCount = 0;
@@ -2206,27 +2201,14 @@ describe("analogClock's side placement default (#138)", () => {
 
           if (bandDistance(rects[i]) < OUTER_RADIUS - 1e-6) totalBandCovers += 1;
           for (let j = i + 1; j < rects.length; j += 1) {
-            const a = rects[i];
-            const b = rects[j];
-            if (
-              a.x < b.x + b.width - 0.001 &&
-              b.x < a.x + a.width - 0.001 &&
-              a.y < b.y + b.height - 0.001 &&
-              b.y < a.y + a.height - 0.001
-            ) {
-              totalOverlaps += 1;
-            }
+            if (cardsOverlap(rects[i], rects[j])) totalOverlaps += 1;
           }
         }
         peakSideOccupancy = Math.max(peakSideOccupancy, leftCount, rightCount);
       }
 
       return {
-        totalOverflow,
-        totalAgendaNamedOverflow,
         totalLeaders,
-        totalTangentCleared,
-        totalCorridorBlocked,
         totalOrphans,
         totalOverlaps,
         totalBandCovers,
@@ -2240,7 +2222,9 @@ describe("analogClock's side placement default (#138)", () => {
     expect(autoStats.totalOrphans).toBe(0);
     expect(fixedRightStats.totalOrphans).toBe(0);
     expect(autoStats.totalOverlaps).toBe(0);
+    expect(fixedRightStats.totalOverlaps).toBe(0);
     expect(autoStats.totalBandCovers).toBe(0);
+    expect(fixedRightStats.totalBandCovers).toBe(0);
     expect(autoStats.totalLeaders).toBeGreaterThan(0);
     expect(autoStats.totalLeaders).toBeGreaterThanOrEqual(fixedRightStats.totalLeaders);
     expect(autoStats.peakSideOccupancy).toBeLessThanOrEqual(6);

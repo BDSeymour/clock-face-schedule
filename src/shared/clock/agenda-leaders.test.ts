@@ -44,9 +44,17 @@ describe('segmentIntersectsRect', () => {
     expect(segmentIntersectsRect({ x: 98, y: 80 }, { x: 98, y: 160 }, box, 2)).toBe(true);
   });
 
-  it('returns false for non-finite inputs or empty rects', () => {
+  it('returns false for non-finite inputs or negative-dimension rects even with positive margin', () => {
     expect(segmentIntersectsRect({ x: NaN, y: 120 }, { x: 200, y: 120 }, box)).toBe(false);
     expect(segmentIntersectsRect({ x: 50, y: 120 }, { x: 200, y: 120 }, { ...box, width: -1 })).toBe(false);
+    expect(segmentIntersectsRect({ x: 100, y: 120 }, { x: 110, y: 120 }, { x: 100, y: 100, width: -10, height: 40 }, 10)).toBe(false);
+    expect(segmentIntersectsRect({ x: 100, y: 100 }, { x: 100, y: 110 }, { x: 100, y: 100, width: 40, height: -10 }, 10)).toBe(false);
+  });
+
+  it('handles zero-length degenerate segments (a === b) inside vs outside', () => {
+    expect(segmentIntersectsRect({ x: 120, y: 120 }, { x: 120, y: 120 }, box)).toBe(true);
+    expect(segmentIntersectsRect({ x: 100, y: 100 }, { x: 100, y: 100 }, box)).toBe(true);
+    expect(segmentIntersectsRect({ x: 50, y: 120 }, { x: 50, y: 120 }, box)).toBe(false);
   });
 });
 
@@ -80,6 +88,16 @@ describe('clearsTangentWindow', () => {
     const eleven = { x: 300 + 292 * Math.sin(rad330), y: 300 - 292 * Math.cos(rad330) };
     expect(clearsTangentWindow(eleven, { x: -244, y: 48 }, center)).toBe(true);
     expect(clearsTangentWindow(eleven, { x: -244, y: 500 }, center)).toBe(false);
+  });
+
+  it('accepts zero-length target P === B and exact tangent boundary dot === 0', () => {
+    const three = { x: 592, y: 300 };
+    expect(clearsTangentWindow(three, three, center)).toBe(true);
+    expect(clearsTangentWindow(three, { x: 592, y: 450 }, center)).toBe(true);
+    // Exact 45° anchor (300 + 200, 300 - 200): tangent delta (50, 50) gives exact dot === 0.
+    const fortyFive = { x: 500, y: 100 };
+    expect(clearsTangentWindow(fortyFive, { x: 550, y: 150 }, center)).toBe(true);
+    expect(clearsTangentWindow(fortyFive, { x: 550, y: 150.001 }, center)).toBe(false);
   });
 
   it('rejects degenerate center/anchor or non-finite inputs', () => {

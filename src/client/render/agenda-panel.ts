@@ -21,6 +21,7 @@ import {
   type AgendaCard,
   type ClockEventInput,
   type PanelMode,
+  type Rect,
   type TimeFormat,
   PANEL_CARD_FONT_SIZE,
   PANEL_MODE_WIDTH,
@@ -53,12 +54,7 @@ export interface AgendaPanelParams {
   mode?: PanelMode;
 }
 
-export interface AgendaCardAnchor {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export type AgendaCardAnchor = Rect;
 
 export interface AgendaPanelHandle {
   element: SVGSVGElement;

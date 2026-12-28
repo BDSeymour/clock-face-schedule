@@ -733,13 +733,14 @@ function startDisplay(): void {
       const at = now();
       lastTickAt = at;
       lastAgendaMinute = Math.floor(at.getTime() / 60_000);
-      applyEvents(events, at);
       status = nextStatus(status, { ok: true, at });
+      showStatus();
+      applyEvents(events, at);
     } catch (error) {
       // Deliberately does not touch the dial: whatever it is showing stays up, marked old.
       status = nextStatus(status, { ok: false, reason: (error as Error).message });
+      showStatus();
     }
-    showStatus();
   }
 
   showStatus();

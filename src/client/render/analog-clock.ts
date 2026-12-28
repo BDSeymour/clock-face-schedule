@@ -726,8 +726,9 @@ export function analogClock({
       // (#26), so an event finishing has to rebuild immediately rather than waiting up to a
       // minute; and a still-running event drains continuously (#28), so rebuild every tick for as
       // long as anything is actually in progress.
-      // A fourth trigger since #172: the panel's column changes on its own schedule, and a label
-      // suppressed because the panel named its event has to come back the moment it stops.
+      // A fourth trigger since #172: the panel's column changes on its own schedule, so a label
+      // discharged for an agenda leader has to return or update the moment the panel drops or
+      // shifts its card.
       const minuteChanged = minuteKey(next) !== renderedMinute;
       const elapsedChanged = elapsedEventIds(currentEvents, next).size !== elapsedCount;
       const anchorsChanged = panelAnchorsKey(panelAnchors?.() ?? null) !== renderedAnchorsKey;
