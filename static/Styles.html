@@ -285,6 +285,20 @@
     outline-offset: -3px;
   }
 
+  /*
+   * Windows High Contrast and friends force every background and text colour to a system pair — so
+   * the thumb, the track and both labels collapse to the same two colours, and the real radios are
+   * `opacity: 0` and cannot stand in. That leaves a switch with no visible position, which is
+   * precisely the failure ADR 0008 forbids: a mode changed with nothing on screen saying so.
+   *
+   * An `outline` survives forced colours where a background does not, so the lit option carries one
+   * of its own. `--destructive` becomes a system colour here, which is why the focus ring above gets
+   * a second channel — `outline-style` — rather than being told apart from this one by hue.
+   *
+   * **Reasoned rather than rendered**, and flagged as such: the preview cannot emulate forced
+   * colours, so what is verified is only that the normal path is unchanged. It is additive and
+   * cannot make the ordinary case worse, which is why it ships ahead of a look at real hardware.
+   */
   @media (forced-colors: active) {
     .segmented-switch-thumb,
     .scale-switch-thumb {
