@@ -260,4 +260,27 @@ describe("main.ts's load path", () => {
     expect(placementFn).toMatch(/===\s*["']ring["']\s*\?\s*["']ring["']\s*:\s*["']sides["']/);
     expect(locusFn).toMatch(/placement\s*===\s*["']sides["']\s*\?\s*["']clear["']\s*:\s*null/);
   });
+
+  it("resolves timeFormat through resolveOverride with templated attribute ahead of query (#169)", () => {
+    const [fn] = sourceSays(
+      /function chosenTimeFormat\([\s\S]*?\n\}/,
+      "`chosenTimeFormat` is no longer a top-level function"
+    );
+    const body = fn as string;
+
+    expect(body).toMatch(/dataset\["timeFormat"\]/);
+    expect(body).toMatch(/\.get\("timeFormat"\)/);
+    expect(body).toMatch(
+      /resolveOverride\(\s*PREFERENCES\.timeFormat,\s*\[templated,\s*query\],\s*stored\s*\)/
+    );
+  });
+
+  it("keeps timeFormat preference-only with no top-bar toggle (#169)", () => {
+    const barCall = sourceSays(
+      /teacherBar\(\{[\s\S]*?\}\)/,
+      "`teacherBar` is no longer called in `startDisplay`"
+    );
+
+    expect(barCall[0]).not.toMatch(/timeFormat/i);
+  });
 });

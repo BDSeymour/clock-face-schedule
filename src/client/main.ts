@@ -8,6 +8,7 @@
 import {
   type ClockEventInput,
   type DialScaleId,
+  type TimeFormat,
   createTimeSource,
   describeClockPin,
   describePinnedInstant,
@@ -81,6 +82,7 @@ const panelPermitted = panelAllowed([
   mount instanceof HTMLElement ? mount.dataset["panel"] : undefined,
   new URLSearchParams(window.location.search).get("panel")
 ]);
+
 
 /** google.script.run is callback-based; everything downstream wants to await. */
 function callServer<T>(name: string, ...args: unknown[]): Promise<T> {
@@ -216,6 +218,14 @@ function chosenDurations(mount: Element, preferences: PreferenceStore): boolean 
     [templated, query],
     preferences.get().showEventDurations
   );
+}
+
+/** Resolves `timeFormat` (#169) with the same four-layer precedence as `chosenDurations`. */
+function chosenTimeFormat(mount: Element | null, stored: TimeFormat): TimeFormat {
+  const templated = mount instanceof HTMLElement ? mount.dataset["timeFormat"] : undefined;
+  const query = new URLSearchParams(window.location.search).get("timeFormat");
+
+  return resolveOverride(PREFERENCES.timeFormat, [templated, query], stored);
 }
 
 /**
@@ -720,6 +730,7 @@ async function checkPreferences(list: Element): Promise<void> {
     return;
   }
   addRow(list, "preferences", wire === "" ? "none stored — using defaults" : wire, "ok");
+  addRow(list, "time format", chosenTimeFormat(dial, decodePreferences(wire).timeFormat), "ok");
 
   /**
    * The layer a reset lands on, checked for the same reason and with the same failure: the attribute

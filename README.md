@@ -104,6 +104,7 @@ prefix and the stored encoding to have any effect:
 | `pref.showSeconds` | `1` / `0` | `1` |
 | `pref.showEventDurations` | `1` / `0` | `1` |
 | `pref.dialScale` | `12h` / `1h` | `12h` |
+| `pref.timeFormat` | `12h` / `24h` | `12h` |
 | `pref.timerMuted` | `1` / `0` | `0` |
 | `pref.timerDurationSeconds` | whole seconds, 60–43200 | `300` |
 
@@ -201,12 +202,13 @@ and on the deployed app alike:
 `build/preview.html?now=04:15&freeze=1` needs no server. A pinned clock says so on screen, and an
 unreadable time falls back to the real clock rather than inventing one.
 
-Seven more parameters change *what* is drawn rather than when, and combine freely with the two above:
+Eight more parameters change *what* is drawn rather than when, and combine freely with the two above:
 
 | | |
 | --- | --- |
 | `?scale=1h` | The 1-hour dial — one revolution per hour, over a window 5 minutes behind and 50 ahead. Wins over the stored `pref.dialScale`, and does not overwrite it — see above. Unset, the board opens on whatever was last pressed. The bar's switch rewrites this parameter in place rather than reloading, on the preview where the page is the document; inside the deployed app's sandbox iframe the address bar belongs to the parent frame and cannot change, which is why `doGet` templates the parameter onto the mount and the client prefers that over its own query string. |
 | `?durations=0` | Suppress every event's duration line, on the arcs, the floating cards and the agenda alike. `1` forces them on; unset uses the stored preference, which defaults to on. |
+| `?timeFormat=24h` | Override the global clock time format (`12h` or `24h`) without writing `pref.timeFormat`. Unset uses the stored preference, which defaults to `12h`. The dial's centre `AM`/`PM` indicator stays unchanged in both modes. |
 | `?panel=0` | Leave the agenda column off, so the panel-less board can be screenshotted — the shape a display reaches on its own as it approaches square, and the one ADR 0009's undesigned narrow-board fallback has to be judged against. `1` means "draw it where the board can carry it", which is the default: the parameter can only take the column away, never put one on a board that fails `panelFitsBoard`, since that would cost the dial height or push the labels below the 75.4-unit knee. Stores nothing and posts no notice — see below for why. |
 | `?demo=1` | The sample fixture instead of a real calendar. Ships to production deliberately — legibility has to be judged on the board, and waiting for someone's real day to contain a useful overlap is not a plan. The preview is always in demo mode. |
 | `?check=1` | Bring-up diagnostics: colour emoji, the `google.script.run` round trip, a calendar read, and the stored preferences with a write-and-echo check. Off by default, because the display carries no chrome. |
