@@ -306,6 +306,33 @@ describe("agendaPanel", () => {
     expect(element.querySelector('[data-testid="agenda-card-text-a-2"]')).toBeNull();
   });
 
+  it("drops the time line but keeps the duration when digital times are off (#241)", () => {
+    const { element } = agendaPanel({
+      events: [event("a", "Yoga", 0, 22)],
+      time: NOW,
+      showDigitalTimes: false,
+    });
+
+    expect(element.querySelector('[data-testid="agenda-card-text-a-0"]')?.textContent).toBe("Yoga");
+    expect(element.querySelector('[data-testid="agenda-card-text-a-1"]')?.textContent).toBe("22m left");
+    expect(element.querySelector('[data-testid="agenda-card-text-a-2"]')).toBeNull();
+    expect(element.textContent).not.toMatch(/9:00/);
+  });
+
+  it("draws title-only cards, with the progress bar, when times and durations are both off (#241)", () => {
+    const events = [event("live", "Yoga", -10, 40), event("next", "Lunch", 150, 195)];
+    const full = agendaPanel({ events, time: NOW });
+    const bare = agendaPanel({ events, time: NOW, showDigitalTimes: false, showDurations: false });
+
+    expect(bare.element.querySelector('[data-testid="agenda-card-text-live-0"]')?.textContent).toBe("Yoga");
+    expect(bare.element.querySelector('[data-testid="agenda-card-text-live-1"]')).toBeNull();
+    expect(bare.element.querySelector('[data-testid="agenda-card-text-next-1"]')).toBeNull();
+    // The playhead is not a duration, so the active card still carries its bar.
+    expect(bare.element.querySelector('[data-testid="agenda-card-progress-fill-live"]')).not.toBeNull();
+    // Shorter cards: the whole point is that more of them fit a column.
+    expect(rect(bare.element, "live").height).toBeLessThan(rect(full.element, "live").height);
+  });
+
   it("renders 24h time ranges without superscripts when timeFormat is 24h", () => {
     const { element } = agendaPanel({
       events: [event("a", "Lunch", 150, 195)],

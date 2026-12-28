@@ -9,6 +9,8 @@
  * Pure, so the transitions can be tested without a clock, a network, or a DOM.
  */
 
+import { type TimeFormat, formatClockTime } from "../shared/clock";
+
 export type ScheduleStatus =
   | { kind: "loading" }
   | { kind: "live"; at: Date }
@@ -32,8 +34,13 @@ export function nextStatus(current: ScheduleStatus, outcome: FetchOutcome): Sche
   }
 }
 
-/** Text for the status line, or `null` when there is nothing worth saying. */
-export function describeStatus(status: ScheduleStatus): string | null {
+/**
+ * Text for the status line, or `null` when there is nothing worth saying.
+ *
+ * `24h` spells the last-success time `HH:MM` like every other clock time on a board set to it
+ * (#241); `12h` keeps the locale's own rendering, which is what this line has always said.
+ */
+export function describeStatus(status: ScheduleStatus, timeFormat: TimeFormat = "12h"): string | null {
   switch (status.kind) {
     case "loading":
       return "Loading schedule…";
@@ -41,7 +48,9 @@ export function describeStatus(status: ScheduleStatus): string | null {
     case "live":
       return null;
     case "stale":
-      return `Schedule last updated ${status.since.toLocaleTimeString()}`;
+      return `Schedule last updated ${
+        timeFormat === "24h" ? formatClockTime(status.since, timeFormat) : status.since.toLocaleTimeString()
+      }`;
     case "unavailable":
       return `Schedule unavailable — ${status.reason}`;
   }

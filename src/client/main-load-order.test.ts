@@ -217,8 +217,72 @@ describe("main.ts's load path", () => {
    * diagnostics row another, which is the mismatch that row exists to make visible.
    */
   it("reads the panel override once, outside the load path", () => {
-    expect(source).toMatch(/^const panelPermitted = panelAllowed\(/m);
-    expect(LOAD_PATH).not.toMatch(/panelAllowed\(/);
+    expect(source).toMatch(/^const panelPermitted = chosenShowAgendaPanel\(/m);
+    expect(LOAD_PATH).not.toMatch(/chosenShowAgendaPanel\(/);
+  });
+
+  /**
+   * #214: the column's visibility is a preference now, resolved over `?panel=` by the same four
+   * layers as every other override — and the `true` arm still means "where it fits" (#185), which
+   * `resolvePanelLayout`'s test above holds.
+   */
+  it("resolves showAgendaPanel through resolveOverride, templated attribute ahead of query (#214)", () => {
+    const [fn] = sourceSays(
+      /function chosenShowAgendaPanel\([\s\S]*?\n\}/,
+      "`chosenShowAgendaPanel` is no longer a top-level function"
+    );
+    const body = fn as string;
+
+    expect(body).toMatch(/dataset\["panel"\]/);
+    expect(body).toMatch(/\.get\("panel"\)/);
+    expect(body).toMatch(
+      /resolveOverride\(\s*PREFERENCES\.showAgendaPanel,\s*\[templated,\s*query\],\s*stored\s*\)/
+    );
+    expect(source).toMatch(
+      /^const panelPermitted = chosenShowAgendaPanel\(\s*mount,\s*decodePreferences\(readPreferenceWire\(mount\)\)\.showAgendaPanel\s*\)/m
+    );
+  });
+
+  it("resolves showDigitalTimes through resolveOverride and hands it to the panel (#241)", () => {
+    const [fn] = sourceSays(
+      /function chosenDigitalTimes\([\s\S]*?\n\}/,
+      "`chosenDigitalTimes` is no longer a top-level function"
+    );
+    const body = fn as string;
+
+    expect(body).toMatch(/dataset\["times"\]/);
+    expect(body).toMatch(/\.get\("times"\)/);
+    expect(body).toMatch(
+      /resolveOverride\(\s*PREFERENCES\.showDigitalTimes,\s*\[templated,\s*query\],\s*stored\s*\)/
+    );
+    expect(LOAD_PATH).toMatch(
+      /const showDigitalTimes = chosenDigitalTimes\(\s*mount,\s*preferences\.get\(\)\.showDigitalTimes\s*\)/
+    );
+    expect(callArguments("agendaPanel")).toMatch(/\bshowDigitalTimes\b/);
+  });
+
+  it("hands the resolved timeFormat to both status-line describers (#241)", () => {
+    expect(LOAD_PATH).toMatch(/describeClockPin\(\s*clockPin,\s*new Date\(\),\s*timeFormat\s*\)/);
+    expect(LOAD_PATH).toMatch(/describeStatus\(\s*status,\s*timeFormat\s*\)/);
+  });
+
+  it("keeps showAgendaPanel and showDigitalTimes out of the top bar (#214, #241)", () => {
+    const [barCall] = sourceSays(
+      /teacherBar\(\{[\s\S]*?\}\)/,
+      "`teacherBar` is no longer called in `startDisplay`"
+    );
+
+    expect(barCall).not.toMatch(/showAgendaPanel|showDigitalTimes|panel|times/i);
+  });
+
+  it("reports both in the ?check=1 preference rows (#214, #241)", () => {
+    const [fn] = sourceSays(
+      /async function checkPreferences\([\s\S]*?\n\}/,
+      "`checkPreferences` is no longer a top-level function"
+    );
+
+    expect(fn).toMatch(/"agenda panel"[\s\S]*?chosenShowAgendaPanel\(/);
+    expect(fn).toMatch(/"digital times"[\s\S]*?chosenDigitalTimes\(/);
   });
 
   it.each([

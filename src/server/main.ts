@@ -28,15 +28,16 @@ export { resetPreferences, savePreferences } from "./preferences";
  * overrides a *stored* preference, which is what makes a teacher's setting checkable on the wall it
  * runs on rather than only on a workstation.
  *
- * `?panel=0` leaves the agenda column off (#185) — tooling for a board that had no way onto a screen,
- * rather than a setting: it stores nothing and announces nothing. `panelAllowed` carries the rest.
+ * `?panel=0` leaves the agenda column off (#185) and `?times=0` leaves the clock times off the
+ * agenda cards (#241). Both override a stored setting (`showAgendaPanel`, #214, and
+ * `showDigitalTimes`) with no top-bar switch, and neither announces anything on screen.
  *
  * `?labels=sides` and `?locus=` are #138's spike, and the reason they are here rather than only on
  * the local preview is the same one: the fork is between three loci that differ by seven characters a
  * line, and characters a line is a claim about a classroom rather than about a screenshot. They are
  * deliberately **not** preferences — a spike is a question and a preference is a decision.
  *
- * `now`, `scale`, `durations`, `timeFormat`, `agendaSide`, `panel`, `labels` and `locus` are passed
+ * `now`, `scale`, `durations`, `times`, `timeFormat`, `agendaSide`, `panel`, `labels` and `locus` are passed
  * through **as authored**:
  * the browser is authoritative for time (ADR 0005) and the client owns the geometry (ADR 0003), so
  * the server decides neither what "04:15" means nor what "1h" means. Templated with `<?= ?>` rather
@@ -65,6 +66,7 @@ export function doGet(event?: GoogleAppsScript.Events.DoGet): GoogleAppsScript.H
   template["freezeClock"] = event?.parameter?.["freeze"] === "1" ? "1" : "";
   template["scaleParam"] = event?.parameter?.["scale"] ?? "";
   template["durationsParam"] = event?.parameter?.["durations"] ?? "";
+  template["timesParam"] = event?.parameter?.["times"] ?? "";
   template["timeFormatParam"] = event?.parameter?.["timeFormat"] ?? "";
   template["agendaSideParam"] = event?.parameter?.["agendaSide"] ?? "";
   template["agendaModeParam"] = event?.parameter?.["agendaMode"] ?? "";

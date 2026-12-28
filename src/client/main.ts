@@ -28,7 +28,6 @@ import {
   getPeriodBounds,
   labelMarginUnits,
   noticeFreeDialBox,
-  panelAllowed,
   panelNamedKey,
 } from "../shared/clock";
 import {
@@ -82,16 +81,19 @@ const clockPin = readClockPin(
 const now = createTimeSource(clockPin);
 
 /**
- * Whether `?panel=` permits the agenda column (#185) — read at module level for the reason the pin
- * is: it is a property of the load, not of a frame, and `showPanel` runs on every board resize.
+ * Whether the agenda column may be drawn (#185, #214) — read at module level for the reason the pin
+ * is: it is a property of the load, not of a frame, and `resolvePanelLayout` runs on every board
+ * resize.
  *
- * One read for both of `showPanel`'s callers, so the column `trackBoardLayout` draws and the state
- * `?check=1`'s label-margin row reports cannot come apart.
+ * One read for both of its callers, so the column `trackBoardLayout` draws and the state
+ * `?check=1`'s label-margin row reports cannot come apart. The stored layer is read from the wire
+ * `doGet` templated, which is what the preference store starts from; nothing on the display writes
+ * `showAgendaPanel`, so it cannot change under a running page.
  */
-const panelPermitted = panelAllowed([
-  mount instanceof HTMLElement ? mount.dataset["panel"] : undefined,
-  new URLSearchParams(window.location.search).get("panel")
-]);
+const panelPermitted = chosenShowAgendaPanel(
+  mount,
+  decodePreferences(readPreferenceWire(mount)).showAgendaPanel
+);
 
 
 /** google.script.run is callback-based; everything downstream wants to await. */
@@ -227,6 +229,32 @@ function chosenTimeFormat(mount: Element | null, stored: TimeFormat): TimeFormat
   const query = new URLSearchParams(window.location.search).get("timeFormat");
 
   return resolveOverride(PREFERENCES.timeFormat, [templated, query], stored);
+}
+
+/**
+ * Resolves `showAgendaPanel` (#214) over `?panel=1|0` with the same four-layer precedence as
+ * `chosenDurations` — the first layer that parses wins, otherwise the stored value.
+ *
+ * **`true` is still not a force-on (#185).** It means "draw the column where the board can carry
+ * it": `resolvePanelLayout` asks `choosePanelMode` next, so no layer can put a column on a board ADR
+ * 0009 says is too narrow for one. `false`, from the URL or from the store, hides it everywhere.
+ */
+function chosenShowAgendaPanel(mount: Element | null, stored: boolean): boolean {
+  const templated = mount instanceof HTMLElement ? mount.dataset["panel"] : undefined;
+  const query = new URLSearchParams(window.location.search).get("panel");
+
+  return resolveOverride(PREFERENCES.showAgendaPanel, [templated, query], stored);
+}
+
+/**
+ * Resolves `showDigitalTimes` (#241) over `?times=1|0`, same four layers as `chosenDurations` and
+ * independent of it: `?times=0&durations=1` is a board that teaches length without the time of day.
+ */
+function chosenDigitalTimes(mount: Element | null, stored: boolean): boolean {
+  const templated = mount instanceof HTMLElement ? mount.dataset["times"] : undefined;
+  const query = new URLSearchParams(window.location.search).get("times");
+
+  return resolveOverride(PREFERENCES.showDigitalTimes, [templated, query], stored);
 }
 
 /** Resolves `agendaSide` (#172) with the same four-layer precedence as `chosenTimeFormat`. */
@@ -378,7 +406,7 @@ function measureLabelMargin(
  *
  * Compensating for a visible `#status` row keeps mode selection invariant across notice states so
  * a 16:10 board never flips into wide mode when `?demo=1` or a fetch notice appears. `?panel=0`
- * can only take the column away, never add one — see `panelAllowed` (#185).
+ * can only take the column away, never add one — see `chosenShowAgendaPanel` (#185).
  */
 function resolvePanelLayout(
   board: Element,
@@ -490,6 +518,7 @@ function startDisplay(): void {
    * picture #178 exists to remove, arriving from the plumbing instead of from the geometry.
    */
   const showDurations = chosenDurations(mount, preferences);
+  const showDigitalTimes = chosenDigitalTimes(mount, preferences.get().showDigitalTimes);
   const timeFormat = chosenTimeFormat(mount, preferences.get().timeFormat);
   const agendaSidePreference = chosenAgendaSide(mount, preferences.get().agendaSide);
   let currentAgendaMode = chosenAgendaMode(mount);
@@ -561,6 +590,7 @@ function startDisplay(): void {
         events: [],
         time: loadedAt,
         showDurations,
+        showDigitalTimes,
         timeFormat,
         agendaSide: currentAgendaSide,
         agendaMode: currentAgendaMode,
@@ -640,7 +670,7 @@ function startDisplay(): void {
    * itself for the reason demo mode does: a wall showing a time that is not the time is worse than
    * one showing invented events, and worse still if it looks ordinary.
    */
-  const notices = clockPin ? [describeClockPin(clockPin, new Date())] : [];
+  const notices = clockPin ? [describeClockPin(clockPin, new Date(), timeFormat)] : [];
 
   function setStatusText(text: string | null): void {
     if (!statusLine) return;
@@ -756,7 +786,7 @@ function startDisplay(): void {
   let status: ScheduleStatus = { kind: "loading" };
 
   function showStatus(): void {
-    setStatusText(describeStatus(status));
+    setStatusText(describeStatus(status, timeFormat));
   }
 
   async function refresh(): Promise<void> {
@@ -839,6 +869,18 @@ async function checkPreferences(list: Element): Promise<void> {
   addRow(list, "preferences", wire === "" ? "none stored — using defaults" : wire, "ok");
   addRow(list, "time format", chosenTimeFormat(dial, decodePreferences(wire).timeFormat), "ok");
   addRow(list, "agenda side", chosenAgendaSide(dial, decodePreferences(wire).agendaSide), "ok");
+  addRow(
+    list,
+    "agenda panel",
+    chosenShowAgendaPanel(dial, decodePreferences(wire).showAgendaPanel) ? "shown" : "hidden",
+    "ok"
+  );
+  addRow(
+    list,
+    "digital times",
+    chosenDigitalTimes(dial, decodePreferences(wire).showDigitalTimes) ? "shown" : "hidden",
+    "ok"
+  );
 
   /**
    * The layer a reset lands on, checked for the same reason and with the same failure: the attribute

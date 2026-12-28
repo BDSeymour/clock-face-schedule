@@ -450,6 +450,47 @@ describe('agendaEntries', () => {
     ]);
   });
 
+  /**
+   * #241: showDigitalTimes = false empties the time range and nothing else. Durations and the
+   * remaining-time wording are their own switch, and the playhead bar is not a switch at all.
+   */
+  it('empties only timeSegments when digital times are off, keeping duration and progress', () => {
+    const events = [event('live', 'Yoga', -10, 40), event('next', 'Assembly', 150, 195)];
+
+    const entries = agendaEntries(events, NOW, true, '12h', 'scrolling', false);
+
+    expect(entries.map((entry) => entry.timeSegments)).toEqual([[], []]);
+    expect(entries[0].duration).toBe('40m left');
+    expect(entries[0].isActive).toBe(true);
+    expect(entries[0].progressRemaining).toBeCloseTo(0.8, 6);
+    expect(entries[1].duration).toBe('45 min');
+  });
+
+  it('leaves a title-only entry when both times and durations are off, still carrying progress', () => {
+    const [live, next] = agendaEntries(
+      [event('live', 'Yoga', -10, 40), event('next', 'Assembly', 150, 195)],
+      NOW,
+      false,
+      '24h',
+      'scrolling',
+      false
+    );
+
+    expect(live.timeSegments).toEqual([]);
+    expect(live.duration).toBeUndefined();
+    expect(live.progressRemaining).toBeCloseTo(0.8, 6);
+    expect(next.timeSegments).toEqual([]);
+    expect(next.duration).toBeUndefined();
+  });
+
+  it('prints times by default, as before #241', () => {
+    const [implicit] = agendaEntries([event('a', 'Lunch', 150, 195)], NOW);
+    const [explicit] = agendaEntries([event('a', 'Lunch', 150, 195)], NOW, true, '12h', 'scrolling', true);
+
+    expect(implicit.timeSegments.length).toBeGreaterThan(0);
+    expect(explicit.timeSegments).toEqual(implicit.timeSegments);
+  });
+
   it('formats 24h ranges with zero-padded HH:MM–HH:MM and no superscripts', () => {
     const [entry] = agendaEntries([event('a', 'Lunch', 150, 195)], NOW, true, '24h');
     expect(entry.timeSegments).toEqual([{ text: '11:30–12:15' }]);

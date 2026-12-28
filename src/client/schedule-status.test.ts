@@ -71,4 +71,25 @@ describe("describeStatus", () => {
       `Schedule last updated ${FIRST.toLocaleTimeString()}`
     );
   });
+
+  // #241: a 24h board must not announce its last good fetch as "2:30:00 PM".
+  it("spells the stale time as HH:MM with no AM/PM on a 24h board", () => {
+    const afternoon = new Date(2026, 7, 18, 14, 30, 45);
+
+    expect(describeStatus({ kind: "stale", since: afternoon }, "24h")).toBe(
+      "Schedule last updated 14:30"
+    );
+  });
+
+  it("keeps the locale 12h time explicitly and by default", () => {
+    const status: ScheduleStatus = { kind: "stale", since: FIRST };
+
+    expect(describeStatus(status, "12h")).toBe(describeStatus(status));
+    expect(describeStatus(status, "12h")).toBe(`Schedule last updated ${FIRST.toLocaleTimeString()}`);
+  });
+
+  it("leaves the time-free states identical in either format", () => {
+    expect(describeStatus({ kind: "loading" }, "24h")).toBe("Loading schedule…");
+    expect(describeStatus({ kind: "live", at: FIRST }, "24h")).toBeNull();
+  });
 });
