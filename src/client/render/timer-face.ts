@@ -282,6 +282,25 @@ function timerSvgAriaLabel(
   return `Timer: ${readoutText} remaining`;
 }
 
+function createSubtitleText(testId: string, label: string, y: number): SVGElement {
+  return svg(
+    "text",
+    {
+      "data-testid": testId,
+      x: CENTER,
+      y,
+      "text-anchor": "middle",
+      "dominant-baseline": "central",
+      fill: TIMER_BLUE_LIGHT,
+      "font-family": FONT_STACK,
+      "font-size": "11",
+      "font-weight": "700",
+      "letter-spacing": "0.08em",
+    },
+    [label]
+  );
+}
+
 function createControlButton(params: {
   label: string;
   testId: string;
@@ -367,34 +386,22 @@ export function timerFace({
       return;
     }
 
-    if (mode === "paused") {
-      controlsRow.append(
-        createControlButton({
-          label: "Resume",
-          testId: "timer-btn-resume",
-          primary: true,
-          onClick: onResume,
-        }),
-        createControlButton({
-          label: "Restart",
-          testId: "timer-btn-restart",
-          onClick: onRestart,
-        }),
-        createControlButton({
-          label: "Clear",
-          testId: "timer-btn-clear",
-          onClick: onClear,
-        })
-      );
-      return;
-    }
+    const primaryToggle =
+      mode === "paused"
+        ? createControlButton({
+            label: "Resume",
+            testId: "timer-btn-resume",
+            primary: true,
+            onClick: onResume,
+          })
+        : createControlButton({
+            label: "Pause",
+            testId: "timer-btn-pause",
+            onClick: onPause,
+          });
 
     controlsRow.append(
-      createControlButton({
-        label: "Pause",
-        testId: "timer-btn-pause",
-        onClick: onPause,
-      }),
+      primaryToggle,
       createControlButton({
         label: "Restart",
         testId: "timer-btn-restart",
@@ -504,42 +511,10 @@ export function timerFace({
 
       if (isPaused) {
         overlayLayer.append(
-          svg(
-            "text",
-            {
-              "data-testid": "timer-face-status",
-              x: CENTER,
-              y: showReadout ? CENTER + 16 : CENTER,
-              "text-anchor": "middle",
-              "dominant-baseline": "central",
-              fill: TIMER_BLUE_LIGHT,
-              "font-family": FONT_STACK,
-              "font-size": "11",
-              "font-weight": "700",
-              "letter-spacing": "0.08em",
-            },
-            ["PAUSED"]
-          )
+          createSubtitleText("timer-face-status", "PAUSED", showReadout ? CENTER + 16 : CENTER)
         );
       } else if (isExpired) {
-        overlayLayer.append(
-          svg(
-            "text",
-            {
-              "data-testid": "timer-face-expired",
-              x: CENTER,
-              y: CENTER + 16,
-              "text-anchor": "middle",
-              "dominant-baseline": "central",
-              fill: TIMER_BLUE_LIGHT,
-              "font-family": FONT_STACK,
-              "font-size": "11",
-              "font-weight": "700",
-              "letter-spacing": "0.08em",
-            },
-            ["TIME'S UP"]
-          )
-        );
+        overlayLayer.append(createSubtitleText("timer-face-expired", "TIME'S UP", CENTER + 16));
       }
     }
 

@@ -1,6 +1,6 @@
 # Timer View, Face Renderer, and Skylight Integration (Wave 2)
 
-**Status:** in progress — tracked in #42
+**Status:** done — shipped in #255
 **Issue:** #42, #46, #47, #48
 **Docs:** [../brainstorms/2026-08-17-class-timer.md](../brainstorms/2026-08-17-class-timer.md), ADR 0004, ADR 0008, ADR 0009 in `docs/DESIGN.md`
 

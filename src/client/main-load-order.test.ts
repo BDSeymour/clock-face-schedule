@@ -479,14 +479,28 @@ describe("main.ts's load path", () => {
     );
     expect(tickSeam).toMatch(/\btick\(\s*prev,\s*at\s*\)/);
     expect(tickSeam).toMatch(/\bshouldPlayCompletionCue\(\s*prev,\s*next\s*\)/);
-    expect(tickSeam).toMatch(/\bplayCompletionCue\(\s*getCompletionAudioContext\(\)/);
+    expect(tickSeam).toMatch(/\bplayTimerCompletionChime\(/);
     expect(tickSeam).toMatch(/setDisplayView\(\s*["']timer["']\s*\)/);
+
+    const [chimeFn] = sourceSays(
+      /function playTimerCompletionChime\([\s\S]*?\n  \}/,
+      "`playTimerCompletionChime` is no longer present in `startDisplay`"
+    );
+    expect(chimeFn).toMatch(/\bif\s*\(\s*muted\b/);
+    expect(chimeFn).toMatch(/\bplayCompletionCue\(\s*getCompletionAudioContext\(\)/);
+
+    const [unlockFn] = sourceSays(
+      /function unlockTimerAudio\([\s\S]*?\n  \}/,
+      "`unlockTimerAudio` is no longer present in `startDisplay`"
+    );
+    expect(unlockFn).toMatch(/\bif\s*\(\s*muted\b/);
+    expect(unlockFn).toMatch(/\bgetCompletionAudioContext\(\)/);
 
     const [startFn] = sourceSays(
       /function startFromPopover\([\s\S]*?\n  \}/,
       "`startFromPopover` is no longer present in `startDisplay`"
     );
-    expect(startFn).toMatch(/getCompletionAudioContext\(\)/);
+    expect(startFn).toMatch(/unlockTimerAudio\(/);
     expect(startFn).toMatch(/preferences\.set\(/);
     expect(startFn).toMatch(/startTimer\(/);
     expect(startFn).toMatch(/setDisplayView\(\s*["']timer["']\s*\)/);

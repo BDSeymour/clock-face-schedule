@@ -41,7 +41,6 @@ import {
   resumeTimer,
   shouldPlayCompletionCue,
   startTimer,
-  stopTimer,
   tick,
 } from "../shared/clock";
 import {
@@ -761,6 +760,24 @@ function startDisplay(): void {
     });
   }
 
+  function unlockTimerAudio(muted: boolean): void {
+    if (muted || typeof AudioContext === "undefined") return;
+    try {
+      getCompletionAudioContext();
+    } catch {
+      // Audio unavailable or blocked — timer state machine must still proceed.
+    }
+  }
+
+  function playTimerCompletionChime(muted: boolean): void {
+    if (muted || typeof AudioContext === "undefined") return;
+    try {
+      playCompletionCue(getCompletionAudioContext(), { muted: false });
+    } catch {
+      // Visual blue expired state remains visible even if audio fails.
+    }
+  }
+
   function updateTimerFace(at: Date): void {
     if (!activeTimer) return;
     const snapshot = {
@@ -789,7 +806,7 @@ function startDisplay(): void {
         },
         onRestart: () => {
           if (!activeTimer) return;
-          getCompletionAudioContext();
+          unlockTimerAudio(activeTimerSettings.muted);
           const instant = now();
           activeTimer = restartTimer(activeTimer, instant);
           updateTimerFace(instant);
@@ -831,9 +848,6 @@ function startDisplay(): void {
 
   function clearActiveTimer(): void {
     closeClearConfirmDialog();
-    if (activeTimer) {
-      activeTimer = stopTimer(activeTimer, now());
-    }
     activeTimer = null;
     timerFaceHandle = null;
     timerHost.textContent = "";
@@ -858,7 +872,7 @@ function startDisplay(): void {
   }
 
   function startFromPopover(settings: TimerPopoverSettings): void {
-    getCompletionAudioContext();
+    unlockTimerAudio(settings.muted);
     preferences.set({
       timerDurationSeconds: settings.durationSeconds,
       timerStyle: settings.style,
@@ -954,7 +968,7 @@ function startDisplay(): void {
       const next = tick(prev, at);
       activeTimer = next;
       if (shouldPlayCompletionCue(prev, next)) {
-        playCompletionCue(getCompletionAudioContext(), { muted: activeTimerSettings.muted });
+        playTimerCompletionChime(activeTimerSettings.muted);
         if (currentView !== "timer") {
           setDisplayView("timer");
         }
