@@ -66,9 +66,15 @@ export interface AgendaPanelParams {
   /**
    * Whether each card states its event's length (#178) — the teacher's `showEventDurations`,
    * resolved once by the host and handed to `agendaEntries`. Controls only the duration portion;
-   * formatted clock times always render (#169).
+   * formatted clock times render independently, under `showDigitalTimes` (#169, #241).
    */
   showDurations?: boolean;
+  /**
+   * Whether each timed card prints its clock time range (#241). `false` leaves the title, the
+   * duration (when `showDurations`) and the progress bar, so a board can teach "how long" without
+   * "what o'clock". Defaults `true`.
+   */
+  showDigitalTimes?: boolean;
   /** Clock time display format (`"12h"` with superscript `A`/`P`, or `"24h"` zero-padded) (#169). */
   timeFormat?: TimeFormat;
   /** Adaptive layout mode (`"wide"` `252u` shared trailing line, or `"narrow"` `183u` separate lines). */
@@ -177,6 +183,7 @@ export function agendaPanel({
   events,
   time,
   showDurations = true,
+  showDigitalTimes = true,
   timeFormat = "12h",
   mode = "narrow",
   agendaSide = "right",
@@ -221,7 +228,8 @@ export function agendaPanel({
       currentTime,
       showDurations,
       timeFormat,
-      currentAgendaMode
+      currentAgendaMode,
+      showDigitalTimes
     );
     const gapEntry =
       currentAgendaMode === "scrolling" ? eventGapEntry(currentEvents, currentTime) : null;

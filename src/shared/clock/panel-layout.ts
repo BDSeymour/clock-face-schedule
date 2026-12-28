@@ -322,8 +322,10 @@ export interface AgendaEntry {
   title: string;
   color: string;
   /**
-   * Unconditional formatted clock time range segments (#169), derived via
-   * `formatClockTimeRangeSegments(start, end, timeFormat)`.
+   * Formatted clock time range segments (#169), derived via
+   * `formatClockTimeRangeSegments(start, end, timeFormat)`. Empty on a timed entry only when the
+   * viewer turned digital times off (`showDigitalTimes = false`, #241) — the card layout already
+   * treats an empty list as "no time line", as it does for the all-day-free gap card.
    */
   timeSegments: TimeSegment[];
   /**
@@ -357,6 +359,10 @@ export interface AgendaEntry {
  * Active events replace total duration with remaining time (`"10m left"`, `"<1m left"`) when
  * `showDurations` is `true`, and carry `progressRemaining` for the `5u` white bottom bar (#40).
  *
+ * `showDigitalTimes = false` (#241) empties `timeSegments` and nothing else: the duration, the
+ * remaining-time text and the progress bar are separate teaching aids and stay under their own
+ * switches, so a card can be title-only, durations-only, times-only or both.
+ *
  * All-day events are dropped, as they are from the dial.
  *
  * Ties break on id so the order is total: two events starting in the same minute must not swap
@@ -367,7 +373,8 @@ export function agendaEntries(
   now: Date,
   showDurations = true,
   timeFormat: TimeFormat = '12h',
-  mode: AgendaMode = 'scrolling'
+  mode: AgendaMode = 'scrolling',
+  showDigitalTimes = true
 ): AgendaEntry[] {
   const nowMs = now.getTime();
   if (!Number.isFinite(nowMs)) return [];
@@ -422,7 +429,7 @@ export function agendaEntries(
       id: event.id,
       title: combineTitleWithEmoji(parsed.cleanTitle, parsed.eventEmoji),
       color: parsed.color,
-      timeSegments: formatClockTimeRangeSegments(start, end, timeFormat),
+      timeSegments: showDigitalTimes ? formatClockTimeRangeSegments(start, end, timeFormat) : [],
       duration,
       startMs,
       endMs,

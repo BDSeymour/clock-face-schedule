@@ -118,6 +118,15 @@ describe("the page template", () => {
     expect(TEMPLATE).not.toContain("<?!= durationsParam");
   });
 
+  it("templates the times parameter onto the mount element (#241)", () => {
+    // Overrides a stored preference like `data-durations`, so the same trap applies: a stripped
+    // value the client read as `"0"` would draw every preview with no clock times on any card.
+    expect(TEMPLATE).toContain('data-times="<?= timesParam ?>"');
+    expect(withoutGuardedRegions(TEMPLATE)).toContain("data-times=");
+    expect(TEMPLATE.replace(SCRIPTLET, "")).toContain('data-times=""');
+    expect(TEMPLATE).not.toContain("<?!= timesParam");
+  });
+
   it("templates the timeFormat parameter onto the mount element", () => {
     expect(TEMPLATE).toContain('data-time-format="<?= timeFormatParam ?>"');
     expect(withoutGuardedRegions(TEMPLATE)).toContain("data-time-format=");

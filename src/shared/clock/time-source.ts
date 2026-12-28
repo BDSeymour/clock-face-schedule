@@ -16,6 +16,8 @@
  */
 
 /** A clock displaced from the real one, held still, or both. */
+import type { TimeFormat } from "./time-format";
+
 export interface ClockPin {
   /** What the clock reads at the moment the source is created. */
   origin: Date;
@@ -168,7 +170,11 @@ export function createTimeSource(
  * The on-screen label. Blunt on purpose, and for the same reason demo mode says so: a display
  * showing a time that is not the time is worse than one showing invented events.
  */
-export function describeClockPin(pin: ClockPin, today: Date): string {
+export function describeClockPin(
+  pin: ClockPin,
+  today: Date,
+  timeFormat: TimeFormat = "12h"
+): string {
   const verb = pin.frozen ? "frozen at" : "pinned to";
   // `?now=` takes a date as well as a time, and a pin four months away announced as "9:05:00 AM"
   // is exactly the display this label exists to prevent being mistaken for a real one. Only shown
@@ -178,8 +184,30 @@ export function describeClockPin(pin: ClockPin, today: Date): string {
     pin.origin.getMonth() === today.getMonth() &&
     pin.origin.getDate() === today.getDate();
 
-  const when = sameDay ? pin.origin.toLocaleTimeString() : pin.origin.toLocaleString();
+  const when = sameDay
+    ? formatPinTime(pin.origin, timeFormat)
+    : formatPinDateTime(pin.origin, timeFormat);
   return `Clock ${verb} ${when} — not the real time`;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/**
+ * `12h` stays the locale's own rendering, which is what this line has always said. `24h` is spelled
+ * out `HH:MM:SS` so the banner agrees with the agenda cards and dial beside it (#241): a board set
+ * to 24-hour time that announces its pin as "2:30:00 PM" is the one place a viewer who finds clock
+ * arithmetic hard has to convert.
+ */
+function formatPinTime(date: Date, timeFormat: TimeFormat): string {
+  if (timeFormat !== "24h") return date.toLocaleTimeString();
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+function formatPinDateTime(date: Date, timeFormat: TimeFormat): string {
+  if (timeFormat !== "24h") return date.toLocaleString();
+  return `${date.toLocaleDateString()} ${formatPinTime(date, timeFormat)}`;
 }
 
 /**

@@ -186,7 +186,25 @@ export const PREFERENCES = {
   timeFormat: oneOf<TimeFormat>("12h", TIME_FORMATS_LOCAL),
 
   /** Dynamic left/right agenda panel placement (#172); overridable via `?agendaSide=`. */
-  agendaSide: oneOf<AgendaSide>("auto", AGENDA_SIDES_LOCAL)
+  agendaSide: oneOf<AgendaSide>("auto", AGENDA_SIDES_LOCAL),
+
+  /**
+   * Whether the agenda column is drawn at all (#214); overridable via `?panel=1|0`.
+   *
+   * Settings-only, with no top-bar switch: hiding the column is a room-setup decision, not
+   * something to do mid-lesson. `true` keeps #185's rule — it still defers to `choosePanelMode`,
+   * so a frame too narrow for the column hides it regardless — while `false` hides it everywhere.
+   */
+  showAgendaPanel: flag(true),
+
+  /**
+   * Whether agenda cards print their clock time range (#241); overridable via `?times=1|0`.
+   *
+   * Independent of `showEventDurations`: a classroom that wants \"45 min\" and no \"10:15–11:00\"
+   * (clock arithmetic is the hard part) can say so, and turning both off leaves title-only cards.
+   * Settings-only, no top-bar switch, for the same reason as `showAgendaPanel`.
+   */
+  showDigitalTimes: flag(true)
 };
 
 /**

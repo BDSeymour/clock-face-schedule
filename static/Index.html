@@ -25,11 +25,12 @@
         So it has to strip to "" for the same reason the pin does, and for one more — a preview that
         read a stripped attribute as "0" would show a dial with no durations on it at all.
 
-        data-panel carries #185's preview flag and has that second reason and not the first: it
-        overrides no stored preference — there is no panel setting, which is #178's to decide — but a
-        stripped attribute read as "0" would draw every preview, and every real load with no
-        ?panel=, with no agenda column at all. "" is "the URL said nothing", which leaves the answer
-        to panelFitsBoard over the board's measured box.
+        data-panel carries #185's flag and, since #214, overrides the stored showAgendaPanel like
+        data-durations does; data-times does the same for showDigitalTimes (#241). Both strip to ""
+        for the same reason: an attribute read as "0" would draw every preview, and every real load
+        with no ?panel= or ?times=, with no agenda column or no clock times at all. "" is "the URL
+        said nothing", which falls through to the stored value and then, for the column, to
+        panelFitsBoard over the board's measured box.
 
         The two preference attributes carry different layers of the same store, and that is the whole
         point of there being two: data-preferences is the resolved set the display draws with, and
@@ -64,6 +65,7 @@
           data-freeze="<?= freezeClock ?>"
           data-scale="<?= scaleParam ?>"
           data-durations="<?= durationsParam ?>"
+          data-times="<?= timesParam ?>"
           data-time-format="<?= timeFormatParam ?>"
           data-agenda-side="<?= agendaSideParam ?>"
           data-agenda-mode="<?= agendaModeParam ?>"

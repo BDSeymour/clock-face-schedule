@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 // The barrel, which a *spec* may reach for freely — the runtime cost this import carries is
 // exactly what keeps it out of `preferences.ts` itself, and node has no bundle to protect.
-import { AGENDA_SIDES, DIAL_SCALES, TIME_FORMATS } from "./clock";
+import { AGENDA_SIDES, DIAL_SCALES, TIME_FORMATS, panelAllowed } from "./clock";
 
 import {
   PREFERENCES,
@@ -26,7 +26,9 @@ const DEFAULTS: Preferences = {
   showEventDurations: true,
   dialScale: "12h",
   timeFormat: "12h",
-  agendaSide: "auto"
+  agendaSide: "auto",
+  showAgendaPanel: true,
+  showDigitalTimes: true
 };
 
 describe("defaults", () => {
@@ -143,7 +145,7 @@ describe("layering sources", () => {
 describe("encoding", () => {
   it("writes every key in registry order", () => {
     expect(encodePreferences(DEFAULTS)).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1"
     );
   });
 
@@ -174,7 +176,9 @@ describe("encoding", () => {
     showEventDurations: [true, false],
     dialScale: ["12h", "1h"],
     timeFormat: ["12h", "24h"],
-    agendaSide: ["auto", "right", "left"]
+    agendaSide: ["auto", "right", "left"],
+    showAgendaPanel: [true, false],
+    showDigitalTimes: [true, false]
   };
 
   it.each(PREFERENCE_KEYS)("keeps %s in an attribute-safe alphabet, for every value", (key) => {
@@ -207,7 +211,9 @@ describe("encoding", () => {
         showEventDurations: false,
         dialScale: "1h" as const,
         timeFormat: "24h" as const,
-        agendaSide: "left" as const
+        agendaSide: "left" as const,
+        showAgendaPanel: false,
+        showDigitalTimes: false
       }
     ],
     [
@@ -219,7 +225,9 @@ describe("encoding", () => {
         showEventDurations: true,
         dialScale: "12h" as const,
         timeFormat: "12h" as const,
-        agendaSide: "right" as const
+        agendaSide: "right" as const,
+        showAgendaPanel: true,
+        showDigitalTimes: true
       }
     ]
   ])("round-trips %s through a wire string", (_case, values) => {
@@ -474,5 +482,53 @@ describe("a key list", () => {
 
   it("stays in the attribute-safe alphabet the patch format keeps", () => {
     expect(encodePreferenceKeys(PREFERENCE_KEYS)).toMatch(/^[A-Za-z0-9;=]*$/);
+  });
+});
+
+describe.each([
+  ["showAgendaPanel", "?panel=", PREFERENCES.showAgendaPanel],
+  ["showDigitalTimes", "?times=", PREFERENCES.showDigitalTimes]
+])("%s (%s)", (key, _param, definition) => {
+  it("defaults to on, so an unconfigured board changes nothing", () => {
+    expect(definition.default).toBe(true);
+  });
+
+  it.each([
+    ["0 over a stored on", "0", true, false],
+    ["1 over a stored off", "1", false, true]
+  ])("lets the URL win: %s", (_case, layer, stored, expected) => {
+    expect(resolveOverride(definition, [layer], stored)).toBe(expected);
+  });
+
+  it.each([
+    ["absent", null],
+    ["empty, which is a stripped preview attribute", ""],
+    ["a word", "yes"],
+    ["a spelling the alphabet does not have", "true"]
+  ])("falls through a %s parameter to the stored value", (_case, layer) => {
+    expect(resolveOverride(definition, [layer], false)).toBe(false);
+    expect(resolveOverride(definition, [layer], true)).toBe(true);
+  });
+
+  it("stores as the 1/0 spelling the URL uses, so one parser serves both", () => {
+    expect(encodePreferences({ [key]: false } as Partial<Preferences>)).toBe(`${key}=0`);
+    expect(decodePreferences(`${key}=0`)[key as "showAgendaPanel"]).toBe(false);
+  });
+});
+
+describe("showAgendaPanel and panelAllowed (#214)", () => {
+  /**
+   * `panelAllowed` is no longer what `main.ts` calls, but it is the same four-layer rule with the
+   * stored value pinned to its default. Holding the two together means a change to either one
+   * cannot quietly break the #185 behaviour the other still documents.
+   */
+  it.each([
+    [["0", "1"]],
+    [["1", "0"]],
+    [["", "0"]],
+    [[undefined, null]],
+    [["junk", "1"]]
+  ])("agrees with the preference resolved over a default of on: %j", (layers) => {
+    expect(resolveOverride(PREFERENCES.showAgendaPanel, layers, true)).toBe(panelAllowed(layers));
   });
 });
