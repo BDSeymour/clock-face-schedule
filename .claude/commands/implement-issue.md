@@ -451,21 +451,21 @@ left mid-conversation.
 ### Reviewing an open PR
 
 Before starting a review of an open PR — and **before the first render** — read its
-comments and current head SHA:
+comments and current full 40-character `headRefOid`:
 
 ```bash
 gh pr view <num> --json headRefOid,comments
 ```
 
-Skip the PR if it already carries a review claim at that current head SHA under
-6 hours old; a claim at an older or stale head SHA does not block reviewing the
-new head. Post the claim comment before any inspection or rendering:
+Skip the PR if it already carries `🤖 implement-issue reviewing this at head <sha>.`
+matching that full 40-character `headRefOid` under 6 hours old; a claim at a stale
+head SHA does not block reviewing the new head. Post the claim comment with the full
+`headRefOid` before any inspection or rendering, then re-read comments and stand down
+if an earlier claim for the same head landed first:
 
 ```
 🤖 implement-issue reviewing this at head <sha>.
 ```
-
-Later runs read that same line back at this same site: `🤖 implement-issue reviewing this at head <sha>.` at the current head, under 6 hours old, is a live reviewer — stand down.
 
 Keep reviewing **comment-only**. Post findings, measurements and screenshots as a
 PR comment; do **not** push commits to a PR you do not own, and do **not** overwrite

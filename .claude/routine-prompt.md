@@ -20,7 +20,7 @@ without this file a change to it has no diff, no review and no history. A copy t
 drift beats a decision nobody can see. **If you change the Routine, update this file in the
 same breath, and say in the PR that you did.**
 
-## The prompt, as of 2026-08-22
+## The prompt, as of 2026-12-27
 
 ```
 Run /implement-issue against this repository. The issue list may be large, so start by
@@ -48,14 +48,16 @@ PICK THE SESSION'S MODE BY QUEUE DEPTH. Count the open PRs, including drafts.
   twice as complete.
 
 REVIEW MODE. Take the open PR where a session of your time removes the most of the
-maintainer's. Read the PR's comments first and skip any that already carries
-`🤖 implement-issue reviewing this at head <sha>.` at its current head SHA under
-6 hours old; a claim at a stale head SHA does not block reviewing the new head. Age
+maintainer's. Read the PR's comments first and skip any PR that already carries
+`🤖 implement-issue reviewing this at head <sha>.` matching its full 40-character
+`headRefOid` under 6 hours old; a claim at a stale head SHA does not block reviewing
+the new head. Age
 is NOT the filter: a PR opened ten minutes ago is a good candidate if nothing has
 scrubbed it yet, and it arriving pre-scrubbed is the point.
 
-Before any review work - before the first render - post that same marker as a PR
-comment so a parallel session stands down:
+Before any review work - before the first render - post that same marker with the
+full `headRefOid` as a PR comment, then re-read comments and stand down if an
+earlier claim for the same head landed first:
 
 `🤖 implement-issue reviewing this at head <sha>.`
 
@@ -137,8 +139,8 @@ him is take the pictures. Left to initiative it was being skipped.
 
 ### The review claim and comment-only reviews (#218)
 
-Parallel review sessions re-rendered the same head, and a review pass rewrote a PR body out from under its owner. The claim comment — read before the first render,
-posted before any review work — makes a live reviewer visible at the head, and comment-only review keeps fixes and body updates with the PR owner.
+Parallel review sessions re-rendered the same head, and a review pass rewrote a PR
+body out from under its owner (#216).
 
 ### Capturing corrections
 

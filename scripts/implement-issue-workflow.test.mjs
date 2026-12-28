@@ -212,22 +212,43 @@ describe("the branch liveness check", () => {
 
 describe("the PR review claim protocol", () => {
   const reviewSection = guide.indexOf("### Reviewing an open PR");
+  const nextHeading = guide.indexOf("## Scope & guardrails", reviewSection);
+  const section =
+    reviewSection > -1 && nextHeading > reviewSection
+      ? guide.slice(reviewSection, nextHeading)
+      : "";
+  const routinePrompt = readFileSync(
+    new URL("../.claude/routine-prompt.md", import.meta.url),
+    "utf8",
+  );
 
-  it("documents the section and how to fetch PR state", () => {
+  it("checks comments and posts the full-SHA review marker before rendering, then verifies", () => {
     expect(reviewSection).toBeGreaterThan(-1);
-    expect(guide.slice(reviewSection)).toContain("gh pr view <num> --json headRefOid,comments");
-  });
-
-  it("requires posting the review marker before the first render", () => {
-    const section = guide.slice(reviewSection);
+    expect(nextHeading).toBeGreaterThan(reviewSection);
+    expect(section).toContain("gh pr view <num> --json headRefOid,comments");
+    expect(section).toMatch(/full 40-character `headRefOid`/);
     expect(section).toMatch(/before the first render/);
+    expect(section).toMatch(/before any inspection or rendering/);
+    expect(section).toMatch(/re-read comments and stand down/);
+
+    const skipCheck = section.indexOf("Skip the PR");
+    const postFence = section.indexOf("```\n" + REVIEW);
+    expect(skipCheck).toBeGreaterThan(-1);
+    expect(postFence).toBeGreaterThan(skipCheck);
   });
 
   it("enforces comment-only review on a PR you do not own", () => {
-    const section = guide.slice(reviewSection);
     expect(section).toMatch(/Keep reviewing \*\*comment-only\*\*/);
     expect(section).toMatch(/not.*push commits/);
     expect(section).toMatch(/not.*overwrite/);
+  });
+
+  it("keeps .claude/routine-prompt.md aligned on the marker, 6-hour window, and comment-only rule", () => {
+    expect(routinePrompt).toContain(REVIEW);
+    expect(routinePrompt).toMatch(/under 6 hours old/);
+    expect(routinePrompt).toMatch(/stay comment-only/);
+    expect(routinePrompt).toMatch(/Do NOT push commits/);
+    expect(routinePrompt).toMatch(/do NOT\s+overwrite or rewrite the PR body/);
   });
 });
 
