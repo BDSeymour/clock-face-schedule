@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 // The barrel, which a *spec* may reach for freely — the runtime cost this import carries is
 // exactly what keeps it out of `preferences.ts` itself, and node has no bundle to protect.
-import { AGENDA_SIDES, DIAL_SCALES, TIME_FORMATS, panelAllowed } from "./clock";
+import {
+  AGENDA_SIDES,
+  DIAL_SCALES,
+  TIMER_DIRECTIONS,
+  TIMER_STYLES,
+  TIME_FORMATS,
+  panelAllowed
+} from "./clock";
 
 import {
   PREFERENCES,
@@ -28,7 +35,10 @@ const DEFAULTS: Preferences = {
   timeFormat: "12h",
   agendaSide: "auto",
   showAgendaPanel: true,
-  showDigitalTimes: true
+  showDigitalTimes: true,
+  timerStyle: "bands",
+  timerDirection: "empties",
+  timerShowDigital: true
 };
 
 describe("defaults", () => {
@@ -145,7 +155,7 @@ describe("layering sources", () => {
 describe("encoding", () => {
   it("writes every key in registry order", () => {
     expect(encodePreferences(DEFAULTS)).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
     );
   });
 
@@ -178,7 +188,10 @@ describe("encoding", () => {
     timeFormat: ["12h", "24h"],
     agendaSide: ["auto", "right", "left"],
     showAgendaPanel: [true, false],
-    showDigitalTimes: [true, false]
+    showDigitalTimes: [true, false],
+    timerStyle: ["bands", "pie"],
+    timerDirection: ["empties", "fills"],
+    timerShowDigital: [true, false]
   };
 
   it.each(PREFERENCE_KEYS)("keeps %s in an attribute-safe alphabet, for every value", (key) => {
@@ -213,7 +226,10 @@ describe("encoding", () => {
         timeFormat: "24h" as const,
         agendaSide: "left" as const,
         showAgendaPanel: false,
-        showDigitalTimes: false
+        showDigitalTimes: false,
+        timerStyle: "pie" as const,
+        timerDirection: "fills" as const,
+        timerShowDigital: false
       }
     ],
     [
@@ -227,7 +243,10 @@ describe("encoding", () => {
         timeFormat: "12h" as const,
         agendaSide: "right" as const,
         showAgendaPanel: true,
-        showDigitalTimes: true
+        showDigitalTimes: true,
+        timerStyle: "bands" as const,
+        timerDirection: "empties" as const,
+        timerShowDigital: true
       }
     ]
   ])("round-trips %s through a wire string", (_case, values) => {
@@ -530,5 +549,39 @@ describe("showAgendaPanel and panelAllowed (#214)", () => {
     [["junk", "1"]]
   ])("agrees with the preference resolved over a default of on: %j", (layers) => {
     expect(resolveOverride(PREFERENCES.showAgendaPanel, layers, true)).toBe(panelAllowed(layers));
+  });
+});
+
+describe("the timer display preferences (#46, #48)", () => {
+  it("accepts exactly the styles TIMER_STYLES defines", () => {
+    const accepted = TIMER_STYLES.filter((id) => PREFERENCES.timerStyle.parse(id) !== undefined);
+
+    expect(accepted).toEqual([...TIMER_STYLES]);
+    expect(PREFERENCES.timerStyle.parse("ring")).toBeUndefined();
+    expect(PREFERENCES.timerStyle.parse("BANDS")).toBeUndefined();
+  });
+
+  it("accepts exactly the directions TIMER_DIRECTIONS defines", () => {
+    const accepted = TIMER_DIRECTIONS.filter(
+      (id) => PREFERENCES.timerDirection.parse(id) !== undefined
+    );
+
+    expect(accepted).toEqual([...TIMER_DIRECTIONS]);
+    expect(PREFERENCES.timerDirection.parse("drains")).toBeUndefined();
+    expect(PREFERENCES.timerDirection.parse("FILLS")).toBeUndefined();
+  });
+
+  it("round-trips timerStyle, timerDirection, and timerShowDigital", () => {
+    const wire = encodePreferences({
+      timerStyle: "pie",
+      timerDirection: "fills",
+      timerShowDigital: false
+    });
+    expect(wire).toBe("timerStyle=pie;timerDirection=fills;timerShowDigital=0");
+    expect(decodePreferencePatch(wire)).toEqual({
+      timerStyle: "pie",
+      timerDirection: "fills",
+      timerShowDigital: false
+    });
   });
 });

@@ -242,7 +242,10 @@ describe("the store", () => {
       timeFormat: "12h",
       agendaSide: "auto",
       showAgendaPanel: true,
-      showDigitalTimes: true
+      showDigitalTimes: true,
+      timerStyle: "bands",
+      timerDirection: "empties",
+      timerShowDigital: true
     });
 
     await flush();
@@ -1045,6 +1048,31 @@ describe("resetting, against the write in flight", () => {
     expect(sent).toEqual(["showSeconds", "timerMuted=1"]);
   });
 
+  it("saves and resets timer display preferences", async () => {
+    const { sent, save, reset, settle } = controllableSave();
+    const store = preferenceStore({ wire: "", save, reset });
+
+    store.set({ timerStyle: "pie", timerDirection: "fills", timerShowDigital: false });
+    expect(store.get()).toMatchObject({
+      timerStyle: "pie",
+      timerDirection: "fills",
+      timerShowDigital: false
+    });
+    expect(sent).toEqual(["timerStyle=pie;timerDirection=fills;timerShowDigital=0"]);
+
+    await settle();
+    store.reset(["timerStyle", "timerDirection", "timerShowDigital"]);
+    expect(store.get()).toMatchObject({
+      timerStyle: "bands",
+      timerDirection: "empties",
+      timerShowDigital: true
+    });
+    expect(sent).toEqual([
+      "timerStyle=pie;timerDirection=fills;timerShowDigital=0",
+      "timerStyle;timerDirection;timerShowDigital"
+    ]);
+  });
+
   it("resets every key there is when asked for the whole registry", () => {
     // What a "put it back how it was" control will send. Named explicitly rather than by an empty
     // wire, which the server reads as nothing at all.
@@ -1054,7 +1082,7 @@ describe("resetting, against the write in flight", () => {
     store.reset(PREFERENCE_KEYS);
 
     expect(sent).toEqual([
-      "showSeconds;timerMuted;timerDurationSeconds;showEventDurations;dialScale;timeFormat;agendaSide;showAgendaPanel;showDigitalTimes"
+      "showSeconds;timerMuted;timerDurationSeconds;showEventDurations;dialScale;timeFormat;agendaSide;showAgendaPanel;showDigitalTimes;timerStyle;timerDirection;timerShowDigital"
     ]);
   });
 });
