@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SWATCH_RESERVE, compositeOver, contrastRatio, roundCoord } from "../../shared/clock";
-import { arcFillColor, BAND_BACKGROUND } from "./event-arc";
+import { SWATCH_GAP, SWATCH_RESERVE, SWATCH_WIDTH, compositeOver, contrastRatio, readableTextColor, roundCoord } from "../../shared/clock";
+import { ARC_FILL_OPACITY, BAND_BACKGROUND, arcFillColor, arcOutlineColor } from "./event-arc";
 import { connectorColor, floatingLabel, floatingLabelGeometry } from "./floating-label";
 
 const CX = 300;
@@ -69,13 +69,12 @@ describe("floatingLabel", () => {
       expect(height).toBeCloseTo(14 * 1.4 + 6, 4);
     });
 
-    it("centres on the label position", () => {
-      const [x, y, width, height] = numbers(rect, "x", "y", "width", "height");
+    it("centres the card on the label position and left-aligns its text after the swatch", () => {
+      const [x, y, , height] = numbers(rect, "x", "y", "width", "height");
       const [textX, textY] = numbers(line(group), "x", "y");
 
-      // The card centres on the position; its text centres on the room the swatch leaves, which is
-      // half the reserve to the right of that.
-      expect(x + width / 2).toBeCloseTo(textX - SWATCH_RESERVE / 2, 4);
+      expect(line(group)?.getAttribute("text-anchor")).toBe("start");
+      expect(textX).toBeCloseTo(x + SWATCH_WIDTH + SWATCH_GAP, 4);
       expect(y + height / 2).toBeCloseTo(textY, 4);
     });
 
@@ -94,9 +93,10 @@ describe("floatingLabel", () => {
       expect(x + width).toBeLessThanOrEqual(CLOCK_BOX.right + allowance + 1e-6);
     });
 
-    it("inverts the face tokens rather than hard-coding a light chip", () => {
-      expect(rect?.getAttribute("fill")).toBe("var(--card-foreground)");
-      expect(line(group)?.getAttribute("fill")).toBe("var(--card)");
+    it("uses the dark-mode arc-matched card surface with readable text (#176, #161)", () => {
+      const painted = compositeOver(BAND_BACKGROUND, arcFillColor("#22c55e"), ARC_FILL_OPACITY)!;
+      expect(rect?.getAttribute("fill")).toBe(BAND_BACKGROUND);
+      expect(line(group)?.getAttribute("fill")).toBe(readableTextColor(painted));
     });
 
     it("borders in the event colour", () => {
@@ -248,15 +248,13 @@ describe("floatingLabel", () => {
         expect(connectorColor("#1F2937")).not.toBe(arcFillColor("#1F2937"));
       });
 
-      it("floors the line and not the card, whose ground is the light field (#29)", () => {
-        // One assertion because the three used to be one colour: a later tidy-up that ran all of
-        // them through the floor would wash out a card sitting on `--card-foreground`, where the
-        // authored colour is what ties the chip to its arc.
+      it("floors connector, field and border/swatch independently for dark colours", () => {
         const group = render({ color: "#1F2937" });
 
         expect(part(group, "connector")?.getAttribute("stroke")).toBe(connectorColor("#1F2937"));
-        expect(part(group, "wash")?.getAttribute("fill")).toBe("#1F2937");
-        expect(part(group, "border")?.getAttribute("stroke")).toBe("#1F2937");
+        expect(part(group, "wash")?.getAttribute("fill")).toBe(arcFillColor("#1F2937"));
+        expect(part(group, "swatch")?.getAttribute("fill")).toBe(arcOutlineColor("#1F2937"));
+        expect(part(group, "border")?.getAttribute("stroke")).toBe(arcOutlineColor("#1F2937"));
       });
     });
 
@@ -462,11 +460,11 @@ describe("floatingLabel against the dial's real geometry", () => {
 
     const coverage = (inner: number) => (OUTER - inner) / (OUTER - BAND_INNER);
 
-    it.each([90, 270])("covers 56.6% of the band at %i degrees, inherited", (angle) => {
+    it.each([90, 270])("covers 59.5% of the band at %i degrees, inherited", (angle) => {
       const inner = innerEdge(angle);
 
-      expect(inner).toBeCloseTo(249.05, 2);
-      expect(coverage(inner)).toBeCloseTo(0.566, 3);
+      expect(inner).toBeCloseTo(246.79, 2);
+      expect(coverage(inner)).toBeCloseTo(0.595, 3);
     });
 
     it.each([90, 270])(
@@ -476,8 +474,8 @@ describe("floatingLabel against the dial's real geometry", () => {
         // widest line the text actually needs, which is why the edge stops short of the face.
         const inner = innerEdge(angle, 234.5 + 8);
 
-        expect(inner).toBeCloseTo(212.26, 2);
-        expect(coverage(inner)).toBeCloseTo(1.05, 3);
+        expect(inner).toBeCloseTo(215.26, 2);
+        expect(coverage(inner)).toBeCloseTo(1.011, 3);
       }
     );
 
@@ -488,13 +486,11 @@ describe("floatingLabel against the dial's real geometry", () => {
     });
 
     /**
-     * `>= FACE` is satisfiable with nothing to spare, and #118 spent 6 of the units that were spare:
-     * clearance to the face at the binding angle went 13.86 → **7.86**. Pinned as a floor rather than
-     * left to the inequality, because the next change to a card's width is the one that would find
-     * out by rendering — which is how #21 was found in the first place.
+     * `>= FACE` is satisfiable with nothing to spare; #176's flush-left swatch recovers 3 units
+     * (half of the 6u overhead reduction) over #118's 7.86, leaving **10.86** units of clearance.
      */
-    it.each([90, 270])("keeps 7.86 units between the card and the face at %i degrees", (angle) => {
-      expect(innerEdge(angle, 234.5 + 8) - FACE).toBeCloseTo(7.86, 2);
+    it.each([90, 270])("keeps 10.86 units between the card and the face at %i degrees", (angle) => {
+      expect(innerEdge(angle, 234.5 + 8) - FACE).toBeCloseTo(10.86, 2);
     });
   });
 
@@ -674,9 +670,9 @@ describe("floatingLabel against the dial's real geometry", () => {
       // lines is cleared against all four and gains nothing. Without it the tests above could pass
       // by never clearing against the duration at all.
       it("still clears against every line a card that fills them does draw", () => {
-        const { lines, limits } = geometry(60, "Assembly Notes and Reminders", "1 hr 10");
+        const { lines, limits } = geometry(60, "Morning Notes and Daily Plans", "1 hr 10");
 
-        expect(lines).toEqual(["Assembly", "Notes and", "Reminders", "1 hr 10"]);
+        expect(lines).toEqual(["Morning Notes", "and Daily", "Plans", "1 hr 10"]);
         expect(limits.clearedLines).toBe(4);
         expect(limits.face).toBeCloseTo(155.9, 1);
       });

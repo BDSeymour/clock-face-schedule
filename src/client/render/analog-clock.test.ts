@@ -1944,7 +1944,7 @@ describe("analogClock's side placement default (#138)", () => {
     };
 
     const rawFixed = measure(345.0, 452);
-    expect(rawFixed.maxWidth).toBeCloseTo(518.1, 1);
+    expect(rawFixed.maxWidth).toBeCloseTo(512.1, 1);
     expect(rawFixed.minDist).toBeLessThan(OUTER_RADIUS);
 
     const rawClear = measure(345.0, "clear");

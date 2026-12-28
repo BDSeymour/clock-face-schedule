@@ -5,11 +5,47 @@ import {
   SWATCH_WIDTH,
   compositeOver,
   contrastRatio,
+  readableTextColor,
   textWidth,
 } from "../../shared/clock";
-import { cardStrokeWidth, eventCardNodes } from "./event-card";
+import { ARC_FILL_OPACITY, BAND_BACKGROUND, arcFillColor, arcOutlineColor } from "./event-arc";
+import {
+  RECT_BORDER_OPACITY,
+  RECT_CORNER_RADIUS,
+  RECT_PADDING_X,
+  SWATCH_SEAM_OPACITY,
+  SWATCH_SEAM_WIDTH,
+  WASH_OPACITY,
+  cardStrokeWidth,
+  eventCardNodes,
+} from "./event-card";
 
 const GEOMETRY = { x: 10, y: 20, width: 120, height: 40 };
+
+/** Every colour the dial can be handed: the nine dots, Google's eleven, and the fallback. */
+const EVERY_COLOUR = [
+  ["🔴 red-500", "#EF4444"],
+  ["🟠 orange-500", "#F97316"],
+  ["🟡 yellow-500", "#EAB308"],
+  ["🟢 green-500", "#22C55E"],
+  ["🔵 blue-500", "#3B82F6"],
+  ["🟣 purple-500", "#A855F7"],
+  ["⚫ gray-800", "#1F2937"],
+  ["⚪ gray-100", "#F3F4F6"],
+  ["🟤 amber-800", "#92400E"],
+  ["Lavender", "#a4bdfc"],
+  ["Sage", "#7ae7bf"],
+  ["Grape", "#dbadff"],
+  ["Flamingo", "#ff887c"],
+  ["Banana", "#fbd75b"],
+  ["Tangerine", "#ffb878"],
+  ["Peacock", "#46d6db"],
+  ["Graphite", "#e1e1e1"],
+  ["Blueberry", "#5484ed"],
+  ["Basil", "#51b749"],
+  ["Tomato", "#dc2127"],
+  ["the fallback", "#3b82f6"],
+] as const;
 
 function render(overrides: Partial<Parameters<typeof eventCardNodes>[0]> = {}) {
   const nodes = eventCardNodes({
@@ -51,22 +87,22 @@ describe("eventCardNodes", () => {
     ]);
   });
 
-  it("inverts the face tokens rather than hard-coding a light chip", () => {
-    const group = render();
-
-    expect(part(group, "rect")?.getAttribute("fill")).toBe("var(--card-foreground)");
-    expect(line(group)?.getAttribute("fill")).toBe("var(--card)");
-  });
-
-  it("washes the field and borders in the event colour", () => {
-    const group = render();
+  it("defaults to dark-mode single-event surface matching painted arcs (#176, #161)", () => {
+    const group = render({ color: "#1F2937" });
+    const rect = part(group, "rect");
     const wash = part(group, "wash");
+    const swatch = part(group, "swatch");
     const border = part(group, "border");
+    const painted = compositeOver(BAND_BACKGROUND, arcFillColor("#1F2937"), ARC_FILL_OPACITY)!;
 
-    expect(wash?.getAttribute("fill")).toBe("#22c55e");
-    expect(Number(wash?.getAttribute("fill-opacity"))).toBeGreaterThan(0);
-    expect(Number(wash?.getAttribute("fill-opacity"))).toBeLessThan(1);
-    expect(border?.getAttribute("stroke")).toBe("#22c55e");
+    expect(rect?.getAttribute("fill")).toBe(BAND_BACKGROUND);
+    expect(wash?.getAttribute("fill")).toBe(arcFillColor("#1F2937"));
+    expect(Number(wash?.getAttribute("fill-opacity"))).toBe(ARC_FILL_OPACITY);
+    expect(swatch?.getAttribute("fill")).toBe(arcOutlineColor("#1F2937"));
+    expect(border?.getAttribute("stroke")).toBe(arcOutlineColor("#1F2937"));
+    expect(Number(border?.getAttribute("stroke-opacity"))).toBe(1);
+    expect(Number(border?.getAttribute("stroke-width"))).toBeCloseTo(cardStrokeWidth(14), 4);
+    expect(line(group)?.getAttribute("fill")).toBe(readableTextColor(painted));
   });
 
   it("stacks base, wash and border sharing the exact geometry", () => {
@@ -88,35 +124,33 @@ describe("eventCardNodes", () => {
     expect(part(group, "border")?.getAttribute("fill")).toBe("none");
   });
 
-  it("paints the border above the wash, so it reads at full strength", () => {
+  it("paints base < wash < swatch < seam < border < text", () => {
     const group = render();
-    const rects: Element[] = [...group.querySelectorAll("rect")];
+    const children = [...group.children];
+    const indexOf = (name: string) => children.indexOf(part(group, name) as Element);
 
-    expect(rects.indexOf(part(group, "border") as Element)).toBeGreaterThan(
-      rects.indexOf(part(group, "wash") as Element)
-    );
+    expect(indexOf("rect")).toBeLessThan(indexOf("wash"));
+    expect(indexOf("wash")).toBeLessThan(indexOf("swatch"));
+    expect(indexOf("swatch")).toBeLessThan(indexOf("swatch-seam"));
+    expect(indexOf("swatch-seam")).toBeLessThan(indexOf("border"));
+    expect(indexOf("border")).toBeLessThan(children.indexOf(line(group) as Element));
   });
 
-  it("renders one text element per line, centred on the room left by the swatch", () => {
+  it("renders left-aligned text at x + SWATCH_WIDTH + SWATCH_GAP with symmetric vertical lines", () => {
     const lines = ["First line", "Second line"];
     const group = render({ lines });
-    const rect = part(group, "rect");
-    const [x, y, width, height] = numbers(rect, "x", "y", "width", "height");
+    const [x, y, , height] = numbers(part(group, "rect"), "x", "y", "width", "height");
     const first = line(group, 0);
     const second = line(group, 1);
-    const textCentre = x + (width + SWATCH_RESERVE) / 2;
+    const expectedTextX = x + SWATCH_WIDTH + SWATCH_GAP;
 
     expect([first?.textContent, second?.textContent]).toEqual(lines);
-    expect(Number(first?.getAttribute("x"))).toBeCloseTo(textCentre, 4);
-    expect(Number(second?.getAttribute("x"))).toBeCloseTo(textCentre, 4);
+    expect(first?.getAttribute("text-anchor")).toBe("start");
+    expect(second?.getAttribute("text-anchor")).toBe("start");
+    expect(first?.getAttribute("dominant-baseline")).toBe("central");
+    expect(Number(first?.getAttribute("x"))).toBeCloseTo(expectedTextX, 4);
+    expect(Number(second?.getAttribute("x"))).toBeCloseTo(expectedTextX, 4);
 
-    // And the centre is a position the text actually fits at: `GEOMETRY` is wide enough to carry the
-    // reserve, so the widest line clears the patch by at least the gap. This is the half that says
-    // the formula is right rather than merely consistent with itself.
-    const widest = Math.max(...lines.map((text) => textWidth(text, 14)));
-
-    expect(textCentre - widest / 2).toBeGreaterThanOrEqual(6 + SWATCH_WIDTH + SWATCH_GAP);
-    // Two lines straddle the vertical centre symmetrically.
     const centreY = y + height / 2;
     expect(Number(first?.getAttribute("y")) - centreY).toBeCloseTo(
       -(Number(second?.getAttribute("y")) - centreY),
@@ -124,172 +158,104 @@ describe("eventCardNodes", () => {
     );
   });
 
-  /**
-   * #118: the wash and the border are the card's other two colour channels and both measure
-   * ~1.00:1 for ⚪, so the swatch is the identity channel rather than a fourth copy of one.
-   */
-  describe("colour swatch", () => {
-    /** The card's own tokens, spelled here as `contrast.test.ts` spells them. */
-    const CARD_FOREGROUND = "#f2f4f8";
-    const CARD = "#16181d";
-    const WASH_OPACITY = 0.2;
-    /** WCAG 1.4.11's floor for a non-text object — #66's number for a filled arc's body. */
-    const AA_GRAPHICAL_OBJECT = 3;
-
-    /** Every colour the dial can be handed: the nine dots, Google's eleven, and the fallback. */
-    const EVERY_COLOUR = [
-      ["🔴 red-500", "#EF4444"],
-      ["🟠 orange-500", "#F97316"],
-      ["🟡 yellow-500", "#EAB308"],
-      ["🟢 green-500", "#22C55E"],
-      ["🔵 blue-500", "#3B82F6"],
-      ["🟣 purple-500", "#A855F7"],
-      ["⚫ gray-800", "#1F2937"],
-      ["⚪ gray-100", "#F3F4F6"],
-      ["🟤 amber-800", "#92400E"],
-      ["Lavender", "#a4bdfc"],
-      ["Sage", "#7ae7bf"],
-      ["Grape", "#dbadff"],
-      ["Flamingo", "#ff887c"],
-      ["Banana", "#fbd75b"],
-      ["Tangerine", "#ffb878"],
-      ["Peacock", "#46d6db"],
-      ["Graphite", "#e1e1e1"],
-      ["Blueberry", "#5484ed"],
-      ["Basil", "#51b749"],
-      ["Tomato", "#dc2127"],
-      ["the fallback", "#3b82f6"],
-    ] as const;
-
-    /** The washed field the swatch is painted on, which is what its edge has to read against. */
-    function field(color: string): string {
-      return compositeOver(CARD_FOREGROUND, color, WASH_OPACITY) as string;
-    }
-
-    it("draws the patch at the leading edge, inside the card's padding", () => {
+  describe("flush-left colour swatch and inner seam (#176)", () => {
+    it("draws the swatch as an SVG path flush to top, bottom and left with left-only corner radius", () => {
       const group = render();
       const swatch = part(group, "swatch");
-      const [x, y, width, height] = numbers(swatch, "x", "y", "width", "height");
+      const d = swatch?.getAttribute("d") ?? "";
 
-      expect(width).toBe(SWATCH_WIDTH);
-      expect(x).toBeCloseTo(GEOMETRY.x + 6, 4);
-      expect(y).toBeCloseTo(GEOMETRY.y + 3, 4);
-      expect(height).toBeCloseTo(GEOMETRY.height - 6, 4);
-    });
-
-    it("keeps the authored colour rather than flooring it, which #118 rejected", () => {
-      expect(part(render({ color: "#F3F4F6" }), "swatch")?.getAttribute("fill")).toBe("#F3F4F6");
-      expect(part(render({ color: "#1F2937" }), "swatch")?.getAttribute("fill")).toBe("#1F2937");
-    });
-
-    /**
-     * The assertion a bare patch would have failed, and the reason the outline exists. Full-opacity
-     * paint on the card's own washed field misses 3:1 on 18 of these 21 colours and is under 1.5:1 on
-     * six — the swatch would have reproduced the defect it was chosen to fix.
-     *
-     * The stroke's *width* is asserted against `cardStrokeWidth` and not merely as positive: a
-     * contrast ratio says nothing about how much of it is painted, and a hairline thinned to nothing
-     * would clear every ratio here while taking the element with it. That is the shape of the defect
-     * `CLAUDE.md` records for the elapsed outline — a test encoding the same wrong assumption as the
-     * code.
-     */
-    it.each(EVERY_COLOUR)("%s reads as a patch against the field it sits on", (_label, color) => {
-      const swatch = part(render({ color }), "swatch");
-
-      // The token is what is rendered; `CARD` is what it resolves to, and the ratio is about the
-      // resolved value. Asserting both keeps the measurement tied to the paint (ADR 0007).
-      expect(swatch?.getAttribute("stroke")).toBe("var(--card)");
-      expect(contrastRatio(CARD, field(color))).toBeGreaterThanOrEqual(AA_GRAPHICAL_OBJECT);
-      expect(Number(swatch?.getAttribute("stroke-width"))).toBeCloseTo(cardStrokeWidth(14), 4);
-    });
-
-    it("leaves most of the patch as colour rather than as outline", () => {
-      // 8 units carrying a 1.4-unit stroke at the dial's own label font leaves 6.6 units of the
-      // authored hue — 10.1 px at 1920×1080. The outline is what makes the patch locatable; it is not
-      // supposed to become the patch.
-      const swatch = part(render({ fontSize: 17.52 }), "swatch");
-      const stroke = Number(swatch?.getAttribute("stroke-width"));
-
-      expect(Number(swatch?.getAttribute("width")) - stroke).toBeGreaterThan(SWATCH_WIDTH * 0.75);
-    });
-
-    it.each([
-      ["⚪ gray-100", "#F3F4F6", 1.001],
-      ["Graphite", "#e1e1e1", 1.148],
-      ["Banana", "#fbd75b", 1.207],
-      ["Sage", "#7ae7bf", 1.27],
-      ["Tangerine", "#ffb878", 1.412],
-      ["Peacock", "#46d6db", 1.445],
-    ])("would have been invisible for %s as a bare fill, at %s:1", (_label, color, bare) => {
-      // The fill is still that ratio — the outline is what makes the patch locatable, so a later
-      // tidy-up dropping the stroke would take the whole element with it.
-      expect(contrastRatio(color, field(color))).toBeCloseTo(bare as number, 2);
-    });
-
-    it("is the whole of the light half of the palette, not a couple of outliers", () => {
-      // The count is the argument: a floor applied to the fill would have to move most of the palette,
-      // which is why the outline carries it instead (#118 declined laundering the hue).
-      const bare = EVERY_COLOUR.map(([, color]) => contrastRatio(color, field(color)) as number);
-
-      expect(bare.filter((ratio) => ratio < AA_GRAPHICAL_OBJECT)).toHaveLength(18);
-      expect(bare.filter((ratio) => ratio < 1.5)).toHaveLength(6);
-    });
-
-    it("paints above the wash, so the patch is the colour and not a tint of it", () => {
-      const group = render();
-      const rects: Element[] = [...group.querySelectorAll("rect")];
-
-      expect(rects.indexOf(part(group, "swatch") as Element)).toBeGreaterThan(
-        rects.indexOf(part(group, "wash") as Element)
+      expect(swatch?.tagName.toLowerCase()).toBe("path");
+      // Top-left and bottom-left corners match RECT_CORNER_RADIUS (3); right edge is square at x + 6.
+      expect(d).toBe(
+        `M ${GEOMETRY.x + RECT_CORNER_RADIUS} ${GEOMETRY.y} ` +
+          `L ${GEOMETRY.x + SWATCH_WIDTH} ${GEOMETRY.y} ` +
+          `L ${GEOMETRY.x + SWATCH_WIDTH} ${GEOMETRY.y + GEOMETRY.height} ` +
+          `L ${GEOMETRY.x + RECT_CORNER_RADIUS} ${GEOMETRY.y + GEOMETRY.height} ` +
+          `A ${RECT_CORNER_RADIUS} ${RECT_CORNER_RADIUS} 0 0 1 ${GEOMETRY.x} ${GEOMETRY.y + GEOMETRY.height - RECT_CORNER_RADIUS} ` +
+          `L ${GEOMETRY.x} ${GEOMETRY.y + RECT_CORNER_RADIUS} ` +
+          `A ${RECT_CORNER_RADIUS} ${RECT_CORNER_RADIUS} 0 0 1 ${GEOMETRY.x + RECT_CORNER_RADIUS} ${GEOMETRY.y} Z`
       );
     });
 
-    /**
-     * The contract, asserted from the failing side. A caller that sizes a card to its text alone —
-     * `fitLabelToWidth`'s own return, which is what #39's agenda card will reach for — has no room
-     * for the patch to be in, and centring cannot invent it. The comment on `eventCardNodes` says so;
-     * this is the number behind it, so the next caller finds a failing spec rather than a paragraph.
-     */
-    it("has no room for the patch when the caller did not reserve it", () => {
+    it("draws a subtle 1-sided vertical inner seam along x + SWATCH_WIDTH", () => {
+      const group = render();
+      const seam = part(group, "swatch-seam");
+
+      expect(seam?.tagName.toLowerCase()).toBe("line");
+      expect(numbers(seam, "x1", "y1", "x2", "y2")).toEqual([
+        GEOMETRY.x + SWATCH_WIDTH,
+        GEOMETRY.y,
+        GEOMETRY.x + SWATCH_WIDTH,
+        GEOMETRY.y + GEOMETRY.height,
+      ]);
+      expect(seam?.getAttribute("stroke")).toBe(BAND_BACKGROUND);
+      expect(Number(seam?.getAttribute("stroke-opacity"))).toBe(SWATCH_SEAM_OPACITY);
+      expect(Number(seam?.getAttribute("stroke-width"))).toBe(SWATCH_SEAM_WIDTH);
+    });
+
+    it("omits the inner seam when the card has zero width or zero height", () => {
+      expect(part(render({ width: 0 }), "swatch-seam")).toBeNull();
+      expect(part(render({ height: 0 }), "swatch-seam")).toBeNull();
+    });
+
+    it("gives callers 18u total horizontal overhead (6u swatch + 6u gap + 6u right padding)", () => {
       const font = 17.52;
       const text = "Assembly";
-      const unreserved = textWidth(text, font) + 6 * 2;
-      const group = render({ ...GEOMETRY, width: unreserved, lines: [text], fontSize: font });
-      const [swatchX, swatchWidth] = numbers(part(group, "swatch"), "x", "width");
-      const textLeft = Number(line(group)?.getAttribute("x")) - textWidth(text, font) / 2;
+      const cardWidth = textWidth(text, font) + RECT_PADDING_X * 2 + SWATCH_RESERVE;
+      const group = render({ ...GEOMETRY, width: cardWidth, lines: [text], fontSize: font });
+      const textStart = Number(line(group)?.getAttribute("x"));
+      const textEnd = textStart + textWidth(text, font);
 
-      // For a card sized to `textWidth + 2 × padding.x` the widest line's left edge lands at
-      // `x + 2 × padding.x` whatever the text is, and the patch ends at `x + padding.x + 8` — so the
-      // overlap is `padding.x − SWATCH_WIDTH`, a constant 2 units, and the right edge lands exactly
-      // on the border.
-      expect(textLeft - (swatchX + swatchWidth)).toBeCloseTo(6 - SWATCH_WIDTH, 4);
-      expect(Number(line(group)?.getAttribute("x")) + textWidth(text, font) / 2).toBeCloseTo(
-        GEOMETRY.x + unreserved,
+      expect(textStart - (GEOMETRY.x + SWATCH_WIDTH)).toBeCloseTo(SWATCH_GAP, 4);
+      expect(GEOMETRY.x + cardWidth - textEnd).toBeCloseTo(RECT_PADDING_X, 4);
+    });
+  });
+
+  describe("dark-mode contrast across every palette colour (#161, #27)", () => {
+    it.each(EVERY_COLOUR)(
+      "%s clears 4.5:1 for vivid swatch/border against BAND_BACKGROUND and WCAG AA for text on painted field",
+      (_label, color) => {
+        const group = render({ color });
+        const wash = part(group, "wash");
+        const swatch = part(group, "swatch");
+        const border = part(group, "border");
+        const text = line(group);
+
+        const fill = wash?.getAttribute("fill") ?? "";
+        const painted = compositeOver(BAND_BACKGROUND, fill, ARC_FILL_OPACITY)!;
+        const outline = swatch?.getAttribute("fill") ?? "";
+        const textColor = text?.getAttribute("fill") ?? "";
+
+        expect(fill).toBe(arcFillColor(color));
+        expect(outline).toBe(arcOutlineColor(color));
+        expect(border?.getAttribute("stroke")).toBe(outline);
+        expect(contrastRatio(outline, BAND_BACKGROUND)!).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(painted, BAND_BACKGROUND)!).toBeGreaterThanOrEqual(3);
+        expect(contrastRatio(textColor, painted)!).toBeGreaterThanOrEqual(4.5);
+      }
+    );
+  });
+
+  describe('light-mode "list" variant (#180)', () => {
+    it("uses the light chip surface with the unified flush-left swatch, seam and left-aligned text", () => {
+      const group = render({ variant: "list", color: "#1F2937" });
+
+      expect(part(group, "rect")?.getAttribute("fill")).toBe("var(--card-foreground)");
+      expect(part(group, "wash")?.getAttribute("fill")).toBe("#1F2937");
+      expect(Number(part(group, "wash")?.getAttribute("fill-opacity"))).toBe(WASH_OPACITY);
+      expect(part(group, "swatch")?.tagName.toLowerCase()).toBe("path");
+      expect(part(group, "swatch")?.getAttribute("fill")).toBe(arcFillColor("#1F2937"));
+      expect(part(group, "swatch-seam")?.getAttribute("stroke")).toBe(BAND_BACKGROUND);
+      expect(part(group, "border")?.getAttribute("stroke")).toBe("#1F2937");
+      expect(Number(part(group, "border")?.getAttribute("stroke-opacity"))).toBe(
+        RECT_BORDER_OPACITY
+      );
+      expect(line(group)?.getAttribute("fill")).toBe("var(--card)");
+      expect(line(group)?.getAttribute("text-anchor")).toBe("start");
+      expect(Number(line(group)?.getAttribute("x"))).toBeCloseTo(
+        GEOMETRY.x + SWATCH_WIDTH + SWATCH_GAP,
         4
       );
-      // Which is the same thing said the other way: reserving is what buys the gap back.
-      const reserved = render({
-        ...GEOMETRY,
-        width: unreserved + SWATCH_RESERVE,
-        lines: [text],
-        fontSize: font,
-      });
-      const [rx, rw] = numbers(part(reserved, "swatch"), "x", "width");
-
-      expect(
-        Number(line(reserved)?.getAttribute("x")) - textWidth(text, font) / 2 - (rx + rw)
-      ).toBeCloseTo(SWATCH_GAP, 4);
-    });
-
-    it("leaves the gap between the patch and the text it labels", () => {
-      const group = render();
-      const [x, width] = numbers(part(group, "swatch"), "x", "width");
-      const [cardX, cardWidth] = numbers(part(group, "rect"), "x", "width");
-      const textLeft =
-        Number(line(group)?.getAttribute("x")) - (cardWidth - 12 - SWATCH_RESERVE) / 2;
-
-      expect(cardX).toBeLessThan(x);
-      expect(textLeft - (x + width)).toBeCloseTo(SWATCH_GAP, 4);
     });
   });
 

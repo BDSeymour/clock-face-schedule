@@ -95,7 +95,7 @@ const TITLE_MIN_SPAN_DEGREES = 20;
 const EMOJI_RADIUS_RATIO = 0.5;
 const EMOJI_FONT_SIZE_RATIO = 0.3;
 
-const ARC_FILL_OPACITY = 0.85;
+export const ARC_FILL_OPACITY = 0.85;
 
 /**
  * Contrast floor for a filled arc's own body, against the band (#66).
@@ -128,6 +128,11 @@ const FILL_MIN_CONTRAST = 3;
  */
 export function arcFillColor(color: string): string {
   return adjustCompositeForContrast(color, BAND_BACKGROUND, ARC_FILL_OPACITY, FILL_MIN_CONTRAST);
+}
+
+/** Shared #27 vivid 4.5:1 colour for elapsed arc outlines and dark-mode card swatches/borders. */
+export function arcOutlineColor(color: string): string {
+  return adjustForContrast(color, BAND_BACKGROUND, OUTLINE_MIN_CONTRAST);
 }
 
 /**
@@ -560,7 +565,7 @@ export function eventArc({
         // The outline carries both the event's identity and its legibility, with no neutral band
         // beneath it, so the colour has to clear contrast against the band's ground on its own
         // (#27). Preserves hue, so a ⚫ or 🟤 event stays recognisably itself while becoming visible.
-        stroke: adjustForContrast(color, BAND_BACKGROUND, OUTLINE_MIN_CONTRAST),
+        stroke: arcOutlineColor(color),
         "stroke-width": edgeStrokeWidth,
         mask: spentFade,
       })
