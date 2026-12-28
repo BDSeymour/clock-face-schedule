@@ -1,6 +1,6 @@
 # Plan: compact all-day top band in the agenda panel
 
-**Status:** in progress — tracked in #170
+**Status:** done — shipped in #246
 **Issue:** #170
 **Docs:** `docs/plans/2026-12-27-flush-swatch-dark-cards.md`, `docs/plans/2026-12-28-agenda-leaders-and-corridor-guard.md`, & ADR 0003 / ADR 0009 in `docs/DESIGN.md`
 

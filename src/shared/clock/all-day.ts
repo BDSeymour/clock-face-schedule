@@ -1,16 +1,10 @@
 /**
  * Pure geometry and filtering for the agenda panel's compact all-day top band (#170).
  *
- * All-day events have no clock angle on the dial (`filterEventsForPeriod` drops them). Instead of
- * spending full 95u timed-card slots or participating in progress math, active all-day events for
- * the current calendar day render in a compact `~32u` pill row at the top of `#panel`:
- * - 0 events -> `bandHeight = 0` (zero vertical space spent)
- * - 1 event -> single full-width pill
- * - 2 events -> 2 equal-width pills side-by-side
- * - > 2 events -> first pill + calm neutral `"+N more"` badge pill, never growing taller
- *
- * Pure arithmetic without host types so `src/shared/` compiles without the DOM lib (ADR 0003) and
- * tree-shakes out of `build/Code.gs`.
+ * All-day events have no clock angle on the dial (`filterEventsForPeriod` drops them) and sit in a
+ * single `~32u` pill row above timed cards, outside progress math, collapsing to 1 pill + `"+N more"`
+ * past two events so they never starve timed cards. Pure arithmetic without host types so
+ * `src/shared/` compiles without the DOM lib (ADR 0003) and tree-shakes out of `build/Code.gs`.
  */
 import { SWATCH_RESERVE } from './card-swatch';
 import { combineTitleWithEmoji, getDayStart, parseEventTitle, roundCoord } from './clock-utils';
@@ -80,14 +74,28 @@ export interface AllDayBandPlan {
  */
 export function allDayEntries(events: readonly ClockEventInput[], now: Date): AllDayEntry[] {
   const dayStartMs = getDayStart(now).getTime();
-  const dayEndMs = dayStartMs + 86_400_000;
+  const dayEndMs = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    0,
+    0
+  ).getTime();
 
   return events
     .filter((event) => {
       if (!event.isAllDay) return false;
       const startMs = new Date(event.startDate).getTime();
       const endMs = new Date(event.endDate).getTime();
-      return Number.isFinite(startMs) && Number.isFinite(endMs) && startMs < dayEndMs && endMs > dayStartMs;
+      return (
+        Number.isFinite(startMs) &&
+        Number.isFinite(endMs) &&
+        endMs > startMs &&
+        startMs < dayEndMs &&
+        endMs > dayStartMs
+      );
     })
     .sort((a, b) => {
       const byStart = new Date(a.startDate).getTime() - new Date(b.startDate).getTime();
@@ -159,49 +167,38 @@ export function planAllDayBand(
   const bandHeight = roundCoord(pillHeight + stroke);
   const y = inset;
 
-  if (entries.length === 1) {
-    return {
-      pills: [
+  if (entries.length <= 2) {
+    const count = entries.length;
+    const pillWidth = Math.max(0, (usableWidth - gap * (count - 1)) / count);
+    const pills: AllDayPill[] = [];
+    for (let i = 0; i < count; i += 1) {
+      pills.push(
         buildPill(
-          entries[0],
-          { x: inset, y, width: usableWidth, height: pillHeight },
+          entries[i],
+          { x: inset + i * (pillWidth + gap), y, width: pillWidth, height: pillHeight },
           fontSize,
           padding.x
         )
-      ],
+      );
+    }
+    return {
+      pills,
       overflowCount: 0,
       overflowBadge: null,
       bandHeight
     };
   }
 
-  if (entries.length === 2) {
-    const pillWidth = Math.max(0, (usableWidth - gap) / 2);
-    return {
-      pills: [
-        buildPill(
-          entries[0],
-          { x: inset, y, width: pillWidth, height: pillHeight },
-          fontSize,
-          padding.x
-        ),
-        buildPill(
-          entries[1],
-          { x: inset + pillWidth + gap, y, width: pillWidth, height: pillHeight },
-          fontSize,
-          padding.x
-        )
-      ],
-      overflowCount: 0,
-      overflowBadge: null,
-      bandHeight
-    };
-  }
-
-  const overflowCount = entries.length - 1;
-  const badgeText = `+${overflowCount} more`;
-  const badgeWidth = Math.min(usableWidth, textWidth(badgeText, fontSize) + padding.x * 2);
+  let overflowCount = entries.length - 1;
+  let badgeText = `+${overflowCount} more`;
+  let badgeWidth = Math.min(usableWidth, textWidth(badgeText, fontSize) + padding.x * 2);
   const firstPillWidth = Math.max(0, usableWidth - gap - badgeWidth);
+
+  if (firstPillWidth <= 0) {
+    overflowCount = entries.length;
+    badgeText = `+${overflowCount} more`;
+    badgeWidth = Math.min(usableWidth, textWidth(badgeText, fontSize) + padding.x * 2);
+  }
 
   const pills =
     firstPillWidth > 0

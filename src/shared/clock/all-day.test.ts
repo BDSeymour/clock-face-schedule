@@ -68,7 +68,7 @@ describe('allDayEntries', () => {
     expect(allDayEntries([b, a, earlier], NOW).map((e) => e.id)).toEqual(['z', 'a', 'b']);
   });
 
-  it('drops events with invalid timestamps cleanly', () => {
+  it('drops events with invalid, zero-length, or inverted timestamps cleanly', () => {
     const bad: ClockEventInput = {
       id: 'bad',
       title: 'Broken',
@@ -77,7 +77,9 @@ describe('allDayEntries', () => {
       isAllDay: true,
       fallbackColor: '#3b82f6'
     };
-    expect(allDayEntries([bad], NOW)).toEqual([]);
+    const zeroLen = allDayEvent('zero', 'Zero', 0, 0);
+    const inverted = allDayEvent('inv', 'Inverted', 1, 0);
+    expect(allDayEntries([bad, zeroLen, inverted], NOW)).toEqual([]);
   });
 });
 
@@ -192,5 +194,19 @@ describe('planAllDayBand', () => {
     expect(pill.didOverflow).toBe(true);
     expect(pill.text.endsWith('...') || pill.text.endsWith('…')).toBe(true);
     expect(visualWidth(pill.text)).toBeLessThanOrEqual(budget);
+  });
+
+  it('counts all entries in overflow badge when an ultra-narrow width leaves no room for a pill', () => {
+    const entries = [
+      { id: '1', title: 'Spirit Day', color: '#A855F7' },
+      { id: '2', title: 'Book Fair', color: '#22C55E' },
+      { id: '3', title: 'Science', color: '#3B82F6' }
+    ];
+    const plan = planAllDayBand(entries, { width: 70 });
+
+    expect(plan.pills).toEqual([]);
+    expect(plan.overflowCount).toBe(3);
+    expect(plan.overflowBadge?.text).toBe('+3 more');
+    expect(plan.overflowBadge?.width).toBeLessThanOrEqual(70 - ALL_DAY_PILL_STROKE);
   });
 });
