@@ -95,6 +95,16 @@ const TITLE_MIN_SPAN_DEGREES = 20;
 const EMOJI_RADIUS_RATIO = 0.5;
 const EMOJI_FONT_SIZE_RATIO = 0.3;
 
+/**
+ * The deepest overlap cluster whose arcs still carry their title on the arc itself (#70).
+ *
+ * Past it a ring is a third of the band or less, and a title set into it is too small to read from
+ * across a room — so those arcs hand their title to a floating card or an agenda leader, and keep
+ * only their emoji, drawn at the ring's whole radial height (`deepClusterEmoji`). One constant, so
+ * the dial's cutoff and the specs that pin it cannot drift apart.
+ */
+export const MAX_ON_ARC_TITLE_DEPTH = 2;
+
 export const ARC_FILL_OPACITY = 0.85;
 
 /**
@@ -405,6 +415,13 @@ export interface EventArcParams {
    * default keeps a standalone caller — a spec, mostly — on the behaviour that shipped.
    */
   showDuration?: boolean;
+  /**
+   * The arc sits in a cluster deeper than `MAX_ON_ARC_TITLE_DEPTH` (#70), so its title is on a card
+   * or leader and its emoji alone is drawn on the arc, at the ring's full radial height including
+   * the border. Distinct from an ordinary overflowing arc, whose emoji travels inline with its
+   * floating label (#33) and is deliberately not drawn on the arc as well.
+   */
+  deepClusterEmoji?: boolean;
 }
 
 export function eventArc({
@@ -419,6 +436,7 @@ export function eventArc({
   bandThickness,
   nowAngle,
   showDuration = true,
+  deepClusterEmoji = false,
 }: EventArcParams): SVGGElement {
   const { id, cleanTitle, color, eventEmoji, startAngle, endAngle } = event;
   const displayTitle = combineTitleWithEmoji(cleanTitle, eventEmoji);
@@ -592,7 +610,10 @@ export function eventArc({
   // Drawing it alongside a floating label instead collides with it. Measured on the fixture's
   // conference event, the glyph landed at x∈[91,122] y∈[166,188] against a card whose last line
   // spanned x∈[-1,99] y∈[156,173] — overlapping text, for a cue the label already carries inline.
-  const showStandaloneGlyph = !forceHideTitle && !titleRendersOnArc;
+  //
+  // A deep-cluster arc is the exception (#70): its card carries the emoji too, but a ring that thin
+  // has no room for a title, and the glyph is what lets a viewer pick the arc out of the stack.
+  const showStandaloneGlyph = (!forceHideTitle || deepClusterEmoji) && !titleRendersOnArc;
 
   if (eventEmoji && showStandaloneGlyph && arcSpan >= EMOJI_MIN_SPAN_DEGREES) {
     const position = polarToCartesian(
@@ -613,7 +634,7 @@ export function eventArc({
           y: position.y,
           "text-anchor": "middle",
           "dominant-baseline": "central",
-          "font-size": roundCoord(arcHeight * EMOJI_FONT_SIZE_RATIO),
+          "font-size": roundCoord(deepClusterEmoji ? arcHeight : arcHeight * EMOJI_FONT_SIZE_RATIO),
           transform: `rotate(${roundCoord(rotation)}, ${position.x}, ${position.y})`,
         },
         [eventEmoji]

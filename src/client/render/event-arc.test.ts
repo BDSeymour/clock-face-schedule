@@ -19,6 +19,7 @@ import { ARC_BAND_RATIO, RING_GAP_MIN, RING_GAP_RATIO } from "./analog-clock";
 import {
   ARC_FILL_OPACITY,
   BAND_BACKGROUND,
+  MAX_ON_ARC_TITLE_DEPTH,
   arcEdgeStrokeWidth,
   arcFillColor,
   arcOutlineColor,
@@ -293,6 +294,39 @@ describe("eventArc", () => {
 
       expect(group.querySelector('[data-testid="event-title-e1"]')).toBeNull();
       expect(group.querySelector('[data-testid="event-emoji-e1"]')).not.toBeNull();
+    });
+
+    it("draws the standalone emoji at full ring radial height when deepClusterEmoji is true (#70)", () => {
+      expect(MAX_ON_ARC_TITLE_DEPTH).toBe(2);
+
+      // A 4-deep ring (~15.56u) whose title is suppressed for stack depth rather than overflow:
+      // no curved title renders, and the standalone glyph fills the whole ring including its border.
+      const ringInner = 276.44;
+      const ringOuter = 292;
+      const ringHeight = ringOuter - ringInner;
+
+      for (const state of [
+        { label: "live", overrides: {} },
+        { label: "draining", overrides: { nowAngle: 30 } },
+        { label: "elapsed", overrides: { isElapsed: true } },
+      ]) {
+        const group = eventArc({
+          event: makeEvent({ eventEmoji: "🎮" }),
+          cx: CX,
+          cy: CY,
+          innerRadius: ringInner,
+          outerRadius: ringOuter,
+          forceHideTitle: true,
+          deepClusterEmoji: true,
+          bandThickness: OUTER - INNER,
+          ...state.overrides,
+        });
+
+        expect(group.querySelector('[data-testid="event-title-e1"]'), state.label).toBeNull();
+        const emoji = group.querySelector('[data-testid="event-emoji-e1"]');
+        expect(emoji, state.label).not.toBeNull();
+        expect(Number(emoji!.getAttribute("font-size")), state.label).toBeCloseTo(ringHeight, 2);
+      }
     });
   });
 

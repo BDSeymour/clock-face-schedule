@@ -34,7 +34,7 @@ import {
 import { svg } from "../svg";
 import type { AgendaCardAnchor } from "./agenda-panel";
 import { clockFace } from "./clock-face";
-import { arcEdgeStrokeWidth, eventArc } from "./event-arc";
+import { MAX_ON_ARC_TITLE_DEPTH, arcEdgeStrokeWidth, eventArc } from "./event-arc";
 import { cardStrokeWidth } from "./event-card";
 import {
   type FloatingLabelParams,
@@ -545,10 +545,16 @@ export function analogClock({
         edgeStrokeWidth: arcEdgeStrokeWidth(ringOuterRadius - ringInnerRadius, arcThickness),
       });
       const fullDurationDegrees = event.durationMinutes * (360 / scale.periodMinutes);
+      // A cluster deeper than `MAX_ON_ARC_TITLE_DEPTH` never carries its title on the arc, fit or no
+      // fit (#70): the title goes to a card or an agenda leader like any overflowing one, and the
+      // arc keeps its emoji at full ring height. Read off the cluster, not the capped `depth`, so a
+      // cluster deeper than `maxRings` — whose extra members share the innermost ring — is caught too.
+      const isDeepCluster = assigned.clusterDepth > MAX_ON_ARC_TITLE_DEPTH;
       const isOverflow =
-        layout.fit.didOverflow &&
-        (arcSpan >= EMOJI_MIN_SPAN_DEGREES ||
-          (fullDurationDegrees > 0 && fullDurationDegrees < EMOJI_MIN_SPAN_DEGREES));
+        isDeepCluster ||
+        (layout.fit.didOverflow &&
+          (arcSpan >= EMOJI_MIN_SPAN_DEGREES ||
+            (fullDurationDegrees > 0 && fullDurationDegrees < EMOJI_MIN_SPAN_DEGREES)));
 
       arcsLayer.append(
         eventArc({
@@ -563,6 +569,7 @@ export function analogClock({
           bandThickness: arcThickness,
           nowAngle,
           showDuration: showDurations,
+          deepClusterEmoji: isDeepCluster,
         })
       );
 
