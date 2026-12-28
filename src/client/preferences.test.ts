@@ -709,6 +709,177 @@ describe("the store, with a write that never settles", () => {
     expect(sent).toEqual(["showSeconds=0", "timerMuted=1"]);
     expect(clock.armed()).toBe(0);
   });
+
+  it("starts with zero abandoned writes and no timestamp", () => {
+    const { save, reset } = controllableSave();
+    const store = preferenceStore({ wire: "", save, reset });
+
+    expect(store.abandonedWriteCount()).toBe(0);
+    expect(store.lastAbandonedWriteAt()).toBeNull();
+  });
+
+  it("increments abandonedWriteCount, records lastAbandonedWriteAt, and notifies onWriteAbandoned when set() times out", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { save, reset } = controllableSave();
+    const clock = controllableClock();
+    const abandonedCounts: number[] = [];
+    const store = preferenceStore({
+      wire: "",
+      save,
+      reset,
+      schedule: clock.schedule,
+      onWriteAbandoned: (count) => {
+        abandonedCounts.push(count);
+        expect(store.abandonedWriteCount()).toBe(count);
+        expect(store.lastAbandonedWriteAt()).toBeInstanceOf(Date);
+      }
+    });
+
+    const beforeFirst = Date.now();
+    store.set({ showSeconds: false });
+    await clock.elapse();
+    const afterFirst = Date.now();
+
+    expect(store.abandonedWriteCount()).toBe(1);
+    const firstAt = store.lastAbandonedWriteAt();
+    expect(firstAt).not.toBeNull();
+    expect(firstAt!.getTime()).toBeGreaterThanOrEqual(beforeFirst);
+    expect(firstAt!.getTime()).toBeLessThanOrEqual(afterFirst);
+
+    // Defensive copy: mutating the returned Date must not alter what the store reports.
+    const originalTime = firstAt!.getTime();
+    firstAt!.setFullYear(2000);
+    expect(store.lastAbandonedWriteAt()!.getTime()).toBe(originalTime);
+
+    store.set({ timerMuted: true });
+    await clock.elapse();
+
+    expect(store.abandonedWriteCount()).toBe(2);
+    expect(abandonedCounts).toEqual([1, 2]);
+    expect(store.lastAbandonedWriteAt()!.getTime()).toBeGreaterThanOrEqual(originalTime);
+    warned.mockRestore();
+  });
+
+  it("tracks abandonment and notifies onWriteAbandoned when reset() times out", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { save, reset } = controllableSave();
+    const clock = controllableClock();
+    const abandonedCounts: number[] = [];
+    const store = preferenceStore({
+      wire: "showSeconds=0",
+      save,
+      reset,
+      schedule: clock.schedule,
+      onWriteAbandoned: (count) => abandonedCounts.push(count)
+    });
+
+    const before = Date.now();
+    store.reset(["showSeconds"]);
+    await clock.elapse();
+    const after = Date.now();
+
+    expect(store.abandonedWriteCount()).toBe(1);
+    expect(abandonedCounts).toEqual([1]);
+    const recorded = store.lastAbandonedWriteAt();
+    expect(recorded).not.toBeNull();
+    expect(recorded!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(recorded!.getTime()).toBeLessThanOrEqual(after);
+    warned.mockRestore();
+  });
+
+  it("does not double-count or notify again if an abandoned write settles late", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { save, reset, settle, fail } = controllableSave();
+    const clock = controllableClock();
+    const onWriteAbandoned = vi.fn();
+    const store = preferenceStore({
+      wire: "",
+      save,
+      reset,
+      schedule: clock.schedule,
+      onWriteAbandoned
+    });
+
+    store.set({ showSeconds: false });
+    await clock.elapse();
+    await settle();
+
+    store.reset(["showSeconds"]);
+    await clock.elapse();
+    await fail();
+
+    expect(store.abandonedWriteCount()).toBe(2);
+    expect(onWriteAbandoned).toHaveBeenCalledTimes(2);
+    expect(onWriteAbandoned).toHaveBeenNthCalledWith(1, 1);
+    expect(onWriteAbandoned).toHaveBeenNthCalledWith(2, 2);
+    warned.mockRestore();
+  });
+
+  it("does not increment or fire onWriteAbandoned on settled, rejected, or throwing writes", async () => {
+    const { save, reset, settle, fail } = controllableSave();
+    const clock = controllableClock();
+    const onWriteAbandoned = vi.fn();
+    const store = preferenceStore({
+      wire: "",
+      save,
+      reset,
+      schedule: clock.schedule,
+      onWriteAbandoned
+    });
+
+    store.set({ showSeconds: false });
+    await settle();
+    store.set({ timerMuted: true });
+    await fail();
+    store.reset(["showSeconds"]);
+    await settle(DEPLOYMENT_WIRE);
+    store.reset(["timerMuted"]);
+    await fail();
+
+    const throwingStore = preferenceStore({
+      wire: "",
+      save: () => {
+        throw new Error("bridge missing");
+      },
+      reset: () => {
+        throw new Error("bridge missing");
+      },
+      schedule: clock.schedule,
+      onWriteAbandoned
+    });
+    throwingStore.set({ showSeconds: false });
+    throwingStore.reset(["showSeconds"]);
+    await flush();
+
+    expect(store.abandonedWriteCount()).toBe(0);
+    expect(store.lastAbandonedWriteAt()).toBeNull();
+    expect(throwingStore.abandonedWriteCount()).toBe(0);
+    expect(throwingStore.lastAbandonedWriteAt()).toBeNull();
+    expect(onWriteAbandoned).not.toHaveBeenCalled();
+  });
+
+  it("still drains queued writes if onWriteAbandoned throws", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { sent, save, reset } = controllableSave();
+    const clock = controllableClock();
+    const store = preferenceStore({
+      wire: "",
+      save,
+      reset,
+      schedule: clock.schedule,
+      onWriteAbandoned: () => {
+        throw new Error("ui error");
+      }
+    });
+
+    store.set({ showSeconds: false });
+    store.set({ timerMuted: true });
+    await clock.elapse();
+
+    expect(store.abandonedWriteCount()).toBe(1);
+    expect(sent).toEqual(["showSeconds=0", "timerMuted=1"]);
+    warned.mockRestore();
+  });
 });
 
 /**
