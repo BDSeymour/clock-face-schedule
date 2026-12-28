@@ -15,9 +15,14 @@ import { describe, expect, it } from "vitest";
 import styles from "../../../static/Styles.html?raw";
 import {
   type ClockEventInput,
+  ALL_DAY_FONT_SIZE,
+  ALL_DAY_PILL_HEIGHT,
+  ALL_DAY_PILL_PADDING,
+  ALL_DAY_PILL_STROKE,
   DURATION_MIN_FONT_SIZE,
   LABEL_MARGIN_KNEE_UNITS,
   PANEL_CARD_FONT_SIZE,
+  PANEL_CARD_GAP,
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
   PANEL_NARROW_WIDTH_UNITS,
@@ -523,5 +528,111 @@ describe("agendaPanel", () => {
       Number(base?.getAttribute("x")) + SWATCH_WIDTH + SWATCH_GAP,
       4
     );
+  });
+
+  describe("all-day top band (#170)", () => {
+    function allDay(id: string, title: string, dayOffset = 0): ClockEventInput {
+      const start = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + dayOffset, 0, 0, 0);
+      const end = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + dayOffset + 1, 0, 0, 0);
+      return {
+        id,
+        title,
+        startDate: start.toISOString(),
+        endDate: end.toISOString(),
+        isAllDay: true,
+        fallbackColor: "#3b82f6",
+      };
+    }
+
+    it("keeps ALL_DAY_PILL_PADDING and ALL_DAY_PILL_STROKE synced with event-card", () => {
+      expect(ALL_DAY_PILL_PADDING).toEqual({ x: RECT_PADDING_X, y: RECT_PADDING_Y });
+      expect(ALL_DAY_PILL_STROKE).toBe(cardStrokeWidth(ALL_DAY_FONT_SIZE));
+    });
+
+    it("renders zero all-day nodes and starts timed cards at the top when no all-day event is active", () => {
+      const panel = agendaPanel({
+        events: [allDay("tomorrow", "🟣 Tomorrow", 1), event("timed", "Assembly", 0, 30)],
+        time: NOW,
+      });
+
+      const allDayLayer = panel.element.querySelector('[data-testid="agenda-allday-layer"]');
+      expect(allDayLayer).not.toBeNull();
+      expect(allDayLayer?.children).toHaveLength(0);
+      expect(rect(panel.element, "timed").y).toBe(PANEL_CARD_STROKE / 2);
+    });
+
+    it("renders the all-day layer above the timed cards layer and shifts timed cards & cardAnchors cleanly", () => {
+      const panel = agendaPanel({
+        events: [
+          allDay("allday-1", "🟣 🏫 Spirit Day"),
+          event("first", "Assembly", 0, 30),
+          event("second", "Lunch", 35, 85),
+        ],
+        time: NOW,
+        mode: "wide",
+      });
+
+      const children = Array.from(panel.element.children);
+      expect(children.map((c) => c.getAttribute("data-testid"))).toEqual([
+        "agenda-allday-layer",
+        "agenda-cards-layer",
+      ]);
+
+      const pillRect = panel.element.querySelector('[data-testid="agenda-allday-rect-allday-1"]');
+      const pillBorder = panel.element.querySelector('[data-testid="agenda-allday-border-allday-1"]');
+      const pillText = panel.element.querySelector('[data-testid="agenda-allday-text-allday-1-0"]');
+      expect(pillRect?.getAttribute("fill")).toBe(BAND_BACKGROUND);
+      expect(pillBorder?.getAttribute("stroke")).toBe(arcOutlineColor("#A855F7"));
+      expect(pillBorder?.getAttribute("stroke-width")).toBe(String(cardStrokeWidth(ALL_DAY_FONT_SIZE)));
+      expect(pillText?.textContent).toBe("🏫 Spirit Day");
+
+      const expectedTopOffset = roundCoord(ALL_DAY_PILL_HEIGHT + ALL_DAY_PILL_STROKE + PANEL_CARD_GAP);
+      const expectedFirstY = roundCoord(PANEL_CARD_STROKE / 2 + expectedTopOffset);
+      expect(rect(panel.element, "first").y).toBe(expectedFirstY);
+      expect(panel.cardAnchors().get("first")?.y).toBe(expectedFirstY);
+      expect(panel.namedIds()).toEqual(new Set(["first", "second"]));
+
+      // Every shifted timed card + border remains inside the 600u column.
+      const events = [
+        allDay("allday-1", "🟣 🏫 Spirit Day"),
+        ...Array.from({ length: 8 }, (_unused, index) =>
+          event(`e${index}`, `Parent Teacher Conference Planning Committee ${index}`, index * 60, index * 60 + 45)
+        ),
+      ];
+      const fullPanel = agendaPanel({ events, time: NOW, mode: "narrow" });
+      const half = cardStrokeWidth(PANEL_CARD_FONT_SIZE) / 2;
+      for (const id of cardIds(fullPanel.element)) {
+        const box = rect(fullPanel.element, id);
+        expect(box.y - half).toBeGreaterThanOrEqual(expectedTopOffset);
+        expect(box.y + box.height + half).toBeLessThanOrEqual(PANEL_VIEWBOX_HEIGHT);
+      }
+    });
+
+    it("renders calm neutral +N more overflow badge when > 2 all-day events are active and repaints at midnight", () => {
+      const panel = agendaPanel({
+        events: [
+          allDay("a1", "🟣 🏫 Spirit Day"),
+          allDay("a2", "🟢 📚 Book Fair"),
+          allDay("a3", "🔵 🧪 Science Assembly"),
+          event("timed", "Assembly", 0, 24 * 60),
+        ],
+        time: NOW,
+      });
+
+      const badge = panel.element.querySelector('[data-testid="agenda-allday-overflow"]');
+      const badgeText = panel.element.querySelector('[data-testid="agenda-allday-overflow-text"]');
+      expect(badge).not.toBeNull();
+      expect(badge?.getAttribute("fill")).toBe("var(--card)");
+      expect(badge?.getAttribute("stroke")).toBe("var(--border)");
+      expect(badge?.getAttribute("stroke-width")).toBe(String(ALL_DAY_PILL_STROKE));
+      expect(badgeText?.textContent).toBe("+2 more");
+
+      // Crossing into tomorrow drops today's all-day events and shifts timed cards back to top.
+      const tomorrow = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + 1, 0, 0, 1);
+      panel.setTime(tomorrow);
+      expect(panel.element.querySelector('[data-testid="agenda-allday-overflow"]')).toBeNull();
+      expect(rect(panel.element, "timed").y).toBe(PANEL_CARD_STROKE / 2);
+      expect(panel.cardAnchors().get("timed")?.y).toBe(PANEL_CARD_STROKE / 2);
+    });
   });
 });

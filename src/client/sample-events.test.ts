@@ -5,6 +5,7 @@ import {
   type DialScale,
   ONE_HOUR_SCALE,
   TWELVE_HOUR_SCALE,
+  allDayEntries,
   angleForTime,
   assignRings,
   computeDrainFraction,
@@ -28,6 +29,7 @@ import {
   fixtureCopyIndices,
   oneHourSampleEvents,
   recurringSampleEvents,
+  sampleAllDayEvents,
   sampleEvents,
 } from "./sample-events";
 
@@ -203,7 +205,11 @@ describe("recurringSampleEvents", () => {
     const view = windowAtPhase(400);
     const events = recurringSampleEvents(TWELVE_HOUR_FIXTURE, ANCHOR, view);
     const copy = (suffix: string) =>
-      events.filter((event) => (suffix === "" ? !event.id.includes("@") : event.id.endsWith(suffix)));
+      events.filter(
+        (event) =>
+          !event.isAllDay &&
+          (suffix === "" ? !event.id.includes("@") : event.id.endsWith(suffix))
+      );
 
     const lastEndOfFirst = Math.max(...copy("").map((event) => offsetMinutes(event.endDate)));
     const firstStartOfNext = Math.min(...copy("@1").map((event) => offsetMinutes(event.startDate)));
@@ -347,7 +353,7 @@ describe("recurringSampleEvents", () => {
   it("repeats a copy's own offsets exactly one period later", () => {
     const base = sampleEvents(ANCHOR);
     const next = recurringSampleEvents(TWELVE_HOUR_FIXTURE, ANCHOR, windowAtPhase(FIXTURE_PERIOD_MINUTES)).filter(
-      (event) => event.id.endsWith("@1")
+      (event) => !event.isAllDay && event.id.endsWith("@1")
     );
 
     expect(next).toHaveLength(base.length);
@@ -440,8 +446,10 @@ describe("the 1-hour fixture, recurring", () => {
   it("abuts consecutive copies exactly — no gap, and no overlap", () => {
     const drawn = events(40);
     const copy = (suffix: string) =>
-      drawn.filter((event) =>
-        suffix === "" ? !event.id.includes("@") : event.id.endsWith(suffix)
+      drawn.filter(
+        (event) =>
+          !event.isAllDay &&
+          (suffix === "" ? !event.id.includes("@") : event.id.endsWith(suffix))
       );
 
     expect(copy("").length).toBeGreaterThan(0);
@@ -549,5 +557,35 @@ describe("the 1-hour fixture, recurring", () => {
     expect(fixtureCopyIndices(ONE_HOUR_FIXTURE, ANCHOR, view(20))).toEqual(
       fixtureCopyIndices(ONE_HOUR_FIXTURE, ANCHOR, view(40))
     );
+  });
+});
+
+describe("all-day fixture stress case (#170)", () => {
+  it("emits exactly one un-tiled all-day event covering now at every hour on both scales (#170)", () => {
+    for (let hour = 0; hour < 24; hour += 1) {
+      const now = new Date(2026, 7, 18, hour, 30, 0);
+      const anchor12 = new Date(now.getTime() - TWELVE_HOUR_SCALE.lookbehindMinutes * MINUTE_MS);
+      const anchor1 = new Date(now.getTime() - ONE_HOUR_SCALE.lookbehindMinutes * MINUTE_MS);
+      const view12 = dialWindow(now, TWELVE_HOUR_SCALE);
+      const view1 = dialWindow(now, ONE_HOUR_SCALE);
+
+      const events12 = recurringSampleEvents(TWELVE_HOUR_FIXTURE, anchor12, view12);
+      const events1 = recurringSampleEvents(ONE_HOUR_FIXTURE, anchor1, view1);
+
+      expect(events12.filter((event) => event.isAllDay).map((event) => event.id)).toEqual(["allday-1"]);
+      expect(events1.filter((event) => event.isAllDay).map((event) => event.id)).toEqual(["allday-1"]);
+      expect(allDayEntries(events12, now)).toEqual([
+        { id: "allday-1", title: "🏫 Spirit Day", color: "#A855F7" },
+      ]);
+      expect(allDayEntries(events1, now)).toEqual([
+        { id: "allday-1", title: "🏫 Spirit Day", color: "#A855F7" },
+      ]);
+    }
+
+    // Never duplicated across multi-copy seams and never leaks into dial arcs.
+    const seamView = windowAtPhase(400);
+    const seamEvents = recurringSampleEvents(TWELVE_HOUR_FIXTURE, ANCHOR, seamView);
+    expect(seamEvents.filter((event) => event.isAllDay)).toHaveLength(1);
+    expect(filterEventsForPeriod(sampleAllDayEvents(seamView.windowStart), seamView.windowStart, seamView.windowEnd)).toEqual([]);
   });
 });

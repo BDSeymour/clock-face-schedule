@@ -309,16 +309,46 @@ export function fixtureCopyIndices(
  * Copy 0 keeps its bare ids, because they reach the DOM as `data-testid="event-arc-<id>"` and are
  * what every existing reference to the fixture names.
  */
+/**
+ * Un-tiled all-day fixture event for the agenda panel's top band (#170).
+ *
+ * Kept outside `sampleEvents` (which drives timed dial recurrence spans and README's arc-count /
+ * span guards) and emitted once per view in `recurringSampleEvents` so tiling timed copies across
+ * seams never duplicates all-day events. Anchoring to `dayStart(shiftedAnchor)` over a 48h span
+ * keeps the all-day event active across the entire calendar day of `now` without depending on
+ * sub-second `now()` jitter during load (#152).
+ */
+export function sampleAllDayEvents(anchor: Date, copySuffix = ""): ClockEventInput[] {
+  const dayStart = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate(), 0, 0, 0, 0);
+  const startDate = dayStart.toISOString();
+  const endDate = new Date(dayStart.getTime() + 48 * 60 * 60_000).toISOString();
+  return [
+    {
+      id: copySuffix ? `allday-1@${copySuffix}` : "allday-1",
+      title: "🟣 🏫 Spirit Day",
+      startDate,
+      endDate,
+      isAllDay: true,
+      fallbackColor: "#3b82f6",
+    },
+  ];
+}
+
 export function recurringSampleEvents(
   fixture: DemoFixture,
   anchor: Date,
   view: { windowStart: Date; windowEnd: Date }
 ): ClockEventInput[] {
-  return fixtureCopyIndices(fixture, anchor, view).flatMap((index) => {
+  const indices = fixtureCopyIndices(fixture, anchor, view);
+  const tiled = indices.flatMap((index) => {
     const shifted = new Date(anchor.getTime() + index * fixture.periodMinutes * 60_000);
     return fixture.events(shifted).map((event) =>
       index === 0 ? event : { ...event, id: `${event.id}@${index}` }
     );
   });
+  const firstIndex = indices[0] ?? 0;
+  const firstShifted = new Date(anchor.getTime() + firstIndex * fixture.periodMinutes * 60_000);
+  const copySuffix = firstIndex === 0 ? "" : String(firstIndex);
+  return [...sampleAllDayEvents(firstShifted, copySuffix), ...tiled];
 }
 
