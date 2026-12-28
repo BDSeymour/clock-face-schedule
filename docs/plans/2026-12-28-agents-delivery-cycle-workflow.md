@@ -1,6 +1,6 @@
 # Plan: migrate `.claude/` to `.agents/` and formalize the `delivery-cycle` skill
 
-**Status:** done
+**Status:** done — shipped in #242
 **Issue:** none — owner-requested formalization of the proven semi-autonomous delivery cycle and migration from `.claude/` to `.agents/`
 **Docs:** `AGENTS.md`, `CLAUDE.md`, `.agents/README.md`, `.agents/skills/delivery-cycle/SKILL.md`, `.agents/legacy/README.md`
 
