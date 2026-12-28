@@ -144,3 +144,102 @@ describe("the agenda mode switch", () => {
     expect(agendaInputs[0].name).not.toBe(inputs[0].name);
   });
 });
+
+describe("the timer button / bidirectional view-toggle pill (#47, #48)", () => {
+  beforeEach(() => {
+    document.body.textContent = "";
+  });
+
+  it("omits the timer button when onTimerClick is omitted (backwards compatibility)", () => {
+    const { bar } = build();
+
+    expect(bar.element.querySelector('[data-testid="timer-bar-button"]')).toBeNull();
+    // Safe no-ops when timer control is not mounted.
+    bar.setTimerPopoverOpen(true);
+    bar.setTimerState({ active: true, remainingText: "05:00", view: "timer" });
+  });
+
+  it("renders the idle touch button with dialog semantics and tracks popover open state", () => {
+    const onTimerClick = vi.fn();
+    const bar = teacherBar({
+      scale: "12h",
+      onScaleChange: vi.fn(),
+      onTimerClick
+    });
+    document.body.append(bar.element);
+
+    const btn = bar.element.querySelector('[data-testid="timer-bar-button"]');
+    if (!(btn instanceof HTMLButtonElement)) throw new Error("missing timer bar button");
+
+    expect(btn.classList.contains("timer-bar-button")).toBe(true);
+    expect(btn.textContent).toBe("⏱ Timer");
+    expect(btn.dataset["timerState"]).toBe("idle");
+    expect(btn.dataset["timerView"]).toBeUndefined();
+    expect(btn.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    expect(btn.hasAttribute("aria-pressed")).toBe(false);
+
+    bar.setTimerPopoverOpen(true);
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+
+    bar.setTimerPopoverOpen(false);
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+
+    btn.click();
+    expect(onTimerClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("transitions to a live Skylight bidirectional view-toggle pill when active and back to idle", () => {
+    const onTimerClick = vi.fn();
+    const bar = teacherBar({
+      scale: "12h",
+      onScaleChange: vi.fn(),
+      onTimerClick
+    });
+    document.body.append(bar.element);
+
+    const btn = bar.element.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+
+    bar.setTimerState({ active: true, remainingText: "04:32", view: "clock" });
+    expect(btn.textContent).toBe("⏱ 04:32");
+    expect(btn.dataset["timerState"]).toBe("running");
+    expect(btn.dataset["timerView"]).toBe("clock");
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.getAttribute("aria-label")).toBe("Show timer view (04:32 remaining)");
+    expect(btn.hasAttribute("aria-haspopup")).toBe(false);
+    expect(btn.hasAttribute("aria-expanded")).toBe(false);
+
+    bar.setTimerState({ active: true, remainingText: "04:32", view: "timer" });
+    expect(btn.dataset["timerState"]).toBe("running");
+    expect(btn.dataset["timerView"]).toBe("timer");
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.getAttribute("aria-label")).toBe("Return to clock schedule (04:32 remaining)");
+
+    bar.setTimerState({ active: true, remainingText: ":49", view: "clock", paused: true });
+    expect(btn.textContent).toBe("⏱ :49");
+    expect(btn.dataset["timerState"]).toBe("paused");
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.getAttribute("aria-label")).toBe("Show timer view (:49 remaining, paused)");
+
+    bar.setTimerState({ active: true, remainingText: "00:00", view: "clock", expired: true });
+    expect(btn.textContent).toBe("⏱ 00:00");
+    expect(btn.dataset["timerState"]).toBe("expired");
+    expect(btn.getAttribute("aria-label")).toBe("Timer finished — show timer view");
+
+    bar.setTimerState({ active: true, remainingText: "00:00", view: "timer", expired: true });
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.getAttribute("aria-label")).toBe("Timer finished — return to clock schedule");
+
+    btn.click();
+    expect(onTimerClick).toHaveBeenCalledTimes(1);
+
+    bar.setTimerState({ active: false });
+    expect(btn.textContent).toBe("⏱ Timer");
+    expect(btn.dataset["timerState"]).toBe("idle");
+    expect(btn.dataset["timerView"]).toBeUndefined();
+    expect(btn.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    expect(btn.hasAttribute("aria-pressed")).toBe(false);
+    expect(btn.hasAttribute("aria-label")).toBe(false);
+  });
+});
