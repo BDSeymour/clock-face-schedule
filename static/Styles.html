@@ -324,6 +324,10 @@
     align-items: stretch;
   }
 
+  #board[data-agenda-side="left"] {
+    flex-direction: row-reverse;
+  }
+
   /*
    * The remainder after the panel. The drawing inside it fits the shorter axis, so height binds on
    * anything wider than it is tall (every 16:9 and 16:10 board) and width binds on a portrait or

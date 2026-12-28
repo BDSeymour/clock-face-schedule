@@ -6,13 +6,20 @@
  * emoji font and a working bridge, and that check has to happen on the device.
  */
 import {
+  type AgendaSide,
   type ClockEventInput,
   type DialScaleId,
   type PanelModeConfig,
+  type ResolvedAgendaSide,
   type TimeFormat,
+  agendaUpcomingMidpointAngles,
+  chooseAgendaSide,
   createTimeSource,
   describeClockPin,
   describePinnedInstant,
+  dialOrigin,
+  dialScale,
+  dialWindow,
   getFetchWindow,
   LABEL_MARGIN_KNEE_UNITS,
   PANEL_RESERVE_UNITS,
@@ -21,6 +28,7 @@ import {
   labelMarginUnits,
   noticeFreeDialBox,
   panelAllowed,
+  panelNamedKey,
 } from "../shared/clock";
 import {
   PREFERENCES,
@@ -229,6 +237,14 @@ function chosenTimeFormat(mount: Element | null, stored: TimeFormat): TimeFormat
   return resolveOverride(PREFERENCES.timeFormat, [templated, query], stored);
 }
 
+/** Resolves `agendaSide` (#172) with the same four-layer precedence as `chosenTimeFormat`. */
+function chosenAgendaSide(mount: Element | null, stored: AgendaSide): AgendaSide {
+  const templated = mount instanceof HTMLElement ? mount.dataset["agendaSide"] : undefined;
+  const query = new URLSearchParams(window.location.search).get("agendaSide");
+
+  return resolveOverride(PREFERENCES.agendaSide, [templated, query], stored);
+}
+
 /**
  * Which of #138's two label placements to draw — the two side sectors by default, or the legacy
  * ring when `?labels=ring` asks for it as a comparison or fallback.
@@ -385,7 +401,8 @@ function trackBoardLayout(
   panelHost: Element | null,
   statusLine: Element | null,
   clock: AnalogClockHandle,
-  panel: AgendaPanelHandle | null
+  panel: AgendaPanelHandle | null,
+  onLayoutChange?: () => void
 ): void {
   const apply = (): void => {
     const layout = resolvePanelLayout(board, panelHost, statusLine);
@@ -401,6 +418,7 @@ function trackBoardLayout(
     clock.setLabelMargin(
       measureLabelMargin(mount, board, statusLine, layout ? layout.widthUnits : null)
     );
+    onLayoutChange?.();
   };
 
   apply();
@@ -449,6 +467,10 @@ function startDisplay(): void {
    */
   const showDurations = chosenDurations(mount, preferences);
   const timeFormat = chosenTimeFormat(mount, preferences.get().timeFormat);
+  const agendaSidePreference = chosenAgendaSide(mount, preferences.get().agendaSide);
+  let currentAgendaSide: ResolvedAgendaSide =
+    agendaSidePreference === "left" ? "left" : "right";
+  let currentEvents: ClockEventInput[] = [];
 
   /**
    * One read for the whole of the load, so everything the first frame is built from agrees about
@@ -462,6 +484,9 @@ function startDisplay(): void {
    * be reproducible.
    */
   const loadedAt = now();
+  let lastTickAt = loadedAt;
+  let lastAgendaMinute = Math.floor(loadedAt.getTime() / 60_000);
+  let lastAgendaNamesKey = "";
 
   /**
    * The agenda column beside the dial (#39). Declared before the dial because the dial reads it, and
@@ -509,8 +534,43 @@ function startDisplay(): void {
     : null;
   if (panel && panelHost) panelHost.append(panel.element);
 
+  function updateAgendaSide(at: Date): void {
+    const scale = dialScale(currentScale);
+    const periodStart = dialOrigin(at, scale);
+    const { windowStart, windowEnd } = dialWindow(at, scale);
+    const upcomingAngles = agendaUpcomingMidpointAngles(
+      currentEvents,
+      at,
+      panel?.namedIds() ?? new Set<string>(),
+      periodStart,
+      scale.periodMinutes,
+      windowStart,
+      windowEnd
+    );
+    const nextSide = chooseAgendaSide({
+      preference: agendaSidePreference,
+      currentSide: currentAgendaSide,
+      upcomingAngles
+    });
+    currentAgendaSide = nextSide;
+    if (board instanceof HTMLElement && board.dataset["agendaSide"] !== nextSide) {
+      board.dataset["agendaSide"] = nextSide;
+    }
+  }
+
+  function applyEvents(events: ClockEventInput[], at: Date): void {
+    currentEvents = events;
+    // Panel first, for the reason the tick is: the dial's suppression pass reads the column (#172).
+    panel?.setEvents(events);
+    clock.setEvents(events);
+    lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
+    updateAgendaSide(at);
+  }
+
   // After the append, so the box being measured is the one the drawing is laid out in.
-  trackBoardLayout(board ?? mount, mount, panelHost, statusLine, clock, panel);
+  trackBoardLayout(board ?? mount, mount, panelHost, statusLine, clock, panel, () => {
+    updateAgendaSide(lastTickAt);
+  });
 
   // Hands before data. A google.script.run round trip runs 0.5–2s and the server cache does not
   // help a cold start, so the wall shows a working clock rather than an empty panel.
@@ -527,8 +587,16 @@ function startDisplay(): void {
   // so the symptom is a single stale frame rather than a stuck one, which is worse to find.
   window.setInterval(() => {
     const at = now();
+    lastTickAt = at;
     panel?.setTime(at);
     clock.setTime(at);
+    const minuteNow = Math.floor(at.getTime() / 60_000);
+    const namesNow = panel ? panelNamedKey(panel.namedIds()) : "";
+    if (minuteNow !== lastAgendaMinute || namesNow !== lastAgendaNamesKey) {
+      lastAgendaMinute = minuteNow;
+      lastAgendaNamesKey = namesNow;
+      updateAgendaSide(at);
+    }
   }, TICK_INTERVAL_MS);
 
   /**
@@ -578,11 +646,7 @@ function startDisplay(): void {
       pin: clockPin,
       loadedAt,
       now,
-      // Panel first, for the reason the tick is: the dial's suppression pass reads the column.
-      setEvents: (events) => {
-        panel?.setEvents(events);
-        clock.setEvents(events);
-      }
+      setEvents: (events) => applyEvents(events, lastTickAt)
     });
     refreshFixture();
   }
@@ -594,6 +658,7 @@ function startDisplay(): void {
   function drawScale(next: DialScaleId): void {
     clock.setScale(next);
     if (showingFixture) seatFixture(next);
+    else updateAgendaSide(lastTickAt);
   }
 
   /** The fade, and the clearing of it on every path out — `scale-swap.ts` owns both. */
@@ -644,15 +709,11 @@ function startDisplay(): void {
   async function refresh(): Promise<void> {
     try {
       const events = await fetchWindow();
-      // The same set both drawings, so a card and an arc can never name different events. The dial
-      // narrows it to the rolling window itself; the panel keeps the whole fetch, which is what #37
-      // widened the request for.
-      //
-      // Panel first, for the reason the tick is: the dial's suppression pass reads the column, so a
-      // dial rebuilt before it would drop labels against the *previous* fetch's card set (#172).
-      panel?.setEvents(events);
-      clock.setEvents(events);
-      status = nextStatus(status, { ok: true, at: now() });
+      const at = now();
+      lastTickAt = at;
+      lastAgendaMinute = Math.floor(at.getTime() / 60_000);
+      applyEvents(events, at);
+      status = nextStatus(status, { ok: true, at });
     } catch (error) {
       // Deliberately does not touch the dial: whatever it is showing stays up, marked old.
       status = nextStatus(status, { ok: false, reason: (error as Error).message });
@@ -723,6 +784,7 @@ async function checkPreferences(list: Element): Promise<void> {
   }
   addRow(list, "preferences", wire === "" ? "none stored — using defaults" : wire, "ok");
   addRow(list, "time format", chosenTimeFormat(dial, decodePreferences(wire).timeFormat), "ok");
+  addRow(list, "agenda side", chosenAgendaSide(dial, decodePreferences(wire).agendaSide), "ok");
 
   /**
    * The layer a reset lands on, checked for the same reason and with the same failure: the attribute
@@ -829,13 +891,14 @@ async function renderDiagnostics(list: Element): Promise<void> {
       layout ? layout.widthUnits : null
     );
     const { width, height } = mount.getBoundingClientRect();
+    const activeSide = board.getAttribute("data-agenda-side") ?? "right";
 
     addRow(
       list,
       "label margin",
       margin === null
         ? "not measurable — the dial has no layout"
-        : `${margin.toFixed(1)} units per side past the viewBox, at ${Math.min(width, height).toFixed(0)} px of dial, panel ${layout ? `${layout.mode} (${layout.widthUnits}u)` : "absent"}`,
+        : `${margin.toFixed(1)} units per side past the viewBox, at ${Math.min(width, height).toFixed(0)} px of dial, panel ${layout ? `${layout.mode} (${layout.widthUnits}u, side ${activeSide})` : "absent"}`,
       margin === null ? "fail" : "ok"
     );
   }

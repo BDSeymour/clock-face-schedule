@@ -49,6 +49,7 @@ const PARAMETERS: { name: string; attribute: string; templateVar: string }[] = [
   { name: "scale", attribute: "scale", templateVar: "scaleParam" },
   { name: "durations", attribute: "durations", templateVar: "durationsParam" },
   { name: "timeFormat", attribute: "time-format", templateVar: "timeFormatParam" },
+  { name: "agendaSide", attribute: "agenda-side", templateVar: "agendaSideParam" },
   { name: "panel", attribute: "panel", templateVar: "panelParam" },
   { name: "labels", attribute: "labels", templateVar: "labelsParam" },
   { name: "locus", attribute: "locus", templateVar: "locusParam" }

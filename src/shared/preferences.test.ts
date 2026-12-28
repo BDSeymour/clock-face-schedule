@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 // The barrel, which a *spec* may reach for freely — the runtime cost this import carries is
 // exactly what keeps it out of `preferences.ts` itself, and node has no bundle to protect.
-import { DIAL_SCALES, TIME_FORMATS } from "./clock";
+import { AGENDA_SIDES, DIAL_SCALES, TIME_FORMATS } from "./clock";
 
 import {
   PREFERENCES,
@@ -25,7 +25,8 @@ const DEFAULTS: Preferences = {
   timerDurationSeconds: 300,
   showEventDurations: true,
   dialScale: "12h",
-  timeFormat: "12h"
+  timeFormat: "12h",
+  agendaSide: "auto"
 };
 
 describe("defaults", () => {
@@ -142,7 +143,7 @@ describe("layering sources", () => {
 describe("encoding", () => {
   it("writes every key in registry order", () => {
     expect(encodePreferences(DEFAULTS)).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto"
     );
   });
 
@@ -172,7 +173,8 @@ describe("encoding", () => {
     timerDurationSeconds: [60, 300, 43200],
     showEventDurations: [true, false],
     dialScale: ["12h", "1h"],
-    timeFormat: ["12h", "24h"]
+    timeFormat: ["12h", "24h"],
+    agendaSide: ["auto", "right", "left"]
   };
 
   it.each(PREFERENCE_KEYS)("keeps %s in an attribute-safe alphabet, for every value", (key) => {
@@ -204,7 +206,8 @@ describe("encoding", () => {
         timerDurationSeconds: 1800,
         showEventDurations: false,
         dialScale: "1h" as const,
-        timeFormat: "24h" as const
+        timeFormat: "24h" as const,
+        agendaSide: "left" as const
       }
     ],
     [
@@ -215,7 +218,8 @@ describe("encoding", () => {
         timerDurationSeconds: 60,
         showEventDurations: true,
         dialScale: "12h" as const,
-        timeFormat: "12h" as const
+        timeFormat: "12h" as const,
+        agendaSide: "right" as const
       }
     ]
   ])("round-trips %s through a wire string", (_case, values) => {
@@ -349,6 +353,42 @@ describe("the time format", () => {
     const accepted = TIME_FORMATS.filter((id) => format.parse(id) !== undefined);
 
     expect(accepted).toEqual([...TIME_FORMATS]);
+  });
+});
+
+describe("the agenda side", () => {
+  const side = PREFERENCES.agendaSide;
+
+  it("defaults to auto when nothing is stored", () => {
+    expect(side.default).toBe("auto");
+  });
+
+  it.each([
+    ["?agendaSide=left over a stored auto", "left", "auto", "left"],
+    ["?agendaSide=right over a stored left", "right", "left", "right"],
+    ["?agendaSide=auto over a stored right", "auto", "right", "auto"]
+  ])("lets the URL win: %s", (_case, layer, stored, expected) => {
+    expect(resolveOverride(side, [layer], stored as never)).toBe(expected);
+  });
+
+  it.each([
+    ["absent", null],
+    ["empty, which is a stripped preview attribute", ""],
+    ["a side that does not exist", "top"],
+    ["the id in the wrong case", "LEFT"]
+  ])("falls through a %s parameter to the stored value", (_case, layer) => {
+    expect(resolveOverride(side, [layer], "left" as never)).toBe("left");
+  });
+
+  it("stores as the spelling the URL uses, so one parser serves both", () => {
+    expect(encodePreferences({ agendaSide: "left" })).toBe("agendaSide=left");
+    expect(decodePreferences("agendaSide=left").agendaSide).toBe("left");
+  });
+
+  it("accepts exactly the sides AGENDA_SIDES defines", () => {
+    const accepted = AGENDA_SIDES.filter((id) => side.parse(id) !== undefined);
+
+    expect(accepted).toEqual([...AGENDA_SIDES]);
   });
 });
 
