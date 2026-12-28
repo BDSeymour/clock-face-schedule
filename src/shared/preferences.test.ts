@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 // The barrel, which a *spec* may reach for freely — the runtime cost this import carries is
 // exactly what keeps it out of `preferences.ts` itself, and node has no bundle to protect.
-import { DIAL_SCALES } from "./clock";
+import { DIAL_SCALES, TIME_FORMATS } from "./clock";
 
 import {
   PREFERENCES,
@@ -24,7 +24,8 @@ const DEFAULTS: Preferences = {
   timerMuted: false,
   timerDurationSeconds: 300,
   showEventDurations: true,
-  dialScale: "12h"
+  dialScale: "12h",
+  timeFormat: "12h"
 };
 
 describe("defaults", () => {
@@ -141,7 +142,7 @@ describe("layering sources", () => {
 describe("encoding", () => {
   it("writes every key in registry order", () => {
     expect(encodePreferences(DEFAULTS)).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h"
     );
   });
 
@@ -170,7 +171,8 @@ describe("encoding", () => {
     timerMuted: [true, false],
     timerDurationSeconds: [60, 300, 43200],
     showEventDurations: [true, false],
-    dialScale: ["12h", "1h"]
+    dialScale: ["12h", "1h"],
+    timeFormat: ["12h", "24h"]
   };
 
   it.each(PREFERENCE_KEYS)("keeps %s in an attribute-safe alphabet, for every value", (key) => {
@@ -201,7 +203,8 @@ describe("encoding", () => {
         timerMuted: true,
         timerDurationSeconds: 1800,
         showEventDurations: false,
-        dialScale: "1h" as const
+        dialScale: "1h" as const,
+        timeFormat: "24h" as const
       }
     ],
     [
@@ -211,7 +214,8 @@ describe("encoding", () => {
         timerMuted: true,
         timerDurationSeconds: 60,
         showEventDurations: true,
-        dialScale: "12h" as const
+        dialScale: "12h" as const,
+        timeFormat: "12h" as const
       }
     ]
   ])("round-trips %s through a wire string", (_case, values) => {
@@ -310,6 +314,41 @@ describe("the dial scale", () => {
     const accepted = Object.keys(DIAL_SCALES).filter((id) => scale.parse(id) !== undefined);
 
     expect(accepted).toEqual(Object.keys(DIAL_SCALES));
+  });
+});
+
+describe("the time format", () => {
+  const format = PREFERENCES.timeFormat;
+
+  it("defaults to 12h when nothing is stored", () => {
+    expect(format.default).toBe("12h");
+  });
+
+  it.each([
+    ["?timeFormat=24h over a stored 12h", "24h", "12h", "24h"],
+    ["?timeFormat=12h over a stored 24h", "12h", "24h", "12h"]
+  ])("lets the URL win: %s", (_case, layer, stored, expected) => {
+    expect(resolveOverride(format, [layer], stored as never)).toBe(expected);
+  });
+
+  it.each([
+    ["absent", null],
+    ["empty, which is a stripped preview attribute", ""],
+    ["a format that does not exist", "24"],
+    ["the id in the wrong case", "24H"]
+  ])("falls through a %s parameter to the stored value", (_case, layer) => {
+    expect(resolveOverride(format, [layer], "24h" as never)).toBe("24h");
+  });
+
+  it("stores as the spelling the URL uses, so one parser serves both", () => {
+    expect(encodePreferences({ timeFormat: "24h" })).toBe("timeFormat=24h");
+    expect(decodePreferences("timeFormat=24h").timeFormat).toBe("24h");
+  });
+
+  it("accepts exactly the formats TIME_FORMATS defines", () => {
+    const accepted = TIME_FORMATS.filter((id) => format.parse(id) !== undefined);
+
+    expect(accepted).toEqual([...TIME_FORMATS]);
   });
 });
 

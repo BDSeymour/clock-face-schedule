@@ -159,6 +159,17 @@ export {
 export { assignRings, type RingAssignment, type RingCandidate } from './ring-layout';
 export { describeTextArc } from './text-arc';
 export {
+  SUPERSCRIPT_SCALE,
+  TIME_FORMATS,
+  formatClockTime,
+  formatClockTimeRange,
+  formatClockTimeRangeSegments,
+  formatClockTimeSegments,
+  timeSegmentsVisualWidth,
+  type TimeFormat,
+  type TimeSegment
+} from './time-format';
+export {
   createTimeSource,
   describeClockPin,
   describePinnedInstant,

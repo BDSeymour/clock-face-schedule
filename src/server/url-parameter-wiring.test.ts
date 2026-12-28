@@ -45,12 +45,13 @@ import SERVER from "./main.ts?raw";
  * open and were added on the merge: they follow the same three-file path, so leaving them out would
  * have reopened for them exactly the hole this file was written to close.
  */
-const PARAMETERS: { name: string; templateVar: string }[] = [
-  { name: "scale", templateVar: "scaleParam" },
-  { name: "durations", templateVar: "durationsParam" },
-  { name: "panel", templateVar: "panelParam" },
-  { name: "labels", templateVar: "labelsParam" },
-  { name: "locus", templateVar: "locusParam" }
+const PARAMETERS: { name: string; attribute: string; templateVar: string }[] = [
+  { name: "scale", attribute: "scale", templateVar: "scaleParam" },
+  { name: "durations", attribute: "durations", templateVar: "durationsParam" },
+  { name: "timeFormat", attribute: "time-format", templateVar: "timeFormatParam" },
+  { name: "panel", attribute: "panel", templateVar: "panelParam" },
+  { name: "labels", attribute: "labels", templateVar: "labelsParam" },
+  { name: "locus", attribute: "locus", templateVar: "locusParam" }
 ];
 
 /**
@@ -68,12 +69,15 @@ describe("a URL parameter's name, across the three files that must agree", () =>
     );
   });
 
-  it.each(PARAMETERS)("Index.html prints $templateVar into data-$name", ({ name, templateVar }) => {
-    expect(TEMPLATE).toContain(`data-${name}="<?= ${templateVar} ?>"`);
-  });
+  it.each(PARAMETERS)(
+    "Index.html prints $templateVar into data-$attribute",
+    ({ attribute, templateVar }) => {
+      expect(TEMPLATE).toContain(`data-${attribute}="<?= ${templateVar} ?>"`);
+    }
+  );
 
   it.each(PARAMETERS)(
-    "the client reads data-$name before its own ?$name, and reads both",
+    "the client reads data-$attribute before its own ?$name, and reads both",
     ({ name }) => {
       const attribute = CLIENT.search(new RegExp(`dataset\\["${name}"\\]`));
       const query = CLIENT.search(new RegExp(`\\.get\\("${name}"\\)`));
@@ -97,8 +101,9 @@ describe("a URL parameter's name, across the three files that must agree", () =>
    * *containing* their own name somewhere.
    */
   it("gives each parameter its own template variable", () => {
-    const used = PARAMETERS.map(({ name }) => {
-      const [, variable] = new RegExp(`data-${name}="<\\?=\\s*(\\w+)\\s*\\?>"`).exec(TEMPLATE) ?? [];
+    const used = PARAMETERS.map(({ attribute }) => {
+      const [, variable] =
+        new RegExp(`data-${attribute}="<\\?=\\s*(\\w+)\\s*\\?>"`).exec(TEMPLATE) ?? [];
       return variable;
     });
 
