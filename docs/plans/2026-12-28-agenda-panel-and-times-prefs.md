@@ -1,6 +1,6 @@
 # Plan: agenda panel and digital-times preferences (#214, #241)
 
-**Status:** in progress — tracked in #214
+**Status:** done — shipped in #250
 **Issue:** #214, #241
 **Docs:** `docs/plans/2026-12-28-dynamic-agenda-side.md`, ADR 0008 and ADR 0009 in `docs/DESIGN.md`
 
