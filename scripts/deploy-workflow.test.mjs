@@ -129,13 +129,51 @@ describe("the deploy workflow's safety rails", () => {
   });
 
   /**
-   * A published release is the production trigger, so losing it is losing the promotion path. It
-   * must be `published`: `released` never fires for a pre-release, and `prereleased` misses one
-   * published from a draft — and this repo's releases are pre-releases, so either narrower type
-   * would mean a production deploy that silently never runs.
+   * Only full (non-prerelease / Latest) releases promote to production, so pre-releases — including
+   * the alpha pre-releases published on every merge to `main` — stop at `staging`. `released` fires
+   * both when a full release is published and when a pre-release is promoted to Latest, and never
+   * fires for pre-releases. `published` would silently send pre-releases to production.
    */
-  it("treats a published release as the production trigger", () => {
-    expect(executable).toMatch(/release:\s*\n\s*types: \[published\]/);
+  it("treats only a full (non-prerelease) release as the production trigger", () => {
+    expect(executable).toMatch(/release:\s*\n\s*types: \[released\]/);
+    expect(executable).not.toMatch(/types: \[[^\]]*\b(published|prereleased)\b/);
+  });
+
+  /**
+   * `actions/checkout` defaults to a shallow clone with `fetch-tags: false`, which omits older
+   * stable `vX.Y.Z` tags and prior `-alpha.N` tags. Without fetching tags, `next-alpha-tag.mjs`
+   * would reset to `v0.0.1-alpha.1` and collide on every push.
+   */
+  it("fetches tags before computing the next alpha pre-release tag", () => {
+    expect(executable).toMatch(/fetch-tags: true/);
+    const fetched = executable.indexOf("git fetch --tags");
+    const computed = executable.indexOf("node scripts/next-alpha-tag.mjs");
+
+    expect(fetched).toBeGreaterThan(-1);
+    expect(computed).toBeGreaterThan(fetched);
+  });
+
+  /**
+   * An alpha tag and GitHub Pre-release must only be published after `staging` passes the quality
+   * gate and confirms the slot moved, targeting the exact pushed commit as a pre-release — never
+   * stealing Latest and never tagging a broken build. Keeping `prerelease` in its own job also
+   * isolates `contents: write` from `deploy` (which holds `CLASPRC_JSON`).
+   */
+  it("publishes an alpha pre-release only after staging deploys, with least-privilege permissions", () => {
+    const split = executable.split(/\n  prerelease:\n/);
+    expect(split).toHaveLength(2);
+    const [deployJob, prereleaseJob] = split;
+
+    expect(deployJob).toMatch(/contents: read/);
+    expect(deployJob).not.toMatch(/contents: write/);
+
+    expect(prereleaseJob).toMatch(/needs: deploy/);
+    expect(prereleaseJob).toMatch(/if: github\.event_name == 'push'/);
+    expect(prereleaseJob).toMatch(/contents: write/);
+    expect(prereleaseJob).not.toMatch(/secrets\.|CLASPRC_JSON/);
+    expect(prereleaseJob).toMatch(/gh release create "\$ALPHA_TAG"/);
+    expect(prereleaseJob).toMatch(/--target "\$GITHUB_SHA"/);
+    expect(prereleaseJob).toMatch(/--prerelease\b/);
   });
 
   /**

@@ -348,9 +348,10 @@ upload nothing whenever the manifest had drifted.
 
 ## Continuous deployment
 
-`main` deploys itself to a **staging** slot; **production** is promoted by hand. Both are
-deployments of the same script project, and `.github/workflows/deploy.yml` runs the same two clasp
-calls against a different deployment ID:
+`main` deploys itself to the **`staging`** (pre-release) slot and publishes an incrementing alpha
+GitHub Pre-release; **`production`** is promoted by hand via a full ("Latest") GitHub Release. Both
+are deployments of the same script project, and `.github/workflows/deploy.yml` runs the same two
+clasp calls against a different deployment ID:
 
 ```bash
 npx clasp push --force                        # upload the built bundle
@@ -366,21 +367,27 @@ pinned to whichever version it was last promoted to, however many times `main` m
 
 | Trigger | Effect |
 | --- | --- |
-| Push to `main` | Builds, runs the full gate, redeploys **staging** |
-| Publish a release | Redeploys **production**, from the commit the release's tag points at |
+| Push to `main` | Builds, runs the full gate, redeploys **`staging`**, and tags + publishes an incrementing alpha GitHub Pre-release (`vX.Y.Z-alpha.N`) |
+| Publish a full ("Latest") release | Redeploys **`production`**, from the commit the release's tag points at |
 | Actions → Deploy → Run workflow | Redeploys the slot you choose, from the ref you choose |
 
-**Publishing a release is the promotion.** That is what a release already meant here — the tag is
-the thing worth pointing a wall display at — so production moves when one is published and at no
-other time. The tag is checked out by name rather than trusting the event's default commit, so a
-release deploys exactly what it points at; the deployed version's description records the tag, which
-makes `clasp deployments` and the Apps Script version list both readable as a release history.
+**Every merge to `main` cuts an alpha pre-release.** `scripts/next-alpha-tag.mjs` takes the highest
+stable `vMAJOR.MINOR.PATCH` tag, bumps `PATCH` by one, and increments `-alpha.N` past any existing
+alphas for that target version (so after `v10.0.0`, merges produce `v10.0.1-alpha.1`,
+`v10.0.1-alpha.2`, and so on; cutting `v10.1.0` resets the next series to `v10.1.1-alpha.1`). The
+GitHub Pre-release is created only after `staging` is confirmed live, in a separate `prerelease` job
+so the `deploy` job keeps `contents: read`.
 
-The trigger is `release: types: [published]`, deliberately not the narrower `released` or
-`prereleased`. `published` is the only type that fires for a stable release *and* a pre-release,
-including a pre-release published from a draft, which `prereleased` misses. Since this repo's
-releases are pre-releases, either narrower type would mean a production deploy that silently never
-ran. Change it to `[released]` if pre-releases should stop short of production.
+**Publishing a full (non-prerelease) release is the promotion.** That is what a release already
+meant here — the tag is the thing worth pointing a wall display at — so production moves when a full
+release is published (or when an existing pre-release is promoted to Latest) and at no other time.
+The tag is checked out by name rather than trusting the event's default commit, so a release deploys
+exactly what it points at; the deployed version's description records the tag, which makes
+`clasp deployments` and the Apps Script version list both readable as a release history.
+
+The trigger is `release: types: [released]`, deliberately not `published` or `prereleased`.
+`released` fires only for non-prerelease releases — including one published from a draft or promoted
+from a pre-release — so alpha pre-releases stop at `staging` and never reach `production`.
 
 The manual dispatch stays for what neither trigger covers: redeploying a slot without a new release,
 and rolling production back by pointing it at an older ref.
