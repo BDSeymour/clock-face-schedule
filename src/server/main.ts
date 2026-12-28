@@ -36,7 +36,7 @@ export { resetPreferences, savePreferences } from "./preferences";
  * line, and characters a line is a claim about a classroom rather than about a screenshot. They are
  * deliberately **not** preferences — a spike is a question and a preference is a decision.
  *
- * `now`, `scale`, `durations`, `timeFormat`, `panel`, `labels` and `locus` are all passed through
+ * `now`, `scale`, `durations`, `timeFormat`, `panel`, `labels` and `locus` are passed through
  * **as authored**:
  * the browser is authoritative for time (ADR 0005) and the client owns the geometry (ADR 0003), so
  * the server decides neither what "04:15" means nor what "1h" means. Templated with `<?= ?>` rather

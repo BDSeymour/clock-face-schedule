@@ -129,9 +129,10 @@ export function timeSegmentsVisualWidth(
   segments: readonly TimeSegment[],
   superscriptScale = SUPERSCRIPT_SCALE
 ): number {
+  const scale = Number.isFinite(superscriptScale) ? Math.max(0, superscriptScale) : SUPERSCRIPT_SCALE;
   let width = 0;
   for (const segment of segments) {
-    width += segment.text.length * (segment.superscript ? superscriptScale : 1);
+    width += segment.text.length * (segment.superscript ? scale : 1);
   }
   return width;
 }

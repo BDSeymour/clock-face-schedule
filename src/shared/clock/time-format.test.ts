@@ -161,6 +161,8 @@ describe("timeSegmentsVisualWidth", () => {
 
     expect(timeSegmentsVisualWidth(segments, 0.5)).toBe(12);
     expect(timeSegmentsVisualWidth(segments, 0)).toBe(11);
+    expect(timeSegmentsVisualWidth(segments, -0.5)).toBe(11);
+    expect(timeSegmentsVisualWidth(segments, Number.NaN)).toBeCloseTo(12.1, 6);
   });
 });
 

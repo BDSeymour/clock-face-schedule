@@ -1,6 +1,6 @@
 # Plan: global 12h/24h time format preference and formatter
 
-**Status:** in progress — tracked in #169
+**Status:** in progress — Part 1 shipped in #238; Part 2 tracked in #169
 **Issue:** #169
 **Docs:** ADR 0003 (client-owned clock layer, server bundle boundary) & ADR 0008 (top bar discipline)
 in `docs/DESIGN.md`

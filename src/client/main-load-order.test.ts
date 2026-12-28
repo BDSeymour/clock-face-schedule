@@ -271,9 +271,8 @@ describe("main.ts's load path", () => {
     expect(body).toMatch(/dataset\["timeFormat"\]/);
     expect(body).toMatch(/\.get\("timeFormat"\)/);
     expect(body).toMatch(
-      /resolveOverride\(\s*PREFERENCES\.timeFormat,\s*\[templated,\s*query\],\s*preferences\.get\(\)\.timeFormat\s*\)/
+      /resolveOverride\(\s*PREFERENCES\.timeFormat,\s*\[templated,\s*query\],\s*stored\s*\)/
     );
-    expect(LOAD_PATH).toMatch(/chosenTimeFormat\(mount,\s*preferences\)/);
   });
 
   it("keeps timeFormat preference-only with no top-bar toggle (#169)", () => {

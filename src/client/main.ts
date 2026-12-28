@@ -83,7 +83,6 @@ const panelPermitted = panelAllowed([
   new URLSearchParams(window.location.search).get("panel")
 ]);
 
-let resolvedTimeFormat: TimeFormat = PREFERENCES.timeFormat.default;
 
 /** google.script.run is callback-based; everything downstream wants to await. */
 function callServer<T>(name: string, ...args: unknown[]): Promise<T> {
@@ -221,19 +220,12 @@ function chosenDurations(mount: Element, preferences: PreferenceStore): boolean 
   );
 }
 
-/**
- * Global 12h/24h formatting preference (#169), overridden by `?timeFormat=12h|24h` using the same
- * four-layer precedence as `chosenDurations`. Preference-only — no top-bar toggle.
- */
-function chosenTimeFormat(mount: Element, preferences: PreferenceStore): TimeFormat {
+/** Resolves `timeFormat` (#169) with the same four-layer precedence as `chosenDurations`. */
+function chosenTimeFormat(mount: Element | null, stored: TimeFormat): TimeFormat {
   const templated = mount instanceof HTMLElement ? mount.dataset["timeFormat"] : undefined;
   const query = new URLSearchParams(window.location.search).get("timeFormat");
 
-  return resolveOverride(
-    PREFERENCES.timeFormat,
-    [templated, query],
-    preferences.get().timeFormat
-  );
+  return resolveOverride(PREFERENCES.timeFormat, [templated, query], stored);
 }
 
 /**
@@ -467,7 +459,6 @@ function startDisplay(): void {
    * picture #178 exists to remove, arriving from the plumbing instead of from the geometry.
    */
   const showDurations = chosenDurations(mount, preferences);
-  resolvedTimeFormat = chosenTimeFormat(mount, preferences);
 
   /**
    * One read for the whole of the load, so everything the first frame is built from agrees about
@@ -739,7 +730,7 @@ async function checkPreferences(list: Element): Promise<void> {
     return;
   }
   addRow(list, "preferences", wire === "" ? "none stored — using defaults" : wire, "ok");
-  addRow(list, "time format", resolvedTimeFormat, "ok");
+  addRow(list, "time format", chosenTimeFormat(dial, decodePreferences(wire).timeFormat), "ok");
 
   /**
    * The layer a reset lands on, checked for the same reason and with the same failure: the attribute

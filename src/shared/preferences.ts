@@ -179,12 +179,7 @@ export const PREFERENCES = {
    */
   dialScale: oneOf<DialScaleId>("12h", DIAL_SCALE_IDS),
 
-  /**
-   * Global 12-hour or 24-hour clock time formatting (#169).
-   *
-   * Settings/preference-only (no top-bar toggle). `?timeFormat=12h|24h` overrides it for checking
-   * on a display without overwriting the stored value.
-   */
+  /** Global 12-hour or 24-hour clock time formatting (#169); overridable via `?timeFormat=`. */
   timeFormat: oneOf<TimeFormat>("12h", TIME_FORMATS_LOCAL)
 };
 
