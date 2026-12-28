@@ -221,8 +221,73 @@ export function checkPlan({ name, markdown }) {
 }
 
 
-export function checkPlans(plans) {
-  return plans
-    .map((plan) => ({ name: plan.name, problems: checkPlan(plan) }))
+function filterFailing(docs, check) {
+  return docs
+    .map((doc) => ({ name: doc.name, problems: check(doc) }))
     .filter((result) => result.problems.length > 0);
+}
+
+export function checkPlans(plans) {
+  return filterFailing(plans, checkPlan);
+}
+
+/** Terminal plan states permitted inside `docs/archive/plans/`. */
+export const ARCHIVED_PLAN_STATES = ["done", "superseded"];
+
+/** Terminal brainstorm states permitted inside `docs/archive/brainstorms/`. */
+export const ARCHIVED_BRAINSTORM_STATES = ["archived", "retired", "superseded"];
+
+/**
+ * Archived plans must satisfy `checkPlan` and carry a terminal state (`done` or `superseded`).
+ */
+export function checkArchivedPlan({ name, markdown }) {
+  const problems = checkPlan({ name, markdown });
+  const state = readState(readStatus(markdown));
+
+  if (state !== null && !ARCHIVED_PLAN_STATES.includes(state)) {
+    problems.push(
+      `is still \`${state}\`, so it may not be archived in \`docs/archive/plans/\`. ` +
+        "Keep active plans in `docs/plans/` until `done` or `superseded`.",
+    );
+  }
+
+  return problems;
+}
+
+export function checkArchivedPlans(plans) {
+  return filterFailing(plans, checkArchivedPlan);
+}
+
+/**
+ * Archived brainstorms must declare a `**Status:**` opening with `archived`, `retired`, or
+ * `superseded` (fenced/commented examples are already stripped by `readStatus`).
+ */
+export function checkArchivedBrainstorm({ markdown }) {
+  const status = readStatus(markdown);
+
+  if (status === null) {
+    return [
+      "carries no `**Status:**` header — archived brainstorms in `docs/archive/brainstorms/` " +
+        "must open with `archived`, `retired`, or `superseded`.",
+    ];
+  }
+
+  const normalised = normalise(status);
+  const opensWith = ARCHIVED_BRAINSTORM_STATES.some((state) =>
+    new RegExp(`^${state}(?![a-z])`).test(normalised),
+  );
+
+  if (!opensWith) {
+    const known = ARCHIVED_BRAINSTORM_STATES.map((state) => `\`${state}\``).join(", ");
+    return [
+      `is \`${status}\`, which is not an archived state. An archived brainstorm must open with ` +
+        `one of ${known}.`,
+    ];
+  }
+
+  return [];
+}
+
+export function checkArchivedBrainstorms(docs) {
+  return filterFailing(docs, checkArchivedBrainstorm);
 }

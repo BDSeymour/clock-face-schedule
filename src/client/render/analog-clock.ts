@@ -206,16 +206,16 @@ export interface AnalogClockParams {
    */
   namedElsewhere?: () => ReadonlySet<string>;
   /**
-   * Where a floating label's card is allowed to sit — the shipped ring, or #138's two side sectors.
-   *
-   * **A spike, and off unless a URL asks for it.** #138 proposes confining cards to the sides and
-   * the owner's call is that it is settled by looking rather than by argument, so this exists to put
-   * the two side by side on a board. `"ring"` is the shipped behaviour and every default path takes
-   * it; nothing here is stored, because a preference is a decision and this is a question.
+   * Where a floating label's card is allowed to sit — #138's two side sectors by default, or the
+   * legacy ring when requested via `?labels=ring` for comparison/fallback.
    */
   labelPlacement?: LabelPlacement;
   /**
    * The radius a card's centre sits on, overriding `LABEL_RADIUS_RATIO` (#138).
+   *
+   * Defaults to `"clear"` (`bandClearingLocus`) under `"sides"` and to `null` (the shipped ring
+   * locus `297.84`) under `"ring"`, so `?labels=ring` falls back to the pre-#138 ring cleanly
+   * instead of running a widened locus on the ring where cards collide at twelve and six.
    *
    * A number in viewBox units, or one of two names that track the board through its granted margin:
    *
@@ -227,11 +227,7 @@ export interface AnalogClockParams {
    *
    * `"clear"` exists because a typed number cannot do its job on both boards: `?locus=452` clears at
    * 16:9 and costs 16:10 all but **2 characters a line**, where the radius solved for 16:10 leaves 5.
-   * The fork's other two radii have no such name because neither is a derived quantity — 297.84 is
-   * the shipped locus and ~380 is where width happens to peak on this fixture, so both are typed.
-   *
-   * Also a spike, and useful on the ring as well as the sides: a maintainer standing at a board can
-   * walk all four without a rebuild.
+   * Works on the ring as well as the sides when explicitly requested.
    */
   labelLocus?: LabelLocus;
 }
@@ -287,8 +283,8 @@ export function analogClock({
   labelMargin = null,
   showDurations = true,
   namedElsewhere,
-  labelPlacement = "ring",
-  labelLocus = null,
+  labelPlacement = "sides",
+  labelLocus = labelPlacement === "sides" ? "clear" : null,
 }: AnalogClockParams): AnalogClockHandle {
   /**
    * Both re-bound by `setScale`, so the parameter is the dial's opening scale rather than its
@@ -310,7 +306,7 @@ export function analogClock({
   const labelFontSize = roundCoord(outerRadius * LABEL_FONT_SIZE_RATIO);
 
   /**
-   * The locus a card's centre sits on this render (#138's spike).
+   * The locus a card's centre sits on this render (#138).
    *
    * A function rather than a constant because both names are derived from the granted margin, which
    * `setLabelMargin` re-hands on every resize — the same reason `layoutBox` is rebuilt per render.
@@ -563,18 +559,18 @@ export function analogClock({
     // Clockwise, so labels stack down the page in the order a reader scans the dial.
     overflowing.sort((a, b) => a.startAngle - b.startAngle);
 
-    // #138's spike. Top and bottom stop being label positions: every card is pulled into one of two
-    // side sectors and its connector is left pointing back at the arc. Applied here, before any of
-    // the three passes below, because all of them measure rects — a card moved afterwards would be
-    // suppressed, sized and displaced against a position it is not drawn at, which is #134's
-    // ordering bug in a new place.
+    // #138 side placement (default). Top and bottom stop being label positions: every card is
+    // pulled into one of two side sectors and its connector is left pointing back at the arc.
+    // Applied here, before any of the three passes below, because all of them measure rects — a
+    // card moved afterwards would be suppressed, sized and displaced against a position it is not
+    // drawn at, which is #134's ordering bug in a new place.
     //
     // The angular room each card needs comes from the card laid out at its *own* bearing, one pass.
-    // Height depends on bearing depends on height, and the spread is a separation rule rather than a
-    // proof of non-overlap (`side-placement.ts` says so, and `displaceVertically` below still runs),
-    // so iterating it would buy precision the rule does not have. The height is taken with the
-    // duration line offered, which the planner below may then decline — so the demand is
-    // over-stated rather than under-stated, which is the safe direction for a separation.
+    // Height depends on bearing depends on height, and `displaceVertically` below stays in place as
+    // a rare-path safety net for overfull sectors, so iterating it would buy precision the rule
+    // does not need. The height is taken with the duration line offered, which the planner below
+    // may then decline — so the demand is over-stated rather than under-stated, which is the safe
+    // direction for a separation.
     if (labelPlacement === "sides") {
       const cardAngles = sideCardAngles(
         overflowing.map(({ params }) => ({

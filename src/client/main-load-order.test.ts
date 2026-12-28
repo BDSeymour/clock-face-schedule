@@ -235,4 +235,29 @@ describe("main.ts's load path", () => {
     expect(clockAt).toBeGreaterThanOrEqual(0);
     expect(panelAt).toBeLessThan(clockAt);
   });
+
+  it("compensates for a visible #status row before computing the label margin (#138 Q1.4)", () => {
+    const [declaration] = sourceSays(
+      /function measureLabelMargin\([\s\S]*?\n\}/,
+      "`measureLabelMargin` is no longer a top-level function"
+    );
+
+    expect(declaration).toMatch(/hasAttribute\(\s*["']hidden["']\s*\)/);
+    expect(declaration).toMatch(/noticeFreeDialBox\(/);
+    expect(declaration).toMatch(/labelMarginUnits\(\s*stableBox/);
+  });
+
+  it("defaults label placement to sides and locus to clear, preserving ring fallback (#138 Q1.1)", () => {
+    const [placementFn] = sourceSays(
+      /function chosenLabelPlacement\([\s\S]*?\n\}/,
+      "`chosenLabelPlacement` is no longer a top-level function"
+    );
+    const [locusFn] = sourceSays(
+      /function chosenLabelLocus\([\s\S]*?\n\}/,
+      "`chosenLabelLocus` is no longer a top-level function"
+    );
+
+    expect(placementFn).toMatch(/===\s*["']ring["']\s*\?\s*["']ring["']\s*:\s*["']sides["']/);
+    expect(locusFn).toMatch(/placement\s*===\s*["']sides["']\s*\?\s*["']clear["']\s*:\s*null/);
+  });
 });
