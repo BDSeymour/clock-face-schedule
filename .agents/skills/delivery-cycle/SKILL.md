@@ -41,27 +41,50 @@ Never guess on visual legibility, colour, typography, or layout trade-offs.
    (and close superseded/won't-do issues only with explicit owner approval) before
    opening feature branches.
 
-## Stage 2 — Tiered Parallel Execution
+## Stage 2 — Tiered Parallel Execution (3-Way Pre-Flight Router)
 
-Route each ready batch to the cheapest execution tier that preserves correctness:
+Read live `routing_gates` from `local_swarm_status` (backed by
+`<telemetry_dir>/routing-gates.json`, with safe defaults scaled to `n_ctx_slot`
+— at 32K: `none <= 75 KB` / `<= 60% n_ctx_slot`, `view_only <= 55 KB`,
+`write_targeted <= 45 KB`, `write <= 30 KB` combined owned + test file bytes)
+and route every ready job to one of three modes:
 
-### Local GPU Tier (`/local-swarm`, 0 paid cloud tokens)
+### 1. Local GPU Tier (`/local-swarm`, 0 cloud worker tokens)
 - **Mandatory preflight:** Only on hosts where `local-swarm` MCP is available.
   Call `local_swarm_status` and proceed **only** if `gpu.available == true`,
-  `server.reachable == true`, `server.idle_slots > 0`, and `ram.ram_free_gb >= 2.5`.
-  Cap each wave to at most `idle_slots` workers (never double-book).
-- **Best fit:** Bounded documentation, rule, and repo-hygiene updates; factual
-  inventories; scoped disjoint edits (`<= 5` files on 35B-A3B MoE, `1–3` on
-  9B–14B dense); and compact PR reviews where the filtered diff fits safely
-  within `<= 60%` of `server.n_ctx_slot` (prefer `tool_mode="none"` +
-  `shared_context` for KV prefix reuse).
+  `server.reachable == true`, `server.idle_slots > 0`, `ram.ram_free_gb >= 2.5`,
+  and coordinator context `C_coord <= 250K`. Cap each wave to at most
+  `idle_slots` workers (never double-book).
+- **Best fit:** Compact PR reviews (`tool_mode="none"` + `shared_context` for KV
+  prefix reuse), issue triage shards (`none`), doc/ADR audits (`view_only`), and
+  **cold** scoped code edits whose combined owned + test files fit the live
+  `write_targeted` byte gate (pass `tool_mode="write_targeted"` and
+  `target_files=[...]` so `server.py` enforces fail-fast preflight before
+  worktree creation).
 - Always inspect returned `git_diff` and run repo checks on the host before
   landing. Keep security audits, final triage judgment, vision inspection, and
   GitHub mutations on cloud.
 
-### Cloud `/swarm` Tier (multi-file features & UI waves)
+### 2. Coordinator Inline Tier (scoped exception to "Coordinator stays thin")
+- Single small PR (`<= 4` files) whose target files are **already warm in
+  coordinator cache** (e.g., straight out of Stage 1 prototyping) AND
+  `C_coord <= 250K` — cheaper than cold `/swarm` and avoids local
+  overflow/rework tax.
+
+### 3. Cloud `/swarm` Tier (`Helium`/`Hydrogen` workers)
+- Use for large-file edits exceeding the local byte gate (e.g., 1,500+ line test
+  files), multi-PR parallel waves (`> idle_slots`), security/cross-cutting
+  refactors, OR whenever coordinator context `C_coord > 300K`.
+- **Coordinator context hygiene:** When `C_coord > 300K`, warn and recommend
+  `/compact` before the next wave or shift heavy diff-review/conflict-merge
+  loops to fresh `/swarm` workers so multi-turn work is not billed at
+  300K–500K cached tokens/turn on the primary model.
 - Spawn disjoint `share`-workspace implementers (one PR per branch off
-  `origin/main`) plus an independent read-only `inherit` verifier and `monitor`.
+  `origin/main`) plus an independent read-only `inherit` verifier. Spawn
+  `@monitor` **only** for multi-worker (`>= 3` workers) or unattended cloud
+  waves (skip for 1–2 worker waves), pin it to the lightest permitted model, and
+  kill/reclaim `@monitor` during long interactive pauses so it does not
+  accumulate tens of millions of cached tokens across idle wakeups.
 - For every UI/layout change, require headless Chromium verification against
   `build/preview.html` across pinned times (`?now=...&freeze=1`), target aspect
   ratios (`1920×1080` and `1920×1200`), `#status` hidden and visible, and DOM
@@ -122,6 +145,7 @@ Process open PRs **one at a time**:
      divergence).
 3. **Reclaim & clean up:**
    - Kill finished `/swarm` implementer, reviewer, and verifier workers once their
-     PRs merge (keep `monitor` alive during active multi-wave sessions).
+     PRs merge, and kill/reclaim `@monitor` during long interactive pauses (only
+     spawn `@monitor` for `>= 3`-worker or unattended cloud waves).
    - Prune worktrees (`git worktree prune`) and delete merged local branches.
 4. **Repeat from Stage 0** for the next prioritized wave.
