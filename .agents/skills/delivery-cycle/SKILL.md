@@ -43,24 +43,22 @@ Never guess on visual legibility, colour, typography, or layout trade-offs.
 
 ## Stage 2 — Tiered Parallel Execution (3-Way Pre-Flight Router)
 
-Read live `routing_gates` from `local_swarm_status` (backed by
-`<telemetry_dir>/routing-gates.json`, with safe defaults scaled to `n_ctx_slot`
-— at 32K: `none <= 75 KB` / `<= 60% n_ctx_slot`, `view_only <= 55 KB`,
-`write_targeted <= 45 KB`, `write <= 30 KB` combined owned + test file bytes)
-and route every ready job to one of three modes:
+Read live `routing_gates` from `local_swarm_status` (byte budgets scaled to
+`n_ctx_slot`, backed by `<telemetry_dir>/routing-gates.json`) and route every
+ready job to one of three modes:
 
 ### 1. Local GPU Tier (`/local-swarm`, 0 cloud worker tokens)
 - **Mandatory preflight:** Only on hosts where `local-swarm` MCP is available.
   Call `local_swarm_status` and proceed **only** if `gpu.available == true`,
-  `server.reachable == true`, `server.idle_slots > 0`, `ram.ram_free_gb >= 2.5`,
-  and coordinator context `C_coord <= 250K`. Cap each wave to at most
-  `idle_slots` workers (never double-book).
+  `server.reachable == true`, `server.idle_slots > 0`, and
+  `ram.ram_free_gb >= 2.5`. Cap each wave to at most `idle_slots` workers (never
+  double-book).
 - **Best fit:** Compact PR reviews (`tool_mode="none"` + `shared_context` for KV
   prefix reuse), issue triage shards (`none`), doc/ADR audits (`view_only`), and
-  **cold** scoped code edits whose combined owned + test files fit the live
-  `write_targeted` byte gate (pass `tool_mode="write_targeted"` and
-  `target_files=[...]` so `server.py` enforces fail-fast preflight before
-  worktree creation).
+  **cold** scoped code edits whose combined owned + test bytes fit the live
+  `write_targeted` byte gate when `C_coord <= 250K` (pass
+  `tool_mode="write_targeted"` and `target_files=[...]` so `server.py` enforces
+  fail-fast preflight before worktree creation).
 - Always inspect returned `git_diff` and run repo checks on the host before
   landing. Keep security audits, final triage judgment, vision inspection, and
   GitHub mutations on cloud.
@@ -74,11 +72,10 @@ and route every ready job to one of three modes:
 ### 3. Cloud `/swarm` Tier (`Helium`/`Hydrogen` workers)
 - Use for large-file edits exceeding the local byte gate (e.g., 1,500+ line test
   files), multi-PR parallel waves (`> idle_slots`), security/cross-cutting
-  refactors, OR whenever coordinator context `C_coord > 300K`.
-- **Coordinator context hygiene:** When `C_coord > 300K`, warn and recommend
-  `/compact` before the next wave or shift heavy diff-review/conflict-merge
-  loops to fresh `/swarm` workers so multi-turn work is not billed at
-  300K–500K cached tokens/turn on the primary model.
+  refactors, OR whenever `C_coord > 300K` — at `C_coord > 300K`, warn and
+  recommend `/compact` before the next wave or shift heavy
+  diff-review/conflict-merge loops to fresh `/swarm` workers so multi-turn work
+  is not billed at 300K–500K cached tokens/turn on the primary model.
 - Spawn disjoint `share`-workspace implementers (one PR per branch off
   `origin/main`) plus an independent read-only `inherit` verifier. Spawn
   `@monitor` **only** for multi-worker (`>= 3` workers) or unattended cloud
@@ -109,8 +106,9 @@ Process open PRs **one at a time**:
    - `rev-security` (`SEC-*`): XSS/SVG/CSS injection, fail-closed parsing, sandbox
      and `Code.gs` isolation, license/dependency hygiene (always on cloud).
 
-   Use Local Hybrid mode (`local-swarm`) when the stripped `-U2` diff fits within
-   `<= 60%` of `n_ctx_slot`; otherwise run all four lenses on cloud.
+   Use Local Hybrid mode (`local-swarm`) when the stripped `-U2` diff fits
+   within `routing_gates.modes.none.max_payload_kb` / `<= 60%` of `n_ctx_slot`;
+   otherwise run all four lenses on cloud.
 2. **Neutral triage judge (`verifier`):** Wait for all four lenses, then classify
    every finding into **APPLY** (deduplicated) or **NOT TAKEN** (crisp rationale).
    Flag any unresolved owner product/scope decision before merging.
@@ -145,7 +143,7 @@ Process open PRs **one at a time**:
      divergence).
 3. **Reclaim & clean up:**
    - Kill finished `/swarm` implementer, reviewer, and verifier workers once their
-     PRs merge, and kill/reclaim `@monitor` during long interactive pauses (only
-     spawn `@monitor` for `>= 3`-worker or unattended cloud waves).
+     PRs merge, and kill/reclaim `@monitor` during long interactive pauses (see
+     Stage 2).
    - Prune worktrees (`git worktree prune`) and delete merged local branches.
 4. **Repeat from Stage 0** for the next prioritized wave.
