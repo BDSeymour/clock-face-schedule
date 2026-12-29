@@ -6,10 +6,11 @@ particularly at people who find clock arithmetic hard. That audience is not deco
 — it decides arguments. When a change makes the dial prettier but needs a second glance to read, the
 second glance wins the argument and the change loses.
 
-`README.md` has the purpose, `docs/DESIGN.md` the ADRs and platform limits, `docs/brainstorms/` the
-open design reasoning, and `.agents/` the agentic workflows (starting with the auto-discovered
-`delivery-cycle` skill in `.agents/skills/delivery-cycle/SKILL.md`, plus the archived single-agent
-fallback in `.agents/legacy/`).
+`README.md` has the purpose, `docs/DESIGN.md` the ADRs and platform limits, `docs/REJECTED.md`
+the approaches measured and ruled out, `docs/brainstorms/` the open design reasoning, and
+`.agents/` the agentic workflows (starting with the auto-discovered `delivery-cycle` skill in
+`.agents/skills/delivery-cycle/SKILL.md`, plus the archived single-agent fallback in
+`.agents/legacy/`).
 
 ## Quality gate
 
@@ -51,6 +52,11 @@ untouched — 1.316:1 is still no edge — but a number measured against the wro
 the passage arguing that only measured claims land. **Name the ground with the ratio**; a contrast
 figure without one is not yet a measurement.
 
+**A merge of `main` invalidates every measured figure on the branch** (#200). When a base moves
+(as #190 moved every figure in #192's sweep without #192 changing), re-run the measurement and
+update it everywhere it appears — PR body, plan, and source comments — or name the base commit
+beside each vintage when keeping both.
+
 ## Render before you believe it works
 
 **Tests do not catch legibility.** Every visual defect this project has had passed a full green
@@ -70,6 +76,14 @@ suite:
 That last one is the sharpest lesson: the test written alongside it asserted `elapsed > live × 2`
 and passed, because it used a full-band arc. **A test can encode the same wrong assumption as the
 code.** Rendering is what breaks the tie.
+
+**Coverage fraction is not a legibility ordering** (#200). What matters is whether what survives
+still identifies the element: a glyph reduced to a fragment (🍽️ at 0.203 covered losing fork and
+plate, or a `"7"`/`"1"` split into specks) reads worse as visual debris than an element cleanly
+absent, and an element with no fallback (an emoji-only arc) belongs in a different severity class
+from a title backed by its arc's colour, position, and agenda row. Occlusion guards belong
+per-class (for example, never covering an emoji-only arc) or per-glyph, not as one text-box
+coverage percentage.
 
 **A state that depends on the time is not a state you have to wait for.** `?now=04:15&freeze=1`
 pins the dial's clock, on the preview and the deployed app alike; README has the parameters and a
@@ -163,6 +177,12 @@ board, and waiting for someone's real day to contain a useful overlap is not a p
 
 - **Comments explain decisions, not code.** If a plain reading of the name says it, delete the
   comment. Mention a road not taken only if a later coder would try it.
+- **A sweep figure in a source comment names its base and pin set** (#200) — count, interval,
+  scale(s), board size, and base commit or PR — so it can be reproduced or retired on sight.
+- **A figure in pixels names its board; a figure in viewBox units usually need not** (#200). Label
+  lengths in `Styles.html` scale with `vmin`/`vh` on a height-bound dial (`--label-frame: 7.3vmin`
+  is `78.84 px` at `1920×1080` and `87.60 px` at `1920×1200`, but `113.47` viewBox units on both).
+  Name the board beside pixel figures; quote viewBox units when the layout ratio is the point.
 - **Evidence and decision logs go in issues and PRs**, as reader-opt-in `<details>` blocks — not in
   source. Source comments are read by everyone forever; rationale is read once, by a reviewer.
 - **Brainstorms are written to be picked up cold.** State the constraints any answer must keep, name
