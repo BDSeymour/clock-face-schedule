@@ -815,8 +815,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       barHandle.setTimerState({ active: false });
       return;
     }
-    const expired =
-      activeTimer.status === "finished" && activeTimer.completionReason === "expired";
+    const expired = isTimerExpired(activeTimer);
     const paused = activeTimer.status === "paused";
     const remainingText = expired
       ? "00:00"
@@ -868,7 +867,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
 
   function startExpiryChimeRepeat(): void {
     stopExpiryChimeRepeat();
-    if (disposed || activeTimerSettings.muted) return;
+    if (disposed || activeTimerSettings.muted || !isTimerExpired(activeTimer)) return;
     playTimerCompletionChime(false);
     expiryChimeIntervalId = setIntervalFn(() => {
       if (disposed || activeTimerSettings.muted || !isTimerExpired(activeTimer)) {

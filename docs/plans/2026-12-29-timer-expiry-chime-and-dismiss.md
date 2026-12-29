@@ -1,6 +1,6 @@
 # Repeating Timer Expiry Chime and Toolbar Dismiss Action
 
-**Status:** in progress — PR pending for #271
+**Status:** done — shipped in #280
 **Issue:** #271
 **Docs:** ADR 0015 (`docs/DESIGN.md`)
 
