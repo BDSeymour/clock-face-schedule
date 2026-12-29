@@ -935,4 +935,110 @@ describe("bootDisplay coordinator (#156)", () => {
     arcN.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
   });
+
+  it("opens timer options from Event Details split dropdown, applies event color across bands/pill/restart, and resets on standalone/clear (#273, #274)", async () => {
+    const fixtures = createDomFixtures({ demo: false });
+    const timers = createManualTimers();
+    const audio = createFakeAudioContext();
+    const savedWires: string[] = [];
+
+    mockBox(fixtures.board, () => makeRect(0, 0, 1920, 1000));
+    mockBox(fixtures.dial, () => makeRect(0, 0, 1400, 1000));
+    mockBox(fixtures.panel, () => makeRect(1400, 0, 420, 1000));
+
+    // Active yellow event with 26 seconds remaining (sub-minute edge case for #273).
+    const currentTime = new Date(2026, 11, 28, 9, 59, 34, 0);
+    const activeEvent: ClockEventInput = {
+      id: "evt-yellow",
+      title: "🟡 Tidy Up",
+      startDate: new Date(2026, 11, 28, 9, 45, 0, 0).toISOString(),
+      endDate: new Date(2026, 11, 28, 10, 0, 0, 0).toISOString(),
+      isAllDay: false,
+      fallbackColor: "#3b82f6",
+    };
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>(name: string, ...args: unknown[]): Promise<T> => {
+        if (name === "getEvents") return [activeEvent] as unknown as T;
+        if (name === "savePreferences") savedWires.push(String(args[0]));
+        return String(args[0] ?? "") as unknown as T;
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => audio.context,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Open Event Details card and click dropdown toggle.
+    const cardTarget = fixtures.panel.querySelector('[data-testid="agenda-card-group-evt-yellow"]') as Element;
+    cardTarget.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    const optionsBtn = fixtures.display.querySelector(
+      '[data-testid="event-details-timer-options"]'
+    ) as HTMLButtonElement;
+    optionsBtn.click();
+
+    const popover = fixtures.display.querySelector('[data-testid="timer-setup-popover"]') as HTMLElement;
+    expect(popover).not.toBeNull();
+    expect(popover.dataset["popoverContext"]).toBe("event-details");
+    expect(optionsBtn.getAttribute("aria-expanded")).toBe("true");
+    // Sub-minute remaining duration (26s) is preserved verbatim, not bumped to 01:00.
+    expect(
+      popover.querySelector('[data-testid="timer-popover-duration"]')?.textContent
+    ).toBe("00:26");
+
+    // Pressing Escape closes ONLY the popover, leaving Event Details open.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(fixtures.display.querySelector('[data-testid="timer-setup-popover"]')).toBeNull();
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).not.toBeNull();
+    expect(optionsBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Re-open dropdown, switch to Pie + Fills, click Start -> saves options (NOT timerDurationSeconds),
+    // applies yellow event color to pie and toolbar pill.
+    optionsBtn.click();
+    (fixtures.display.querySelector('[data-testid="timer-style-pie"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-direction-fills"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+
+    expect(fixtures.display.querySelector('[data-testid="timer-setup-popover"]')).toBeNull();
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+    expect(savedWires).toHaveLength(1);
+    expect(savedWires[0]).toContain("timerStyle=pie");
+    expect(savedWires[0]).toContain("timerDirection=fills");
+    expect(savedWires[0]).not.toContain("timerDurationSeconds=");
+
+    const timerView = fixtures.board.querySelector("#timer-view") as HTMLElement;
+    const shell = timerView.querySelector('[data-testid="timer-view-shell"]') as HTMLElement;
+    const timerBtn = fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    expect(shell.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
+    expect(timerBtn.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
+
+    // Restart preserves the source event's color.
+    (timerView.querySelector('[data-testid="timer-btn-restart"]') as HTMLButtonElement).click();
+    expect(shell.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
+    expect(timerBtn.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
+
+    // Clear resets toolbar button accent to neutral idle styling; standalone timer uses default sky blue.
+    (timerView.querySelector('[data-testid="timer-btn-clear"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-clear-confirm"]') as HTMLButtonElement).click();
+    expect(timerBtn.style.getPropertyValue("--timer-accent")).toBe("");
+
+    timerBtn.click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    const standaloneShell = timerView.querySelector('[data-testid="timer-view-shell"]') as HTMLElement;
+    expect(standaloneShell.style.getPropertyValue("--timer-accent")).toBe("#38bdf8");
+    expect(timerBtn.style.getPropertyValue("--timer-accent")).toBe("");
+  });
 });

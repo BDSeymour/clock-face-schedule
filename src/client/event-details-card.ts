@@ -26,6 +26,8 @@ export interface EventDetailsCardParams {
   timeFormat: TimeFormat;
   /** Invoked synchronously inside the shortcut button's click handler (preserving Web Audio unlock). */
   onStartTimerUntilEnd(remainingSeconds: number): void;
+  /** Invoked when the split dropdown toggle is pressed to configure timer options for this event. */
+  onOpenTimerOptions?(remainingSeconds: number): void;
   onClose(): void;
   /** Optional check preventing `Escape` from closing this card while a nested confirm dialog is open. */
   isTopmost?: () => boolean;
@@ -35,6 +37,8 @@ export interface EventDetailsCardHandle {
   element: HTMLElement;
   /** Refresh live active/ended status, remaining duration, and timer shortcut countdown on each tick. */
   update(at: Date): void;
+  /** Sync `aria-expanded` on the split dropdown toggle when the options popover opens or closes. */
+  setTimerOptionsExpanded(open: boolean): void;
   destroy(): void;
 }
 
@@ -78,6 +82,7 @@ export function eventDetailsCard({
   now,
   timeFormat,
   onStartTimerUntilEnd,
+  onOpenTimerOptions,
   onClose,
   isTopmost = () => true,
 }: EventDetailsCardParams): EventDetailsCardHandle {
@@ -183,6 +188,11 @@ export function eventDetailsCard({
 
   let latestRemainingSeconds = 0;
 
+  const splitGroup = document.createElement("div");
+  splitGroup.className = "event-details-timer-split";
+  splitGroup.setAttribute("role", "group");
+  splitGroup.setAttribute("aria-label", "Start timer until event ends");
+
   const startTimerButton = document.createElement("button");
   startTimerButton.type = "button";
   startTimerButton.className = "event-details-start-timer";
@@ -201,7 +211,27 @@ export function eventDetailsCard({
       onStartTimerUntilEnd(latestRemainingSeconds);
     }
   });
-  actions.append(startTimerButton);
+
+  const optionsButton = document.createElement("button");
+  optionsButton.type = "button";
+  optionsButton.className = "event-details-timer-options";
+  optionsButton.dataset["testid"] = "event-details-timer-options";
+  optionsButton.setAttribute("aria-label", "Timer options for this event");
+  optionsButton.setAttribute("aria-haspopup", "dialog");
+  optionsButton.setAttribute("aria-expanded", "false");
+
+  const chevron = document.createElement("span");
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.textContent = "▾";
+  optionsButton.append(chevron);
+  optionsButton.addEventListener("click", () => {
+    if (latestRemainingSeconds > 0) {
+      onOpenTimerOptions?.(latestRemainingSeconds);
+    }
+  });
+
+  splitGroup.append(startTimerButton, optionsButton);
+  actions.append(splitGroup);
 
   body.append(header, meta, actions);
   dialog.append(accent, body);
@@ -259,6 +289,9 @@ export function eventDetailsCard({
   return {
     element: backdrop,
     update,
+    setTimerOptionsExpanded(open: boolean): void {
+      optionsButton.setAttribute("aria-expanded", String(open));
+    },
     destroy(): void {
       if (destroyed) return;
       destroyed = true;

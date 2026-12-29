@@ -185,4 +185,37 @@ describe("eventDetailsCard (#231)", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(onClose).toHaveBeenCalledTimes(3);
   });
+
+  it("renders a split combo button with primary start and dropdown timer options toggle (#273)", () => {
+    const onStart = vi.fn();
+    const onOpenOptions = vi.fn();
+    const card = eventDetailsCard({
+      event: makeEvent(),
+      now: new Date(2026, 11, 28, 12, 0, 0),
+      timeFormat: "12h",
+      onStartTimerUntilEnd: onStart,
+      onOpenTimerOptions: onOpenOptions,
+      onClose: vi.fn(),
+    });
+    document.body.append(card.element);
+
+    const optionsBtn = card.element.querySelector(
+      '[data-testid="event-details-timer-options"]'
+    ) as HTMLButtonElement;
+    expect(optionsBtn).not.toBeNull();
+    expect(optionsBtn.getAttribute("aria-label")).toBe("Timer options for this event");
+    expect(optionsBtn.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(optionsBtn.getAttribute("aria-expanded")).toBe("false");
+
+    optionsBtn.click();
+    expect(onOpenOptions).toHaveBeenCalledExactlyOnceWith(900);
+    expect(onStart).not.toHaveBeenCalled();
+
+    card.setTimerOptionsExpanded(true);
+    expect(optionsBtn.getAttribute("aria-expanded")).toBe("true");
+    card.setTimerOptionsExpanded(false);
+    expect(optionsBtn.getAttribute("aria-expanded")).toBe("false");
+
+    card.destroy();
+  });
 });

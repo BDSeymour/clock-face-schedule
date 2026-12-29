@@ -242,4 +242,41 @@ describe("the timer button / bidirectional view-toggle pill (#47, #48)", () => {
     expect(btn.hasAttribute("aria-pressed")).toBe(false);
     expect(btn.hasAttribute("aria-label")).toBe(false);
   });
+
+  it("applies event timer accent CSS variables when active and clears them when idle (#274)", () => {
+    const bar = teacherBar({
+      scale: "12h",
+      onScaleChange: vi.fn(),
+      onTimerClick: vi.fn(),
+    });
+    document.body.append(bar.element);
+    const btn = bar.element.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+
+    bar.setTimerState({
+      active: true,
+      remainingText: "05:00",
+      view: "timer",
+      accentColor: "#eab308",
+      accentLight: "#fde047",
+      accentForeground: "#0c0e12",
+    });
+    expect(btn.style.getPropertyValue("--timer-accent")).toBe("#eab308");
+    expect(btn.style.getPropertyValue("--timer-accent-light")).toBe("#fde047");
+    expect(btn.style.getPropertyValue("--timer-accent-fg")).toBe("#0c0e12");
+
+    bar.setTimerState({ active: true, remainingText: "05:00", view: "timer" });
+    expect(btn.style.getPropertyValue("--timer-accent")).toBe("");
+    expect(btn.style.getPropertyValue("--timer-accent-fg")).toBe("");
+
+    bar.setTimerState({
+      active: true,
+      remainingText: "05:00",
+      view: "timer",
+      accentColor: "#eab308",
+      accentForeground: "#0c0e12",
+    });
+    bar.setTimerState({ active: false });
+    expect(btn.style.getPropertyValue("--timer-accent")).toBe("");
+    expect(btn.style.getPropertyValue("--timer-accent-fg")).toBe("");
+  });
 });
