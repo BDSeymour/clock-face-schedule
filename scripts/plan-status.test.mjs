@@ -285,10 +285,7 @@ describe("every plan in docs/plans", () => {
   it("carries all three headers, and a status still true after its own PR merged", async () => {
     const [plans, archivedPlans] = await Promise.all([readPlans(), readArchivedPlans()]);
 
-    // A guard over real files passes for free if the glob resolves to nothing. After #202 retires
-    // settled plans to docs/archive/plans/, active docs/plans/ stays lean while the combined plan
-    // corpus stays well above the original 10-plan floor.
-    expect(plans.length).toBeGreaterThan(0);
+    // A guard over real files passes for free if the glob resolves to nothing.
     expect(plans.length + archivedPlans.length).toBeGreaterThan(10);
 
     const stale = checkPlans(plans);

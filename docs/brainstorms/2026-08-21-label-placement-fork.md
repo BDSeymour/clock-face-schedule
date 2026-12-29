@@ -1,11 +1,9 @@
 # Brainstorm: where a floating label is allowed to sit
 
-**Status:** partially retired — ~~the ring-vs-sides fork (#138, #98, #117)~~ **shipped in #232**;
-~~the margin hand-off (#148)~~ **shipped**; ~~#88 elliptical locus and off-centre/inward variants~~
-**rejected and promoted to ADR 0009 / `docs/REJECTED.md`**. Stays active in `docs/brainstorms/`
-until remaining open follow-ups settle: **#180** (merge fallback), **#121** (vertical edge clamp /
-label frame height), **#135** (card over status line), and **#177** (grow card into margin before
-truncating).
+**Status:** partially retired — ~~#138/#98/#117 side placement~~ **shipped in #232**; ~~#148
+margin hand-off~~ **shipped**; ~~#88 ellipse variants~~ **rejected and promoted to ADR 0009 /
+`docs/REJECTED.md`**. Stays active until open follow-ups settle: **#180**, **#121**, **#135**,
+**#177**.
 
 ## Why there is a fork at all
 

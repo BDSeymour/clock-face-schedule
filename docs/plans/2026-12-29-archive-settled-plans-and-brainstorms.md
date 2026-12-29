@@ -1,6 +1,6 @@
 # Archive Settled Plans and Promoted Brainstorms (#202)
 
-**Status:** in progress — tracked in #202
+**Status:** done — shipped in #266
 **Issue:** #202
 **Docs:** `docs/archive/README.md`, `docs/DESIGN.md`, `docs/REJECTED.md`, `scripts/plan-status.mjs`
 
@@ -32,6 +32,5 @@ adding noise to every new session's discovery pass.
 
 ## Verification
 
-- `npm run check-plans` (verifies both active `docs/plans/` and all 88 archived docs in
-  `docs/archive/plans/` and `docs/archive/brainstorms/`)
+- `npm run check-plans`
 - `npm test`
