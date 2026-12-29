@@ -9,6 +9,7 @@
 import {
   type FitTextResult,
   type TextWidthMeasurer,
+  WIDTH_EPSILON,
   normaliseText,
   packLines,
   textWidth
@@ -127,7 +128,7 @@ export function fitLabelToWidth(
       ? textWidth(trailingLine, effectiveTrailingSize, measureWidth)
       : 0;
   const trailing =
-    trailingLine !== undefined && trailingWidth <= textAreaWidth + 1e-6
+    trailingLine !== undefined && trailingWidth <= textAreaWidth + WIDTH_EPSILON
       ? trailingLine
       : undefined;
   const lines = trailing === undefined ? fit.lines : [...fit.lines, trailing];

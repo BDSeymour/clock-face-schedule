@@ -32,7 +32,7 @@ const NARROW_CHARS = " iltrfjI:.,;!'|()[]";
 const WIDE_CHARS = 'mwMW@%\u2026';
 
 /** Tolerance for floating-point accumulation when comparing proportional widths. */
-const WIDTH_EPSILON = 1e-6;
+export const WIDTH_EPSILON = 1e-6;
 
 /** Single-character ellipsis (U+2026), for budgets too tight to spend three chars on a marker. */
 const ELLIPSIS_CHAR = '…';
@@ -69,9 +69,11 @@ const MAX_UNBROKEN_EMOJI = 3;
 function glyphEmWidth(glyph: Glyph): number {
   if (glyph.width === EMOJI_WIDTH_UNITS) return PROPORTIONAL_WIDTH_EM.emoji;
   const ch = glyph.text;
-  if (NARROW_CHARS.indexOf(ch) !== -1) return PROPORTIONAL_WIDTH_EM.narrow;
-  if (WIDE_CHARS.indexOf(ch) !== -1) return PROPORTIONAL_WIDTH_EM.wide;
-  if (ch >= 'A' && ch <= 'Z') return PROPORTIONAL_WIDTH_EM.uppercase;
+  if (ch.length === 1) {
+    if (NARROW_CHARS.indexOf(ch) !== -1) return PROPORTIONAL_WIDTH_EM.narrow;
+    if (WIDE_CHARS.indexOf(ch) !== -1) return PROPORTIONAL_WIDTH_EM.wide;
+    if (ch >= 'A' && ch <= 'Z') return PROPORTIONAL_WIDTH_EM.uppercase;
+  }
   return PROPORTIONAL_WIDTH_EM.normal;
 }
 
@@ -84,7 +86,7 @@ export function proportionalTextWidth(
   fontSize: number,
   fontWeight?: number
 ): number {
-  if (!(fontSize > 0) || text.length === 0) return 0;
+  if (!Number.isFinite(fontSize) || fontSize <= 0 || text.length === 0) return 0;
   let ems = 0;
   for (const glyph of toGlyphs(text)) {
     ems += glyphEmWidth(glyph);
@@ -112,10 +114,12 @@ export function textWidth(
   measureWidth?: TextWidthMeasurer,
   fontWeight?: number
 ): number {
-  if (!(fontSize > 0) || text.length === 0) return 0;
-  return measureWidth
-    ? measureWidth(text, fontSize, fontWeight)
-    : proportionalTextWidth(text, fontSize, fontWeight);
+  if (!Number.isFinite(fontSize) || fontSize <= 0 || text.length === 0) return 0;
+  if (measureWidth) {
+    const measured = measureWidth(text, fontSize, fontWeight);
+    if (Number.isFinite(measured) && measured > 0) return measured;
+  }
+  return proportionalTextWidth(text, fontSize, fontWeight);
 }
 
 /** Truncate to `budget`, appending an ellipsis. Returns `text` unchanged if it fits. */
@@ -317,7 +321,9 @@ export function packLines(
   if (budget <= 0 || maxLines <= 0) return { lines: [], didOverflow: true };
 
   if (options !== undefined) {
-    if (!(options.fontSize > 0)) return { lines: [], didOverflow: true };
+    if (!Number.isFinite(options.fontSize) || options.fontSize <= 0) {
+      return { lines: [], didOverflow: true };
+    }
     const measure = (s: string) => textWidth(s, options.fontSize, options.measureWidth);
     if (measure(normalised) <= budget + WIDTH_EPSILON) {
       return { lines: [normalised], didOverflow: false };

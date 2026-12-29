@@ -38,7 +38,13 @@ import {
   durationFontSize
 } from './fit-label';
 import { PANEL_RESERVE_UNITS } from './label-margin';
-import { type TextWidthMeasurer, normaliseText, packLines, textWidth } from './pack-lines';
+import {
+  type TextWidthMeasurer,
+  WIDTH_EPSILON,
+  normaliseText,
+  packLines,
+  textWidth
+} from './pack-lines';
 import {
   SUPERSCRIPT_SCALE,
   type TimeFormat,
@@ -581,15 +587,15 @@ function layoutEntryLines(
   const timeWidth = hasTime
     ? measureTimeSegmentsWidth(entry.timeSegments, fontSize, measureWidth)
     : 0;
-  const timeFits = hasTime && timeWidth <= textAreaWidth + 1e-6;
+  const timeFits = hasTime && timeWidth <= textAreaWidth + WIDTH_EPSILON;
   const dur = entry.duration && entry.duration.length > 0 ? entry.duration : undefined;
   const durFitsAlone =
-    dur !== undefined && textWidth(dur, durFontSize, measureWidth) <= textAreaWidth + 1e-6;
+    dur !== undefined && textWidth(dur, durFontSize, measureWidth) <= textAreaWidth + WIDTH_EPSILON;
   const inlineDuration = sharedTrailingLine && dur !== undefined ? ` ${dur}` : undefined;
   const sharedFits =
     timeFits &&
     inlineDuration !== undefined &&
-    timeWidth + textWidth(inlineDuration, durFontSize, measureWidth) <= textAreaWidth + 1e-6;
+    timeWidth + textWidth(inlineDuration, durFontSize, measureWidth) <= textAreaWidth + WIDTH_EPSILON;
 
   if (sharedFits && inlineDuration !== undefined) {
     lines.push(`${segmentsToPlainText(entry.timeSegments)}${inlineDuration}`);

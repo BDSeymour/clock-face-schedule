@@ -90,6 +90,18 @@ describe('proportionalTextWidth and width-mode packLines (#230)', () => {
       didOverflow: true
     });
   });
+
+  it('falls back to proportionalTextWidth on non-finite/non-positive custom measureWidth and guards Infinity fontSize', () => {
+    const nanMeasurer = () => Number.NaN;
+    const negMeasurer = () => -5;
+    expect(textWidth('Lunch', 20, nanMeasurer)).toBeCloseTo(proportionalTextWidth('Lunch', 20), 6);
+    expect(textWidth('Lunch', 20, negMeasurer)).toBeCloseTo(proportionalTextWidth('Lunch', 20), 6);
+    expect(proportionalTextWidth('Lunch', Number.POSITIVE_INFINITY)).toBe(0);
+    expect(packLines('Lunch', 100, 1, { fontSize: Number.POSITIVE_INFINITY })).toEqual({
+      lines: [],
+      didOverflow: true
+    });
+  });
 });
 
 describe('normaliseText', () => {

@@ -48,7 +48,7 @@ export function createCanvasTextMeasurer(
   const emCache = new Map<string, number>();
 
   return (text: string, fontSize: number, fontWeight?: number): number => {
-    if (!(fontSize > 0) || text.length === 0) return 0;
+    if (!Number.isFinite(fontSize) || fontSize <= 0 || text.length === 0) return 0;
 
     if (!ctxResolved) {
       ctxResolved = true;
@@ -76,7 +76,8 @@ export function createCanvasTextMeasurer(
       }
       ems = measured / REFERENCE_FONT_SIZE;
       if (emCache.size >= MAX_CACHE_ENTRIES) {
-        emCache.clear();
+        const oldest = emCache.keys().next().value;
+        if (oldest !== undefined) emCache.delete(oldest);
       }
       emCache.set(key, ems);
     }

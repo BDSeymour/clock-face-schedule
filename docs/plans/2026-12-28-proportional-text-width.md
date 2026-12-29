@@ -1,6 +1,6 @@
 # Replace Flat `CHAR_WIDTH_RATIO = 0.6` with Proportional Width Measurement
 
-**Status:** in progress — tracked in #230
+**Status:** done — shipped in #261
 **Issue:** #230
 **Docs:** ADR 0003 & ADR 0009 in `docs/DESIGN.md`
 
