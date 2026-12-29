@@ -9,49 +9,62 @@ import { describe, expect, it } from "vitest";
  * top-level expression in the barrel (a module-scope `new RegExp(...)` or `roundCoord(...)` call)
  * silently drags client dial geometry or emoji tables into `Code.gs`.
  *
- * Bundling `src/server/main.ts` in memory with the same esbuild configuration as `scripts/build.mjs`
- * keeps this guard independent of whether `npm run build` ran before `npm test`.
+ * Inspecting esbuild's `metafile` (`bytesInOutput` per input module) catches any leaked module
+ * regardless of identifier renaming or minification, and bundling in memory keeps this guard
+ * independent of whether `npm run build` ran before `npm test`.
  */
 async function bundleServerInMemory() {
   const result = await build({
     entryPoints: ["src/server/main.ts"],
+    outfile: "Code.gs",
     bundle: true,
     format: "iife",
     target: "es2019",
     legalComments: "none",
     globalName: "__server",
+    metafile: true,
     write: false,
     logLevel: "silent",
   });
-  return result.outputFiles[0].text;
+  return {
+    code: result.outputFiles[0].text,
+    output: result.metafile.outputs["Code.gs"],
+  };
 }
+
+/**
+ * Only `contrast.ts` (`relativeLuminance`) is used by the server; the other three currently emit
+ * tiny pre-existing non-literal constant initializers (`TITLE_LINE_OFFSET_RATIO`, `TWELVE_HOUR_SCALE`)
+ * totalling 526 bytes. Pinning both the allowed module set and the combined byte ceiling (1,531 B)
+ * prevents any new geometry/emoji leak while still permitting future shrinkage.
+ */
+const ALLOWED_SERVER_CLOCK_MODULES = new Set([
+  "src/shared/clock/arc-title-layout.ts",
+  "src/shared/clock/clock-utils.ts",
+  "src/shared/clock/contrast.ts",
+  "src/shared/clock/scale.ts",
+]);
+const MAX_SERVER_CLOCK_BYTES = 1531;
 
 describe("server bundle isolation (ADR 0003 / #193)", () => {
   it("keeps dial geometry, panel layout, and emoji tables out of Code.gs", async () => {
-    const code = await bundleServerInMemory();
+    const { code, output } = await bundleServerInMemory();
 
     // Positive sanity check so an empty or broken bundle cannot pass vacuously.
     expect(code).toContain("doGet");
     expect(code).toContain("getEvents");
     expect(code).toContain("relativeLuminance");
 
-    const forbidden = [
-      "DIAL_VIEWBOX_SIZE",
-      "EDGE_MARGIN",
-      "ARC_BAND_RATIO",
-      "TITLE_FONT_SIZE_RATIO",
-      "PANEL_CARD_FONT_SIZE",
-      "PANEL_RESERVE_UNITS",
-      "roundCoord",
-      "computeArcTitleLayout",
-      "planAgendaCards",
-      "EMOJI_SEQUENCE",
-      "Extended_Pictographic",
-      "21.2576",
-    ];
+    const emittedClockInputs = Object.entries(output.inputs)
+      .filter(([file, info]) => file.startsWith("src/shared/clock/") && info.bytesInOutput > 0)
+      .map(([file, info]) => ({ file, bytes: info.bytesInOutput }));
 
-    for (const symbol of forbidden) {
-      expect(code, `server bundle unexpectedly contains ${symbol}`).not.toContain(symbol);
-    }
+    const unexpected = emittedClockInputs.filter(
+      ({ file }) => !ALLOWED_SERVER_CLOCK_MODULES.has(file)
+    );
+    expect(unexpected, "unexpected src/shared/clock modules emitted into Code.gs").toEqual([]);
+
+    const totalClockBytes = emittedClockInputs.reduce((sum, entry) => sum + entry.bytes, 0);
+    expect(totalClockBytes).toBeLessThanOrEqual(MAX_SERVER_CLOCK_BYTES);
   });
 });

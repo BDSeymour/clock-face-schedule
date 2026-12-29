@@ -1,6 +1,6 @@
 # Move Shared Dial ViewBox Constants and Guard `Code.gs`
 
-**Status:** in progress — tracked in #193
+**Status:** done — shipped in #263
 **Issue:** #193
 **Docs:** ADR 0003 (no architecture change; pure constant relocation + bundle isolation guard)
 

@@ -1,10 +1,6 @@
 /**
  * The dial's three pure viewBox-unit constants (#193).
  *
- * They live in `src/shared/clock/` rather than `src/client/render/analog-clock.ts` so node-side
- * layout modules and tests can reference the dial's band geometry directly instead of restating
- * `(600 / 2 − 8) × 0.26 = 75.92`, while `src/shared/` stays free of DOM types (ADR 0003).
- *
  * Keep every export here a bare numeric literal: `src/server/map-event.ts` imports the
  * `shared/clock` barrel, and bare literals tree-shake cleanly out of `build/Code.gs` whereas
  * module-scope function calls (like `roundCoord(...)`) do not.

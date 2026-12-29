@@ -121,10 +121,9 @@ export interface PanelModeConfig {
  * through `map-event.ts`'s import of the barrel, growing `Code.gs` by 322 bytes of geometry the
  * server has no business carrying (ADR 0003). `index.ts` records the same trap from a regex that
  * would not tree-shake. So this takes the shape `PANEL_CARD_STROKE` below already uses: a literal,
- * with `panel-layout.test.ts` and `agenda-panel.test.ts` asserting it against the size
- * `computeArcTitleLayout` returns for the ring built from `./dial-geometry`, and
- * `scripts/server-bundle.test.mjs` guarding `Code.gs` against any geometry leak. The guard is the
- * test, not the expression.
+ * guarded by `panel-layout.test.ts` (against `computeArcTitleLayout` over `./dial-geometry`) and
+ * `scripts/server-bundle.test.mjs` (against `Code.gs` leaks). The guard is the test, not the
+ * expression.
  *
  * What it costs, and it is the only entry that is a cost: reading distance goes from 6.77 m to
  * **5.53 m** by the distance/150 convention. #70's argument for the panel survives it — a three-deep
