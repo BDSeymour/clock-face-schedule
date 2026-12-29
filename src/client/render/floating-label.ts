@@ -156,6 +156,8 @@ export interface FloatingLabelParams {
   verticalNudge?: number;
   /** Optional text width measurer (#230); defaults to browser `measureCardTextWidth`. */
   measureWidth?: TextWidthMeasurer;
+  /** Opt-in interactive hit target for opening the Event Details Card (#231). */
+  interactive?: boolean;
 }
 
 /** Everything about where a card lands, without building any of it. */
@@ -280,6 +282,7 @@ export function floatingLabel(
 ): SVGGElement {
   const {
     id,
+    text,
     anchorAngle,
     anchorRadius,
     color,
@@ -287,6 +290,7 @@ export function floatingLabel(
     cy,
     fontSize = DEFAULT_FONT_SIZE,
     verticalNudge = 0,
+    interactive = false,
   } = params;
   const anchor = polarToCartesian(cx, cy, anchorRadius, anchorAngle);
   const geometry = precomputed
@@ -311,7 +315,14 @@ export function floatingLabel(
   // Stop the connector at the card's edge rather than letting it run underneath the fill.
   const connectorEnd = rectEdgeIntersection(centre, width, height, anchor);
 
-  const group = svg("g", { "data-testid": `floating-label-${id}` });
+  const group = svg("g", {
+    "data-testid": `floating-label-${id}`,
+    "data-event-id": id,
+    class: interactive ? "event-interactive" : undefined,
+    role: interactive ? "button" : undefined,
+    tabindex: interactive ? 0 : undefined,
+    "aria-label": interactive ? `Event: ${text}` : undefined,
+  });
 
   group.append(
     svg("line", {

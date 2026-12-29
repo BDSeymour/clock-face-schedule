@@ -812,4 +812,127 @@ describe("bootDisplay coordinator (#156)", () => {
     expect(chosenLabelLocus(bare, "sides", "")).toBe("clear");
     expect(chosenLabelLocus(bare, "ring", "")).toBeNull();
   });
+
+  it("opens Event Details Card from arcs, floating labels, and agenda cards, starts timer until event ends, and guards active-timer replacement (#231)", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    const audio = createFakeAudioContext();
+    const savedWires: string[] = [];
+
+    mockBox(fixtures.board, () => makeRect(0, 0, 1920, 1000));
+    mockBox(fixtures.dial, () => makeRect(0, 0, 1400, 1000));
+    mockBox(fixtures.panel, () => makeRect(1400, 0, 420, 1000));
+
+    let currentTime = new Date(2026, 11, 28, 3, 0, 0, 0);
+    const handle = bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>(name: string, ...args: unknown[]): Promise<T> => {
+        if (name === "savePreferences") savedWires.push(String(args[0]));
+        return String(args[0] ?? "") as unknown as T;
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => audio.context,
+    });
+
+    // 1. Clicking an upcoming floating label ("f" Parent Teacher Conference...) shows full title and no timer shortcut.
+    const floatingF = fixtures.dial.querySelector('[data-testid="floating-label-f"]') as Element;
+    expect(floatingF.getAttribute("role")).toBe("button");
+    floatingF.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    expect(
+      fixtures.display.querySelector('[data-testid="event-details-title"]')?.textContent
+    ).toBe("Parent Teacher Conference Planning Committee");
+    expect(
+      fixtures.display.querySelector(".event-details-actions")?.hasAttribute("hidden")
+    ).toBe(true);
+
+    // Dismiss via Escape.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+
+    // 2. Clicking the active draining agenda card ("n" Tidy Up and Line Up, 14 min remaining) shows the shortcut.
+    const agendaN = fixtures.panel.querySelector('[data-testid="agenda-card-group-n"]') as Element;
+    expect(agendaN.getAttribute("role")).toBe("button");
+    agendaN.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    expect(
+      fixtures.display.querySelector('[data-testid="event-details-title"]')?.textContent
+    ).toBe("Tidy Up and Line Up");
+    expect(
+      fixtures.display.querySelector('[data-testid="event-details-timer-countdown"]')?.textContent
+    ).toBe("14:00");
+
+    // Start Timer Until Event Ends -> opens Timer View with 14:00 without overwriting saved timerDurationSeconds pref.
+    (
+      fixtures.display.querySelector(
+        '[data-testid="event-details-start-timer"]'
+      ) as HTMLButtonElement
+    ).click();
+
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+    const timerView = fixtures.board.querySelector("#timer-view") as HTMLElement;
+    expect(timerView.hasAttribute("hidden")).toBe(false);
+    expect(
+      timerView.querySelector('[data-testid="timer-face-readout"]')?.textContent
+    ).toBe("14:00");
+    expect(savedWires).toEqual([]);
+
+    // 3. Switch back to clock view, advance 2 minutes, click active event arc "n" -> triggers #47 replace confirmation.
+    (fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement).click();
+    currentTime = new Date(2026, 11, 28, 3, 2, 0, 0);
+    timers.fireInterval(TICK_INTERVAL_MS);
+
+    const arcN = fixtures.dial.querySelector('[data-testid="event-arc-group-n"]') as Element;
+    expect(arcN.getAttribute("role")).toBe("button");
+    arcN.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    (
+      fixtures.display.querySelector(
+        '[data-testid="event-details-start-timer"]'
+      ) as HTMLButtonElement
+    ).click();
+
+    // Replace confirmation modal opens on top of details card.
+    const confirmDialog = fixtures.display.querySelector('[data-testid="timer-clear-dialog"]');
+    expect(confirmDialog?.textContent).toContain("Replace Active Timer?");
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).not.toBeNull();
+
+    // Escape dismisses ONLY the confirm dialog, keeping the details card open.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(fixtures.display.querySelector('[data-testid="timer-clear-dialog"]')).toBeNull();
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).not.toBeNull();
+
+    // Confirm replacement after 30s delay -> recomputes fresh 11:30 remaining rather than stale 12:00.
+    (
+      fixtures.display.querySelector(
+        '[data-testid="event-details-start-timer"]'
+      ) as HTMLButtonElement
+    ).click();
+    currentTime = new Date(2026, 11, 28, 3, 2, 30, 0);
+    (
+      fixtures.display.querySelector('[data-testid="timer-clear-confirm"]') as HTMLButtonElement
+    ).click();
+
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+    expect(timerView.hasAttribute("hidden")).toBe(false);
+    expect(
+      timerView.querySelector('[data-testid="timer-face-readout"]')?.textContent
+    ).toBe("11:30");
+
+    // 4. After stop(), clicking an arc no longer opens the details card.
+    handle.stop();
+    arcN.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+  });
 });

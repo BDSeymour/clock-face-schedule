@@ -256,11 +256,28 @@ describe("eventArc", () => {
       );
     });
 
-    it("is read-only — no button role, no tab stop", () => {
+    it("is read-only by default — no button role, no tab stop", () => {
       const group = render();
 
       expect(group.getAttribute("role")).toBe("img");
       expect(group.hasAttribute("tabindex")).toBe(false);
+      expect(group.getAttribute("data-event-id")).toBe("e1");
+    });
+
+    it("supports opt-in interactive hit target attributes (#231)", () => {
+      const group = eventArc({
+        event: makeEvent(),
+        cx: CX,
+        cy: CY,
+        innerRadius: INNER,
+        outerRadius: OUTER,
+        interactive: true,
+      });
+
+      expect(group.getAttribute("role")).toBe("button");
+      expect(group.getAttribute("tabindex")).toBe("0");
+      expect(group.getAttribute("class")).toBe("event-interactive");
+      expect(group.getAttribute("data-event-id")).toBe("e1");
     });
   });
 
