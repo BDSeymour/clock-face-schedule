@@ -95,6 +95,8 @@ export interface AgendaPanelParams {
   agendaMode?: AgendaMode;
   /** Optional text width measurer (#230); defaults to browser `measureCardTextWidth`. */
   measureWidth?: TextWidthMeasurer;
+  /** Opt-in interactive hit targets on timed agenda cards and all-day pills (#231). */
+  interactive?: boolean;
 }
 
 export interface AgendaCardAnchor extends Rect {
@@ -207,6 +209,7 @@ export function agendaPanel({
   agendaSide = "right",
   agendaMode = "scrolling",
   measureWidth = measureCardTextWidth,
+  interactive = false,
 }: AgendaPanelParams): AgendaPanelHandle {
   let currentMode: PanelMode = mode;
   let currentAgendaSide: ResolvedAgendaSide = agendaSide;
@@ -349,7 +352,15 @@ export function agendaPanel({
 
     allDayLayer.textContent = "";
     for (const pill of band.pills) {
-      allDayLayer.append(
+      const pillGroup = svg("g", {
+        "data-testid": `agenda-allday-group-${pill.id}`,
+        "data-event-id": pill.id,
+        class: interactive ? "event-interactive" : undefined,
+        role: interactive ? "button" : undefined,
+        tabindex: interactive ? 0 : undefined,
+        "aria-label": interactive ? `All-day event: ${pill.title}` : undefined,
+      });
+      pillGroup.append(
         ...eventCardNodes({
           idPrefix: "agenda-allday",
           id: pill.id,
@@ -362,6 +373,7 @@ export function agendaPanel({
           fontSize: ALL_DAY_FONT_SIZE,
         })
       );
+      allDayLayer.append(pillGroup);
     }
     if (band.overflowBadge) {
       const badge = band.overflowBadge;
@@ -424,9 +436,14 @@ export function agendaPanel({
       );
     } else {
       for (const card of shiftedCards) {
-        const wrapperAttrs: Record<string, string | number> = {
-          class: "agenda-card-group",
+        const isInteractiveCard = interactive && !card.isGap;
+        const wrapperAttrs: Record<string, string | number | undefined> = {
+          class: isInteractiveCard ? "agenda-card-group event-interactive" : "agenda-card-group",
           "data-testid": card.isGap ? "agenda-card-gap" : `agenda-card-group-${card.id}`,
+          "data-event-id": card.isGap ? undefined : card.id,
+          role: isInteractiveCard ? "button" : undefined,
+          tabindex: isInteractiveCard ? 0 : undefined,
+          "aria-label": isInteractiveCard ? `Event: ${card.title}` : undefined,
         };
         if (card.isElapsed) {
           wrapperAttrs["data-elapsed"] = "true";

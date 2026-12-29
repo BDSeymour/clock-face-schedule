@@ -250,6 +250,8 @@ export interface AnalogClockParams {
    * Works on the ring as well as the sides when explicitly requested.
    */
   labelLocus?: LabelLocus;
+  /** Opt-in interactive hit targets on event arcs and floating labels (#231). */
+  interactive?: boolean;
 }
 
 /** #138's fork, as something a render can be asked for. */
@@ -312,6 +314,7 @@ export function analogClock({
   panelEdgeX,
   labelPlacement = "sides",
   labelLocus = labelPlacement === "sides" ? "clear" : null,
+  interactive = false,
 }: AnalogClockParams): AnalogClockHandle {
   /**
    * Both re-bound by `setScale`, so the parameter is the dial's opening scale rather than its
@@ -570,6 +573,7 @@ export function analogClock({
           nowAngle,
           showDuration: showDurations,
           deepClusterEmoji: isDeepCluster,
+          interactive,
         })
       );
 
@@ -594,6 +598,7 @@ export function analogClock({
             duration: showDurations
               ? formatEventDuration(event.durationMinutes) || undefined
               : undefined,
+            interactive,
           },
         });
       }
