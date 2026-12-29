@@ -7,6 +7,8 @@
  * restoration; there is no detail surface here, and inventing one is a UX task rather than a port.
  */
 import {
+  ARC_DURATION_BASELINE_SHIFT_RATIO,
+  ARC_DURATION_INLINE_SEPARATOR,
   type ArcFeathers,
   type ArcTitleLayout,
   type ClockEvent,
@@ -14,6 +16,7 @@ import {
   type OccludedSpan,
   adjustCompositeForContrast,
   adjustForContrast,
+  arcDurationFontSize,
   combineTitleWithEmoji,
   compositeOver,
   computeArcFeathers,
@@ -25,11 +28,13 @@ import {
   describeArc,
   describeTextArc,
   fitDurationLine,
+  fitInlineDuration,
   formatEventDuration,
   normaliseAngle,
   polarToCartesian,
   readableTextColor,
   roundCoord,
+  stackedDurationOffsets,
   textFlipCoverage,
 } from "../../shared/clock";
 import { svg } from "../svg";
@@ -747,16 +752,11 @@ export function eventArc({
     // putting line one on the outer radius made lower-half titles read bottom-up.
     const isBottomHalf = midAngle > 90 && midAngle < 270;
 
-    // #35's second duration channel takes the line a one-line title left free, at the radius a
-    // two-line title's second line already occupies — so it adds no new radial arithmetic. A title
-    // already on two lines has spent the arc's text budget: a three-line stack measures 34.01 of a
-    // lone arc's 37.96 half-band, and overruns every stacked ring.
-    //
-    // `fitDurationLine` owns the rest of the gating, including re-checking the *title* against the
-    // radius this line displaces it onto. The stroke width it is handed is the elapsed outline's,
-    // the widest thing drawn on this arc's own outline — and it is passed whether or not this arc
-    // has elapsed, because a duration line appearing at the moment an event finished would flicker
-    // on the wall.
+    const durFontSize = arcDurationFontSize(titleFontSize);
+
+    // #35 + #269: 1-line titles stack a 0.7× duration below using tight-centred asymmetric radii
+    // (+11.56u balanced clearance); wrapped 2-line titles share line 2 inline (" · <dur>") when
+    // circumference permits, avoiding an impossible 3rd curved line (-2.26u radial clearance).
     const durationLine =
       showDuration && fit.lines.length === 1
         ? fitDurationLine({
@@ -772,19 +772,45 @@ export function eventArc({
           })
         : undefined;
 
+    const inlineDuration =
+      showDuration && fit.lines.length === 2
+        ? fitInlineDuration({
+            durationMinutes: event.durationMinutes,
+            arcSpan,
+            lineText: fit.lines[1],
+            titleRadius,
+            fontSize: titleFontSize,
+            innerRadius,
+            outerRadius,
+            bandThickness: band,
+            edgeStrokeWidth,
+          })
+        : undefined;
+
     const lines = durationLine === undefined ? fit.lines : [fit.lines[0], durationLine];
 
-    const radii =
-      lines.length === 2
-        ? isBottomHalf
-          ? [titleRadius - lineOffset, titleRadius + lineOffset]
-          : [titleRadius + lineOffset, titleRadius - lineOffset]
-        : [titleRadius];
+    let radii: number[];
+    if (durationLine !== undefined) {
+      const { titleOffset, durationOffset } = stackedDurationOffsets(titleFontSize, durFontSize);
+      radii = isBottomHalf
+        ? [titleRadius - titleOffset, titleRadius + durationOffset]
+        : [titleRadius + titleOffset, titleRadius - durationOffset];
+    } else if (lines.length === 2) {
+      radii = isBottomHalf
+        ? [titleRadius - lineOffset, titleRadius + lineOffset]
+        : [titleRadius + lineOffset, titleRadius - lineOffset];
+    } else {
+      radii = [titleRadius];
+    }
 
     const titleGroup = svg("g", { "data-testid": `event-title-${id}` });
+    const inlineBaselineShift = roundCoord(
+      (titleFontSize - durFontSize) * ARC_DURATION_BASELINE_SHIFT_RATIO
+    );
 
     radii.forEach((radius, index) => {
       const isDurationLine = durationLine !== undefined && index === 1;
+      const isInlineDurationLine = inlineDuration !== undefined && index === 1;
       const pathId = `text-path-${id}-${index}`;
 
       defs.append(
@@ -799,18 +825,29 @@ export function eventArc({
       // has its own typographic context and there is no SVG 2 path-sequencing question. A draining
       // arc adds a second copy per line — see `titleLayers`.
       for (const layer of titleLayers) {
+        const textPathChildren = isInlineDurationLine
+          ? [
+              svg("tspan", {}, [lines[index]]),
+              svg(
+                "tspan",
+                {
+                  "data-testid": `event-duration-${id}`,
+                  "font-size": durFontSize,
+                  "font-weight": 400,
+                  dy: inlineBaselineShift,
+                },
+                [`${ARC_DURATION_INLINE_SEPARATOR}${inlineDuration}`]
+              ),
+            ]
+          : [lines[index]];
+
         titleGroup.append(
           svg(
             "text",
             {
               "data-testid": isDurationLine ? `event-duration-${id}` : undefined,
               "data-title-layer": layer.name,
-              "font-size": titleFontSize,
-              // The duration sits a weight below the name rather than a size below it. The
-              // brainstorm is explicit that duration "is the content" here, not a caption — and
-              // shrinking the text is the one de-emphasis that costs legibility, which on a stacked
-              // ring is already the scarce thing. Opacity was the other option and was rejected: it
-              // trades contrast away, and #15/#27 are both about not doing that.
+              "font-size": isDurationLine ? durFontSize : titleFontSize,
               "font-weight": isDurationLine ? 400 : 500,
               fill: layer.fill,
               mask: layer.mask && `url(#${layer.mask.id})`,
@@ -825,7 +862,7 @@ export function eventArc({
                   "text-anchor": "middle",
                   "dominant-baseline": "central",
                 },
-                [lines[index]]
+                textPathChildren
               ),
             ]
           )

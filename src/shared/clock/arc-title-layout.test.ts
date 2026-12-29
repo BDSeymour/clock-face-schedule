@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ARC_DURATION_INLINE_SEPARATOR,
   INK_HEIGHT_RATIO,
   TITLE_EDGE_CLEARANCE,
   TITLE_FONT_SIZE_RATIO,
   TITLE_LINE_OFFSET_RATIO,
   TITLE_RADIUS_RATIO,
   TWO_LINE_MIN_SPAN_DEGREES,
+  arcDurationFontSize,
   computeArcTitleLayout,
-  fitDurationLine
+  fitDurationLine,
+  fitInlineDuration,
+  stackedDurationOffsets
 } from './arc-title-layout';
 import { arcCharBudget } from './fit-title';
 
@@ -426,34 +430,34 @@ describe('fitDurationLine', () => {
     expect(fitDurationLine({ ...loneArc, durationMinutes: 145, arcSpan: 60 })).toBe('2 hr 25');
   });
 
-  it('returns nothing when the string exceeds the budget at its own radius', () => {
-    // 7 units of "2 hr 25" against a 10° arc, whose budget at the second line's radius is 3.
-    const lineRadius = loneArc.titleRadius - loneArc.fontSize * TITLE_LINE_OFFSET_RATIO;
-    expect(arcCharBudget(10, lineRadius, loneArc.fontSize)).toBeLessThan(7);
+  it('returns nothing when the string exceeds the 0.7x budget at its own radius', () => {
+    const durFontSize = arcDurationFontSize(loneArc.fontSize);
+    const { durationOffset } = stackedDurationOffsets(loneArc.fontSize, durFontSize);
+    const lineRadius = loneArc.titleRadius - durationOffset;
+    // 7 units of "2 hr 25" against a 10° arc, whose 0.7x budget at the duration radius is 4.
+    expect(arcCharBudget(10, lineRadius, durFontSize)).toBeLessThan(7);
     expect(fitDurationLine({ ...loneArc, durationMinutes: 145, arcSpan: 10 })).toBeUndefined();
   });
 
-  // The two lines straddle the band's centre, so the *same* string on the same arc can fit one and
-  // not the other. Budgeting at the title's own radius would silently overrun the inner line.
-  it("budgets against the inner radius, not the title's own", () => {
-    const wide = { ...loneArc, durationMinutes: 145, arcSpan: 21 };
+  // The two lines straddle the band's centre, so the *same* string on the same arc can fit the
+  // centre radius and not the tighter displaced radius. Budgeting at titleRadius would overrun.
+  it("budgets against the displaced inner radius, not the title's own", () => {
+    const durFontSize = arcDurationFontSize(loneArc.fontSize);
+    // 7 chars at 14.8803u needs 14.10° at titleRadius (254.04u) and 14.91° at durationInner (240.22u).
+    const wide = { ...loneArc, durationMinutes: 145, arcSpan: 14.5 };
 
-    expect(arcCharBudget(21, wide.titleRadius, wide.fontSize)).toBeGreaterThanOrEqual(7);
+    expect(arcCharBudget(14.5, wide.titleRadius, durFontSize)).toBeGreaterThanOrEqual(7);
     expect(fitDurationLine(wide)).toBeUndefined();
   });
 
   // Adding this line displaces the title onto the opposite radius, and which one that is flips with
   // the half of the dial — so on the lower half a title fitted at the centre is moved *inward* onto
-  // a 4.6% smaller budget. Measuring only the duration would let the title overrun the arc it was
-  // measured against, and the two mirror-image arcs would disagree about whether it fits.
+  // a tighter budget. Measuring only the duration would let the title overrun its displaced arc.
   it('refuses when the title itself would not fit the radius it is displaced onto', () => {
     const arcSpan = 33;
-    const innerBudget = arcCharBudget(
-      arcSpan,
-      loneArc.titleRadius - loneArc.fontSize * TITLE_LINE_OFFSET_RATIO,
-      loneArc.fontSize
-    );
-    // A title one character past what the inner line can carry, and a duration well within it.
+    const durFontSize = arcDurationFontSize(loneArc.fontSize);
+    const { titleOffset } = stackedDurationOffsets(loneArc.fontSize, durFontSize);
+    const innerBudget = arcCharBudget(arcSpan, loneArc.titleRadius - titleOffset, loneArc.fontSize);
     const titleLine = 'x'.repeat(innerBudget + 1);
 
     expect(fitDurationLine({ ...loneArc, titleLine, durationMinutes: 120, arcSpan })).toBeUndefined();
@@ -505,10 +509,13 @@ describe('fitDurationLine', () => {
    * "🎮 Game Time / 1 hr 30" sat on the elapsed outline of its own arc.
    */
   describe('clearing what is stroked on the ring edges', () => {
+    // At 0.7x tight-centred stacking (#269), radial stack half-height shrinks from 1.25x to 1.07x
+    // titleFontSize: depths 1–3 clear today's 0.07 outline when band-aside, while depth 4 (-0.54u)
+    // still fails. Real dials still gate depths >= 2 via the lone-arc bandThickness check above.
     it.each([
       [1, '2 hr'],
       [2, '2 hr'],
-      [3, undefined],
+      [3, '2 hr'],
       [4, undefined]
     ])('at %i deep, band aside → %s', (depth, expected) => {
       expect(fitDurationLine({ ...ringAlone(depth), durationMinutes: 120, arcSpan: 60 })).toBe(
@@ -516,28 +523,25 @@ describe('fitDurationLine', () => {
       );
     });
 
-    // #78. Three deep is the depth the two models disagree about: the em box left 0.93 units of
-    // headroom there and real ink overruns the outline by 0.32. Rendered output is unaffected —
-    // the legibility gate already refuses every stacked ring — but the gate that is *about* the
-    // stroke now answers for the text that is actually drawn.
-    it('refuses a three-deep ring the em-box model would have admitted', () => {
-      const shape = { ...ringAlone(3), durationMinutes: 120, arcSpan: 60 };
-      const reach = shape.edgeStrokeWidth / 2 + 1;
+    it('refuses a four-deep ring whose real ink overruns the outline while em-box would pass', () => {
+      const shape = { ...ringAlone(4), durationMinutes: 120, arcSpan: 60 };
+      const reach = shape.edgeStrokeWidth / 2 + TITLE_EDGE_CLEARANCE;
       const room = (shape.outerRadius - shape.innerRadius) / 2 - reach;
+      const durFontSize = arcDurationFontSize(shape.fontSize);
+      const { stackHalfHeight } = stackedDurationOffsets(shape.fontSize, durFontSize);
+      const emHalfHeight = ((shape.fontSize + durFontSize) * 1.0 + shape.fontSize * 0.1) / 2;
 
-      expect(shape.fontSize * (TITLE_LINE_OFFSET_RATIO + 0.5)).toBeLessThan(room);
-      expect(shape.fontSize * (TITLE_LINE_OFFSET_RATIO + INK_HEIGHT_RATIO / 2)).toBeGreaterThan(room);
+      expect(emHalfHeight).toBeLessThan(room);
+      expect(stackHalfHeight).toBeGreaterThan(room);
       expect(fitDurationLine(shape)).toBeUndefined();
     });
 
     it('answers to the stroke the caller passes, not to a fixed one', () => {
-      // The regression this gate was written for, at the shallowest depth that still isolates it:
-      // two deep clears today's 0.07 outline and does not clear the 0.12 the halo used.
       expect(fitDurationLine({ ...ringAlone(2), durationMinutes: 120, arcSpan: 60 })).toBe('2 hr');
       expect(
         fitDurationLine({
           ...ringAlone(2),
-          edgeStrokeWidth: BAND * 0.12,
+          edgeStrokeWidth: BAND * 0.18,
           durationMinutes: 120,
           arcSpan: 60
         })
@@ -545,7 +549,6 @@ describe('fitDurationLine', () => {
     });
 
     it('is about the stroke, not about the ring being thin', () => {
-      // The same four-deep ring that fails above passes with nothing stroked on its edges.
       expect(fitDurationLine({ ...ringAlone(4), durationMinutes: 120, arcSpan: 60 })).toBeUndefined();
       expect(
         fitDurationLine({ ...ringAlone(4), edgeStrokeWidth: 0, durationMinutes: 120, arcSpan: 60 })
@@ -553,14 +556,66 @@ describe('fitDurationLine', () => {
     });
 
     it('checks both edges, not just the outward one', () => {
-      // The stack is symmetric about titleRadius, so a title pushed off-centre fails on whichever
-      // side it was pushed toward. Neither is more forgiving than the other.
       const centred = ring(1);
       const shiftedIn = { ...centred, titleRadius: centred.innerRadius + centred.fontSize * 0.4 };
       const shiftedOut = { ...centred, titleRadius: centred.outerRadius - centred.fontSize * 0.4 };
 
       expect(fitDurationLine({ ...shiftedIn, durationMinutes: 120, arcSpan: 60 })).toBeUndefined();
       expect(fitDurationLine({ ...shiftedOut, durationMinutes: 120, arcSpan: 60 })).toBeUndefined();
+    });
+  });
+
+  describe('stackedDurationOffsets & fitInlineDuration (#269)', () => {
+    it('sizes duration at 0.7x and centres the asymmetric stack with balanced +11.56u clearance', () => {
+      const durFs = arcDurationFontSize(loneArc.fontSize);
+      expect(durFs).toBe(14.8803);
+
+      const { titleOffset, durationOffset, stackHalfHeight } = stackedDurationOffsets(
+        loneArc.fontSize,
+        durFs
+      );
+      const inkGap =
+        titleOffset + durationOffset - ((loneArc.fontSize + durFs) * INK_HEIGHT_RATIO) / 2;
+      const reach = loneArc.edgeStrokeWidth / 2 + TITLE_EDGE_CLEARANCE;
+      const clearance = (loneArc.outerRadius - loneArc.innerRadius) / 2 - reach - stackHalfHeight;
+
+      expect(inkGap).toBeCloseTo(loneArc.fontSize * 0.1, 4);
+      expect(clearance).toBeCloseTo(11.5572, 2);
+      expect(titleOffset).toBeLessThan(durationOffset);
+    });
+
+    it('fits inline duration on wrapped 2-line lone arcs with room and rejects crowded or overlapping ones', () => {
+      expect(ARC_DURATION_INLINE_SEPARATOR).toBe(' · ');
+
+      // Flagship #269 case: Burning Bright / Lesson (60°, 10 min)
+      expect(
+        fitInlineDuration({ ...loneArc, lineText: 'Lesson', durationMinutes: 10, arcSpan: 60 })
+      ).toBe('10 min');
+
+      // Fixture stress case: 🍽️ Lunch & / Recess (37.5°, 75 min) — clears with Option W2 proportional ×1.05
+      expect(
+        fitInlineDuration({ ...loneArc, lineText: 'Recess', durationMinutes: 75, arcSpan: 37.5 })
+      ).toBe('1 hr 15');
+
+      // Crowded 2-line case: Reading / Workshop Group (45°, 90 min) — suppressed cleanly
+      expect(
+        fitInlineDuration({
+          ...loneArc,
+          lineText: 'Workshop Group',
+          durationMinutes: 90,
+          arcSpan: 45
+        })
+      ).toBeUndefined();
+
+      // Overlap ring (2-deep) — lone-arc legibility floor suppresses it
+      expect(
+        fitInlineDuration({ ...ring(2), lineText: 'Lesson', durationMinutes: 10, arcSpan: 60 })
+      ).toBeUndefined();
+
+      // Zero/negative duration -> undefined
+      expect(
+        fitInlineDuration({ ...loneArc, lineText: 'Lesson', durationMinutes: 0, arcSpan: 60 })
+      ).toBeUndefined();
     });
   });
 });

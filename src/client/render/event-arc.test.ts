@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import styles from "../../../static/Styles.html?raw";
 import {
+  ARC_DURATION_BASELINE_SHIFT_RATIO,
+  ARC_DURATION_INLINE_SEPARATOR,
   DIAL_SCALES,
   FEATHER_DEGREES,
   FEATHER_MAX_SPAN_RATIO,
@@ -11,10 +13,13 @@ import {
   type ClockEvent,
   adjustForContrast,
   arcCharBudget,
+  arcDurationFontSize,
   compositeOver,
   computeArcTitleLayout,
   contrastRatio,
   polarToCartesian,
+  roundCoord,
+  stackedDurationOffsets,
 } from "../../shared/clock";
 import { ARC_BAND_RATIO, RING_GAP_MIN, RING_GAP_RATIO } from "./analog-clock";
 import {
@@ -518,22 +523,26 @@ describe("eventArc", () => {
         expect(durationOf(group)?.querySelector("textPath")?.textContent).toBe("2 hr 25");
       });
 
-      it("sits at the radius a two-line title's second line uses", () => {
+      it("uses tight-centred asymmetric radii for the 0.7x duration stack (#269)", () => {
         const layout = computeArcTitleLayout({
           title: "Team Meeting",
           arcSpan: 60,
           innerRadius: INNER,
           outerRadius: OUTER,
         });
-        const offset = layout.titleFontSize * TITLE_LINE_OFFSET_RATIO;
+        const durFontSize = arcDurationFontSize(layout.titleFontSize);
+        const { titleOffset, durationOffset } = stackedDurationOffsets(
+          layout.titleFontSize,
+          durFontSize
+        );
         const radii = [...render().querySelectorAll("defs path")].map((node) =>
           arcRadius(node.getAttribute("d") ?? "")
         );
 
-        // Exactly the pair asserted for a two-line title above — no new radial arithmetic, so no
-        // new collision surface. Two elements have overlapped on this band before (#23's emoji at
-        // 8.7 units into a two-line title), and reusing verified geometry is what rules it out.
-        expect(radii).toEqual([layout.titleRadius + offset, layout.titleRadius - offset]);
+        expect(radii).toEqual([
+          layout.titleRadius + titleOffset,
+          layout.titleRadius - durationOffset,
+        ]);
       });
 
       it("reads below the title on both halves of the dial", () => {
@@ -565,15 +574,14 @@ describe("eventArc", () => {
         expect(durationOf(group)?.querySelector("textPath")?.textContent).toBe("1 hr 30");
       });
 
-      it("sits a weight below the title rather than a size below it", () => {
-        // Shrinking it is the one de-emphasis that costs legibility, and opacity trades away
-        // contrast — which #15 and #27 are both about not doing.
+      it("renders at 0.7x title font size and weight 400 (#269)", () => {
         const group = render();
         const [title, duration] = [
           ...group.querySelectorAll('[data-testid="event-title-e1"] text'),
         ];
+        const titleSize = Number(title.getAttribute("font-size"));
 
-        expect(duration.getAttribute("font-size")).toBe(title.getAttribute("font-size"));
+        expect(Number(duration.getAttribute("font-size"))).toBe(arcDurationFontSize(titleSize));
         expect(title.getAttribute("font-weight")).toBe("500");
         expect(duration.getAttribute("font-weight")).toBe("400");
       });
@@ -587,41 +595,105 @@ describe("eventArc", () => {
         expect(durationOf(group)?.querySelector("textPath")?.textContent).toBe("10 min");
       });
 
-      it("is absent when the title already takes two lines", () => {
-        // A three-line stack measures 34.01 units of a lone arc's 37.96 half-band and overruns
-        // every stacked ring, so a wrapped title has spent the arc's text budget.
+      it("shares line 2 inline with a middle dot and shared alphabetic dy when a 2-line title has room (#269)", () => {
+        const DIAL_INNER = 216.08;
+        const DIAL_OUTER = 292;
         const base = computeArcTitleLayout({
-          title: "Parent Teacher Conference Planning Session Extra Words Here",
+          title: "Burning Bright Lesson",
           arcSpan: 60,
-          innerRadius: INNER,
-          outerRadius: OUTER,
+          innerRadius: DIAL_INNER,
+          outerRadius: DIAL_OUTER,
         });
         const group = eventArc({
-          event: makeEvent({ startAngle: 0, endAngle: 60 }),
+          event: makeEvent({ cleanTitle: "Burning Bright Lesson", startAngle: 90, endAngle: 150, durationMinutes: 10 }),
           cx: CX,
           cy: CY,
-          innerRadius: INNER,
-          outerRadius: OUTER,
-          layout: { ...base, fit: { lines: ["Parent Teacher", "Conference"], didOverflow: false } },
+          innerRadius: DIAL_INNER,
+          outerRadius: DIAL_OUTER,
+          layout: base,
         });
 
-        expect(durationOf(group)).toBeNull();
+        const durTspan = durationOf(group);
+        const durFontSize = arcDurationFontSize(base.titleFontSize);
+        const expectedDy = roundCoord(
+          (base.titleFontSize - durFontSize) * ARC_DURATION_BASELINE_SHIFT_RATIO
+        );
+
+        expect(base.fit.lines).toEqual(["Burning Bright", "Lesson"]);
+        expect(durTspan?.tagName.toLowerCase()).toBe("tspan");
+        expect(durTspan?.textContent).toBe(`${ARC_DURATION_INLINE_SEPARATOR}10 min`);
+        expect(Number(durTspan?.getAttribute("font-size"))).toBe(durFontSize);
+        expect(durTspan?.getAttribute("font-weight")).toBe("400");
+        expect(Number(durTspan?.getAttribute("dy"))).toBe(expectedDy);
+        // Never adds a 3rd curved path.
         expect(group.querySelectorAll("defs path")).toHaveLength(2);
       });
 
+      it("omits inline duration on a 2-line title when line 2 is too long or showDuration is false (#269, #178)", () => {
+        const DIAL_INNER = 216.08;
+        const DIAL_OUTER = 292;
+        const tightLayout = computeArcTitleLayout({
+          title: "Reading Workshop Group",
+          arcSpan: 45,
+          innerRadius: DIAL_INNER,
+          outerRadius: DIAL_OUTER,
+        });
+        const tightGroup = eventArc({
+          event: makeEvent({ cleanTitle: "Reading Workshop Group", startAngle: 0, endAngle: 45, durationMinutes: 90 }),
+          cx: CX,
+          cy: CY,
+          innerRadius: DIAL_INNER,
+          outerRadius: DIAL_OUTER,
+          layout: { ...tightLayout, fit: { lines: ["Reading", "Workshop Group"], didOverflow: false } },
+        });
+        expect(durationOf(tightGroup)).toBeNull();
+        expect(tightGroup.querySelectorAll("defs path")).toHaveLength(2);
+
+        const hiddenGroup = eventArc({
+          event: makeEvent({ cleanTitle: "Burning Bright Lesson", startAngle: 90, endAngle: 150, durationMinutes: 10 }),
+          cx: CX,
+          cy: CY,
+          innerRadius: DIAL_INNER,
+          outerRadius: DIAL_OUTER,
+          showDuration: false,
+        });
+        expect(durationOf(hiddenGroup)).toBeNull();
+      });
+
+      it("splits an inline 2-line duration across both draining title layers (#269)", () => {
+        const group = eventArc({
+          event: makeEvent({
+            cleanTitle: "Burning Bright Lesson",
+            startAngle: 0,
+            endAngle: 60,
+            color: "#EAB308",
+            durationMinutes: 10,
+          }),
+          cx: CX,
+          cy: CY,
+          innerRadius: 216.08,
+          outerRadius: 292,
+          nowAngle: 20,
+        });
+
+        const spans = [...group.querySelectorAll('[data-testid="event-duration-e1"]')];
+        expect(spans).toHaveLength(2);
+        expect(spans.map((s) => s.textContent)).toEqual([" · 10 min", " · 10 min"]);
+      });
+
       // The gate is the character budget at the line's own radius and nothing else — no span
-      // threshold to guess. On the full 76-unit band a 20° arc's second line carries 6 units, so
-      // "45 min" lands and "2 hr 25" does not, and there is deliberately no compact fallback: one
-      // format across the whole dial, or nothing on this arc.
+      // threshold to guess. At 0.7x (14.8803u), a 20° arc's duration line carries 9 units, so both
+      // "45 min" and "2 hr 25" fit cleanly; a 12° arc (5 units) rejects "2 hr 25" without abbreviating.
       it.each([
-        [45, "45 min"],
-        [145, undefined],
-      ])("fits %i minutes onto a 20° arc as %s", (durationMinutes, expected) => {
+        [20, 45, "45 min"],
+        [20, 145, "2 hr 25"],
+        [12, 145, undefined],
+      ])("on a %i° arc fits %i minutes as %s", (endAngle, durationMinutes, expected) => {
         const group = eventArc({
           event: makeEvent({
             cleanTitle: "PE",
             startAngle: 0,
-            endAngle: 20,
+            endAngle,
             durationMinutes,
           }),
           cx: CX,
@@ -630,7 +702,6 @@ describe("eventArc", () => {
           outerRadius: 292,
         });
 
-        expect(group.querySelector('[data-testid="event-title-e1"]')).not.toBeNull();
         expect(durationOf(group)?.querySelector("textPath")?.textContent).toBe(expected);
       });
 
