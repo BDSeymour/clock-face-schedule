@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { computeArcTitleLayout } from './arc-title-layout';
+import { ARC_BAND_RATIO, DIAL_VIEWBOX_SIZE, EDGE_MARGIN } from './dial-geometry';
 import { DURATION_MIN_FONT_SIZE, LINE_HEIGHT_RATIO, labelCardHeight } from './fit-label';
 import {
   AGENDA_MODES,
@@ -45,8 +47,8 @@ import {
 } from './time-format';
 import type { ClockEventInput } from './types';
 
-const DIAL_SIZE = 600;
-const PANEL_HEIGHT = 600;
+const DIAL_SIZE = DIAL_VIEWBOX_SIZE;
+const PANEL_HEIGHT = DIAL_VIEWBOX_SIZE;
 
 function event(
   id: string,
@@ -87,6 +89,22 @@ function cardCount(lines: number, gap: number = PANEL_CARD_GAP): number {
 
   return count;
 }
+
+describe('PANEL_CARD_FONT_SIZE', () => {
+  it('matches the title font size of a lone arc built from shared dial geometry (#174, #193)', () => {
+    const outerRadius = DIAL_VIEWBOX_SIZE / 2 - EDGE_MARGIN;
+    const bandHeight = outerRadius * ARC_BAND_RATIO;
+    const layout = computeArcTitleLayout({
+      title: 'Yoga',
+      arcSpan: 90,
+      innerRadius: outerRadius - bandHeight,
+      outerRadius
+    });
+
+    expect(layout.fit.lines).toHaveLength(1);
+    expect(PANEL_CARD_FONT_SIZE).toBe(layout.titleFontSize);
+  });
+});
 
 describe('PANEL_WIDTH_UNITS', () => {
   /**
