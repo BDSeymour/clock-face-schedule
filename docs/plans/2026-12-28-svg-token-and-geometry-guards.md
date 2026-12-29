@@ -1,6 +1,6 @@
 # SVG Attribute, CSS-to-TS Token Parity, and Label Geometry Guards
 
-**Status:** in progress — tracked in #227
+**Status:** done — shipped in #259
 **Issue:** #227, #225, #224
 **Docs:** [../../README.md](../../README.md), [../DESIGN.md](../DESIGN.md)
 

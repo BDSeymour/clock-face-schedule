@@ -264,6 +264,10 @@ export function floatingLabelGeometry({
   };
 }
 
+/**
+ * Render a floating label card and its connector. When `precomputed` is supplied, it must be
+ * nudge-free (`verticalNudge: 0`); `params.verticalNudge` is applied by shifting `precomputed.rect.y`.
+ */
 export function floatingLabel(
   params: FloatingLabelParams,
   precomputed?: FloatingLabelGeometry

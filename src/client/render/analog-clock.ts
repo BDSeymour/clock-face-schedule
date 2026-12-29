@@ -642,9 +642,11 @@ export function analogClock({
       const key = `${origIndex}|${hasDuration ? 1 : 0}|${cardAngle ?? "anchor"}`;
       const cached = geometryCache.get(key);
       if (cached) return cached;
-      const computed = floatingLabelGeometry(
-        cardAngle === undefined ? params : { ...params, cardAngle }
-      );
+      const computed = floatingLabelGeometry({
+        ...params,
+        ...(cardAngle === undefined ? {} : { cardAngle }),
+        verticalNudge: 0,
+      });
       geometryCache.set(key, computed);
       return computed;
     };

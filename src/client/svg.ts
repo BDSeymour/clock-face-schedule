@@ -67,6 +67,10 @@ const CAMEL_CASE_SVG_ATTRIBUTES = [
   "requiredExtensions",
   "requiredFeatures",
   "externalResourcesRequired",
+  "preserveAlpha",
+  "baseProfile",
+  "contentScriptType",
+  "contentStyleType",
 ] as const;
 
 export type ValidCamelCaseSvgAttribute = (typeof CAMEL_CASE_SVG_ATTRIBUTES)[number];
@@ -82,13 +86,11 @@ export type SvgAttributes<
 > = {
   [K in keyof T]: string extends K
     ? SvgAttributeValue
-    : K extends ValidCamelCaseSvgAttribute
-      ? SvgAttributeValue
-      : K extends string
-        ? K extends Lowercase<K>
-          ? SvgAttributeValue
-          : never
-        : never;
+    : K extends string
+      ? K extends Lowercase<K> | ValidCamelCaseSvgAttribute
+        ? SvgAttributeValue
+        : never
+      : never;
 };
 
 export type SvgChild = Node | string;
