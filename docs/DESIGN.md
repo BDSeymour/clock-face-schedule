@@ -115,18 +115,17 @@ browser.
 - Geometry changes need only a client rebuild.
 - The server's testable surface shrinks to a pure mapper (`CalendarApp.CalendarEvent` → the
   wire shape), which is the only part worth unit-testing there.
-- **Node-testable geometry without DOM text measurement (#230).** Curved arc titles and band
-  radial clearance rely on static character-count budgets (`CHAR_WIDTH_RATIO = 0.6`) and a single
-  ink-height ratio (`INK_HEIGHT_RATIO = 1.2` em, bound by colour-emoji fallback glyphs). Card and
-  floating-label line packing (`pack-lines.ts`, `fit-label.ts`, `panel-layout.ts`, `all-day.ts`)
-  accepts an optional `TextWidthMeasurer` callback: the browser passes a cached Canvas 2D measurer
+- **Node-testable geometry without DOM text measurement (#230).** Static curved-arc title budgets
+  rely on both `CHAR_WIDTH_RATIO = 0.6` (character width) and `INK_HEIGHT_RATIO = 1.2` em (radial
+  ink-height clearance, bound by colour-emoji fallback glyphs). Card and floating-label line
+  packing (`pack-lines.ts`, `fit-label.ts`, `panel-layout.ts`, `all-day.ts`) accepts an optional
+  `TextWidthMeasurer` callback: the browser passes a cached Canvas 2D measurer
   (`src/client/text-measure.ts`), while `src/shared/` falls back to a deterministic 5-bucket
-  proportional width table (`PROPORTIONAL_WIDTH_EM`) so the full geometry layer still runs under
-  Node with no DOM.
-- **Enforced by two tsconfigs.** `tsconfig.server.json` omits the DOM lib so
-  `src/shared/` cannot import `src/client/`. Because `src/server/map-event.ts` imports through the
-  `src/shared/clock` barrel, nothing in `src/shared/` may carry an unelidable top-level side
-  effect — see **Platform constraints**.
+  proportional width table (`PROPORTIONAL_WIDTH_EM`) so the full geometry layer runs under Node
+  with no DOM.
+- **Enforced by two tsconfigs.** `tsconfig.server.json` omits the DOM lib so `src/shared/` cannot
+  import `src/client/`. For the barrel tree-shaking constraint that keeps shared geometry out of
+  `Code.gs`, see **Platform constraints**.
 
 ## ADR 0004 — Vanilla SVG DOM builders, no UI framework
 
@@ -158,7 +157,7 @@ runtime.
 
 ## ADR 0005 — Browser-local time is authoritative for the rolling window
 
-**Status:** accepted (amended when #25 replaced the fixed 12-hour period with a rolling window)
+**Status:** accepted (amended in #205 after #25 replaced the fixed 12-hour period with a rolling window)
 
 **Context.** An Apps Script project has a `timeZone` in its manifest, and server code runs in
 it. The browser runs in the device's zone. Both the 12-hour rolling window
@@ -656,12 +655,11 @@ room, or if a target display falls outside 16:9–16:10.
   or 6 o'clock gets 700.8 units (65 chars/line) and cannot separate vertically from a neighbour at
   all (`dy/dθ = 0`); at 3 or 9 o'clock it gets 105.1 units (8 chars/line) and separates fastest
   (5.20 u/deg). Usable card width is a property of angular position, not title length.
-- **Each half of the divided display is readable on its own** (wording provisional for owner review).
-  A viewer reading only the dial or only the agenda panel should not need to cross-reference the
-  other half — with one explicit exception: an agenda card standing in for an overflowing arc whose
-  floating label was promoted into the agenda receives a leader line
-  (`src/shared/clock/agenda-leaders.ts`). Agenda cards display clock times by default unless the
-  viewer explicitly turns `showDigitalTimes` off (#241).
+- **Each half of the divided display is readable on its own.** A viewer reading only the dial or
+  only the agenda panel should not need to cross-reference the other half — with one explicit
+  exception: an agenda card standing in for an overflowing arc whose floating label was promoted
+  into the agenda receives a leader line (`src/shared/clock/agenda-leaders.ts`). Agenda-card clock
+  times are unconditional by default unless explicitly opted out via `showDigitalTimes` (ADR 0013).
 - **The panel's vertical axis is order, not time.** Card height comes from title wrapping and
   trailing metadata lines alone; duration-proportional heights are rejected because they re-import
   the sliver failure that short arcs already exhibit on the dial.
@@ -831,9 +829,10 @@ and live event draining (`src/shared/clock/drain.ts`, `src/client/render/event-a
      ramp with a solid `#000000` `OccludedSpan` wedge padded past the boundary.
   2. **Both ramps straddle `now` rather than starting at it.** Anchored at `now`, 50% fill landed
      5.0° past `now` and full fill 10° past it — 10 and 20 minutes late on the 12-hour dial.
-     Centring each ramp on `now` places the 50% crossover exactly on `now`, and each solid
-     occlusion stops at **its ramp's opaque end**, not at `now` (`HALF_RAMP = 2.625°` pinned in
-     `src/client/render/event-arc.test.ts`).
+     Centring each ramp (`depth = min(FEATHER_DEGREES, min(spent, remaining) × FEATHER_MAX_SPAN_RATIO)`)
+     on `now` places the 50% crossover exactly on `now`, and each solid occlusion stops at **its
+     ramp's opaque end** (`now ± depth / 2`, e.g. `5°` uncapped or `HALF_RAMP = 2.625°` for the
+     15°-spent cap-bound fixture in `src/client/render/event-arc.test.ts`), not at `now`.
   3. **A title crossing the seam draws once per side and splits where the two text colours cross.**
      `textFlipCoverage` (`src/shared/clock/contrast.ts`) picks the crossover point that maximises
      minimum contrast across the ramp (**4.37:1** max-min vs 2.35:1 unsplit).
@@ -846,37 +845,50 @@ and live event draining (`src/shared/clock/drain.ts`, `src/client/render/event-a
 
 ---
 
-## ADR 0013 — Pedagogical text toggles and contrast floors
+## ADR 0013 — Pedagogical text toggles (`showEventDurations`, `showDigitalTimes`)
 
-**Status:** accepted (#27, #178, #191, #207, #241)
+**Status:** accepted (#178, #191, #207, #241)
 
 **Context.** Classroom displays serve mixed audiences: younger learners benefit from seeing digital
 clock times and durations alongside the analog dial, while teachers running clock-reading lessons
-need to hide digital times or durations independently without losing the schedule. Separately,
-contrast thresholds were previously maintained as four scattered constants across arc, connector,
-and contrast modules without a single governing rule.
+need to hide digital times or durations independently without losing the schedule.
 
-**Decision.**
-- **Board-wide pedagogical toggles (`src/shared/preferences.ts`):**
-  - `showEventDurations` (default `true`, overridable via `?durations=0|1`): one board-wide boolean
-    promising that **every card states its length and every titled arc states its length** (with
-    "every named event states its length" as the destination). Text was chosen over tick-counting
-    so lengths remain readable at a glance. The agenda panel is an additional surface and never a
-    link the promise depends on, keeping `showAgendaPanel` independent. Arc `aria-label` spoken
-    durations remain **unconditional** so assistive tech is never degraded by a visual toggle.
-  - `showDigitalTimes` (default `true`, overridable via `?times=0|1`): independently toggles
-    digital clock-time ranges on agenda cards without hiding durations, swatches, or the analog
-    dial.
-- **Explicit contrast floors by element class:**
-  - **Graphical objects — 3:1 floor** measured on the **composited** colour over its actual ground
-    at the element's own alpha: live arc fills (`FILL_MIN_CONTRAST = 3` at
-    `ARC_FILL_OPACITY = 0.85` over `BAND_BACKGROUND = "#0c0e12"`) and floating-label connectors
-    (`CONNECTOR_MIN_CONTRAST = 3` at `CONNECTOR_OPACITY = 0.6`).
-  - **Text and elapsed arc outlines — 4.5:1 floor** (`DEFAULT_MIN_CONTRAST = 4.5` in
-    `src/shared/clock/contrast.ts`, `OUTLINE_MIN_CONTRAST = 4.5` in `event-arc.ts`).
-  - **Live vs elapsed is carried by shape, not colour:** elapsed arcs set `ELAPSED_FILL_OPACITY = 0`
-    (hollow outline vs filled band) so colour-vision differences never conflate spent and upcoming
-    events.
+**Decision.** Expose two independent board-wide booleans in `src/shared/preferences.ts`:
+- **`showEventDurations`** (default `true`, overridable via `?durations=0|1`): one board-wide
+  switch promising that **every card states its length and every titled arc states its length**
+  (with "every named event states its length" as the destination). Text was chosen over
+  tick-counting so lengths remain readable at a glance. The agenda panel is an additional surface
+  and never a link the promise depends on, keeping `showAgendaPanel` independent. Arc `aria-label`
+  spoken durations remain **unconditional** so assistive tech is never degraded by a visual toggle.
+- **`showDigitalTimes`** (default `true`, overridable via `?times=0|1`): independently toggles
+  digital clock-time ranges on agenda cards without hiding durations, swatches, or the analog dial.
+
+**Consequences.**
+- Any residual duration-less surface — untitled sliver arcs and tightly constrained cards that lack
+  room for a duration line — is named debt against the "every named event states its length"
+  destination rather than a hidden per-element heuristic (#178, #207).
+
+---
+
+## ADR 0014 — Contrast floors and shape-carried elapsed state
+
+**Status:** accepted (#27, #208)
+
+**Context.** Contrast thresholds were previously maintained only as local constants scattered across
+the arc, connector, and contrast modules without a single governing rule naming which ratio applies
+to which element class and over which ground.
+
+**Decision.** Enforce explicit contrast floors by element class and separate live from elapsed state
+by shape:
+- **Graphical objects — 3:1 floor** measured on the **composited** colour over its actual ground at
+  the element's own alpha: live arc fills (`FILL_MIN_CONTRAST = 3` at `ARC_FILL_OPACITY = 0.85` over
+  `BAND_BACKGROUND = "#0c0e12"`) and floating-label connectors (`CONNECTOR_MIN_CONTRAST = 3` at
+  `CONNECTOR_OPACITY = 0.6`).
+- **Text and elapsed arc outlines — 4.5:1 floor** (`DEFAULT_MIN_CONTRAST = 4.5` in
+  `src/shared/clock/contrast.ts`, `OUTLINE_MIN_CONTRAST = 4.5` in `event-arc.ts`).
+- **Live vs elapsed is carried by shape, not colour:** elapsed arcs set `ELAPSED_FILL_OPACITY = 0`
+  (hollow outline vs filled band) so colour-vision differences never conflate spent and upcoming
+  events.
 
 **Consequences.**
 - Any theme or palette change must compute composited contrast against the real ground (never
@@ -884,7 +896,7 @@ and contrast modules without a single governing rule.
 
 ---
 
-## ADR 0014 — Countdown timer and Event Details Card
+## ADR 0015 — Countdown timer and Event Details Card
 
 **Status:** accepted (#42–#48, #208, #231)
 
@@ -905,14 +917,14 @@ currently running calendar block without leaving the display.
 - **Integrated surface and mis-tap guards:** an active timer replaces the clock face while leaving
   the agenda panel in place, controlled via a persistent Skylight-style top-bar toggle pill
   (`src/client/teacher-bar.ts`) showing live remaining time. Clearing or replacing an active timer
-  requires inline confirmation (`#47`) to guard against accidental taps.
+  (including from an event card) requires inline confirmation (`#47`) to guard against accidental
+  taps.
 - **Opt-in Event Details Card (`src/client/event-details-card.ts`, #231):** tapping an event arc or
   agenda card opens a modal showing the full untruncated title, time range, and duration — plus a
   `"Start Timer Until Event Ends"` shortcut whenever `now` falls inside that event's window.
 
 **Consequences.**
-- Single active timer only (no concurrent multi-timer stack); starting a timer from an event card
-  reuses the same `#47` replace confirmation if a timer is already running.
+- Single active timer only (no concurrent multi-timer stack).
 
 ---
 

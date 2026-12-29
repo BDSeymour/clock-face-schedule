@@ -1,6 +1,6 @@
 # Promote Shipped ADRs and Design Rules to `docs/DESIGN.md`
 
-**Status:** in progress — tracked in #205, #206, #207, #208
+**Status:** done — shipped in #264
 **Issue:** #205, #206, #207, #208
 **Docs:** `docs/DESIGN.md` (primary deliverable)
 
@@ -25,8 +25,9 @@ silent or stale:
    concentric rings in `docs/DESIGN.md` with verified constants and current post-Decision-#1–#8 /
    #230 / #231 facts.
 2. Add ADR 0011 (1-hour scale + five product constraints), ADR 0012 (window-edge feathering and
-   live event drain masks), ADR 0013 (pedagogical text toggles and contrast floors), ADR 0014
-   (countdown timer and Event Details Card), and the `Testing conventions` section.
+   live event drain masks), ADR 0013 (pedagogical text toggles), ADR 0014 (contrast floors and
+   shape-carried elapsed state), ADR 0015 (countdown timer and Event Details Card), and the
+   `Testing conventions` section.
 3. Verify every referenced file path and constant against `src/`, check pure LF line endings, and
    run `npm run check-plans` and `npm test`.
 4. Flag `#208` item 3 wording in ADR 0009 ("Each half of the divided display is readable on its
