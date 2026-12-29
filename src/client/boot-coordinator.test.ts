@@ -1,0 +1,774 @@
+/**
+ * Behavioral tests for `bootDisplay` and its load-order invariants (#156).
+ *
+ * Unlike `main-load-order.test.ts`'s wiring guards on `main.ts`, these tests execute
+ * `bootDisplay` directly under jsdom with injected clocks, timers, resize observers, URL hooks,
+ * and server mocks.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type ClockEventInput, parseClockPin } from "../shared/clock";
+import {
+  ABANDONED_WRITE_NOTICE,
+  ABANDONED_WRITE_NOTICE_MS,
+  type BootDependencies,
+  type BootHandle,
+  FETCH_MARGIN_HOURS,
+  POLL_INTERVAL_MS,
+  TICK_INTERVAL_MS,
+  bootDisplay,
+  chosenAgendaMode,
+  chosenAgendaSide,
+  chosenDigitalTimes,
+  chosenDurations,
+  chosenLabelLocus,
+  chosenLabelPlacement,
+  chosenScale,
+  chosenShowAgendaPanel,
+  chosenTimeFormat,
+  displayPreferences,
+} from "./boot-coordinator";
+
+interface DomFixtures {
+  display: HTMLElement;
+  bar: HTMLElement;
+  board: HTMLElement;
+  dial: HTMLElement;
+  panel: HTMLElement;
+  status: HTMLElement;
+}
+
+function createDomFixtures(options: {
+  demo?: boolean;
+  wire?: string;
+  deploymentWire?: string;
+  attrs?: Record<string, string>;
+} = {}): DomFixtures {
+  const { demo = false, wire = "", deploymentWire = "", attrs = {} } = options;
+  document.body.textContent = "";
+
+  const display = document.createElement("main");
+  display.id = "display";
+
+  const bar = document.createElement("div");
+  bar.id = "bar";
+
+  const board = document.createElement("div");
+  board.id = "board";
+
+  const dial = document.createElement("div");
+  dial.id = "dial";
+  if (demo) dial.setAttribute("data-demo", "1");
+  dial.setAttribute("data-preferences", wire);
+  dial.setAttribute("data-deployment-preferences", deploymentWire);
+  for (const [key, value] of Object.entries(attrs)) {
+    dial.setAttribute(key, value);
+  }
+
+  const panel = document.createElement("div");
+  panel.id = "panel";
+  panel.setAttribute("hidden", "");
+
+  board.append(dial, panel);
+
+  const status = document.createElement("p");
+  status.id = "status";
+  status.setAttribute("role", "status");
+  status.setAttribute("hidden", "");
+
+  display.append(bar, board, status);
+  document.body.append(display);
+
+  return { display, bar, board, dial, panel, status };
+}
+
+function makeRect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+function mockBox(el: Element, box: () => DOMRect): void {
+  Object.defineProperty(el, "getBoundingClientRect", {
+    configurable: true,
+    value: box,
+  });
+}
+
+function createManualTimers() {
+  let nextId = 1;
+  const intervals: { id: number; ms: number; fn: () => void; cleared: boolean }[] = [];
+  const timeouts: { id: number; ms: number; fn: () => void; cleared: boolean }[] = [];
+
+  return {
+    intervals,
+    timeouts,
+    setInterval: (fn: () => void, ms: number): number => {
+      const id = nextId++;
+      intervals.push({ id, ms, fn, cleared: false });
+      return id;
+    },
+    clearInterval: (id: number): void => {
+      const entry = intervals.find((item) => item.id === id);
+      if (entry) entry.cleared = true;
+    },
+    setTimeout: (fn: () => void, ms: number): number => {
+      const id = nextId++;
+      timeouts.push({ id, ms, fn, cleared: false });
+      return id;
+    },
+    clearTimeout: (id: number): void => {
+      const entry = timeouts.find((item) => item.id === id);
+      if (entry) entry.cleared = true;
+    },
+    fireInterval(ms: number): void {
+      for (const entry of intervals) {
+        if (!entry.cleared && entry.ms === ms) entry.fn();
+      }
+    },
+  };
+}
+
+function createFakeAudioContext(): {
+  context: AudioContext;
+  oscillatorsCreated: number;
+} {
+  let oscillatorsCreated = 0;
+  const fakeContext = {
+    state: "running",
+    currentTime: 0,
+    destination: {},
+    resume: async () => undefined,
+    createOscillator: () => {
+      oscillatorsCreated += 1;
+      return {
+        type: "sine",
+        frequency: { setValueAtTime: () => undefined },
+        connect: () => undefined,
+        start: () => undefined,
+        stop: () => undefined,
+      };
+    },
+    createGain: () => ({
+      gain: {
+        setValueAtTime: () => undefined,
+        linearRampToValueAtTime: () => undefined,
+        exponentialRampToValueAtTime: () => undefined,
+      },
+      connect: () => undefined,
+    }),
+  } as unknown as AudioContext;
+
+  return {
+    context: fakeContext,
+    get oscillatorsCreated() {
+      return oscillatorsCreated;
+    },
+  };
+}
+
+function bootWithCleanup(
+  handles: BootHandle[],
+  deps: BootDependencies
+): BootHandle {
+  const handle = bootDisplay(deps);
+  if (!handle) throw new Error("expected bootDisplay to return a BootHandle");
+  handles.push(handle);
+  return handle;
+}
+
+describe("bootDisplay coordinator (#156)", () => {
+  const activeHandles: BootHandle[] = [];
+
+  afterEach(() => {
+    while (activeHandles.length > 0) {
+      activeHandles.pop()?.stop();
+    }
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    document.body.textContent = "";
+  });
+
+  it("returns null when #dial is absent", () => {
+    document.body.textContent = "";
+    expect(bootDisplay({ mounts: { dial: null } })).toBeNull();
+  });
+
+  it("shares a single loadedAt read across analogClock, agendaPanel, and fixtureRefresher (#152)", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    const baseTime = new Date(2026, 11, 28, 3, 0, 0, 0).getTime();
+
+    // Advance clock +5_000 ms on every call after call #1. If fixtureRefresher read a fresh
+    // now(), `at(3, 0)` (🔴 Deadline) would end 5s after loadedAt and draw a phantom 2nd drain mask.
+    let nowReads = 0;
+    const now = (): Date => {
+      const readIndex = nowReads++;
+      return new Date(baseTime + readIndex * 5_000);
+    };
+
+    const getEventsCalls: unknown[][] = [];
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now,
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>(name: string, ...args: unknown[]): Promise<T> => {
+        if (name === "getEvents") getEventsCalls.push(args);
+        return [] as unknown as T;
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+
+    // Call 1 = loadedAt (used by analogClock, agendaPanel, and fixture anchor),
+    // Call 2 = fixtureRefresher's first dialWindow(now(), ...).
+    expect(nowReads).toBe(2);
+    expect(getEventsCalls).toHaveLength(0);
+
+    // Only 🟡 Tidy Up and Line Up straddles loadedAt; 🔴 Deadline ends right at loadedAt so it
+    // must NOT get a drain mask.
+    expect(
+      Array.from(fixtures.dial.querySelectorAll('mask[id^="arc-drain-"]')).map((m) => m.id)
+    ).toEqual(["arc-drain-n"]);
+    expect(fixtures.panel.querySelector("svg")).not.toBeNull();
+  });
+
+  it("mounts hands before async getEvents resolves and transitions loading -> live -> stale / unavailable alongside clockPin notices", async () => {
+    const fixtures = createDomFixtures({ demo: false });
+    const timers = createManualTimers();
+    let currentTime = new Date(2026, 11, 28, 9, 0, 0, 0);
+    const pin = parseClockPin("09:00", "1", currentTime);
+
+    let pendingResolve!: (events: ClockEventInput[]) => void;
+    let pendingReject!: (err: Error) => void;
+    let fetchAttempt = 0;
+    const fetchWindows: string[][] = [];
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: pin,
+      panelPermitted: true,
+      callServer: <T>(name: string, ...args: unknown[]): Promise<T> => {
+        if (name === "getEvents") {
+          fetchAttempt += 1;
+          fetchWindows.push(args as string[]);
+          return new Promise<ClockEventInput[]>((resolve, reject) => {
+            pendingResolve = resolve;
+            pendingReject = reject;
+          }) as Promise<T>;
+        }
+        return Promise.resolve("" as unknown as T);
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?now=09:00&freeze=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+
+    // Hands & face are mounted immediately before getEvents resolves.
+    expect(fixtures.dial.querySelector('[data-testid="clock-face"]')).not.toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="hour-hand"]')).not.toBeNull();
+    expect(fixtures.panel.querySelector("svg")).not.toBeNull();
+    expect(fetchAttempt).toBe(1);
+    expect(fetchWindows[0]).toHaveLength(2);
+    expect(FETCH_MARGIN_HOURS).toBe(1);
+
+    // Loading notice appears alongside the standing clockPin notice.
+    expect(fixtures.status.hasAttribute("hidden")).toBe(false);
+    expect(fixtures.status.textContent).toContain("Clock frozen at");
+    expect(fixtures.status.textContent).toContain("Loading schedule…");
+
+    // Resolve first fetch with one event -> live status drops "Loading schedule…" but keeps pin notice.
+    const sampleEvent: ClockEventInput = {
+      id: "evt-1",
+      title: "Morning Circle",
+      startDate: new Date(2026, 11, 28, 9, 15, 0).toISOString(),
+      endDate: new Date(2026, 11, 28, 9, 45, 0).toISOString(),
+      isAllDay: false,
+      fallbackColor: "#3b82f6",
+    };
+    pendingResolve([sampleEvent]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fixtures.status.hasAttribute("hidden")).toBe(false);
+    expect(fixtures.status.textContent).toContain("Clock frozen at");
+    expect(fixtures.status.textContent).not.toContain("Loading schedule…");
+    expect(fixtures.panel.querySelector('[data-testid="agenda-card-group-evt-1"]')).not.toBeNull();
+    expect(fixtures.panel.textContent).toMatch(/Morning\s*Circle/);
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-evt-1"]')).not.toBeNull();
+
+    // Poll #2 fails -> transitions to stale with original live timestamp, keeping loaded arcs on dial.
+    currentTime = new Date(2026, 11, 28, 9, 5, 0, 0);
+    timers.fireInterval(POLL_INTERVAL_MS);
+    expect(fetchAttempt).toBe(2);
+    pendingReject(new Error("timeout"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const firstStaleText = fixtures.status.textContent ?? "";
+    expect(firstStaleText).toContain("Clock frozen at");
+    expect(firstStaleText).toContain("Schedule last updated");
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-evt-1"]')).not.toBeNull();
+
+    // Poll #3 also fails later -> keeps the original stale timestamp rather than creeping forward.
+    currentTime = new Date(2026, 11, 28, 9, 10, 0, 0);
+    timers.fireInterval(POLL_INTERVAL_MS);
+    pendingReject(new Error("still down"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fixtures.status.textContent).toBe(firstStaleText);
+
+    // Separate unpinned boot where initial fetch rejects -> unavailable status.
+    const unpinnedFixtures = createDomFixtures({ demo: false });
+    let rejectFirst!: (err: Error) => void;
+    bootWithCleanup(activeHandles, {
+      mounts: unpinnedFixtures,
+      now: () => new Date(2026, 11, 28, 9, 0, 0, 0),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: <T>(): Promise<T> =>
+        new Promise<T>((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    expect(unpinnedFixtures.status.textContent).toBe("Loading schedule…");
+    rejectFirst(new Error("offline"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(unpinnedFixtures.status.hasAttribute("hidden")).toBe(false);
+    expect(unpinnedFixtures.status.textContent).toBe("Schedule unavailable — offline");
+  });
+
+  it("ticks the panel before the dial (#172) and gates panelAnchors on #panel visibility", async () => {
+    const fixtures = createDomFixtures({ demo: false });
+    const timers = createManualTimers();
+    let currentTime = new Date(2026, 11, 28, 9, 0, 0, 0);
+
+    // Wide board so #panel is visible (4-card cap in upcoming mode).
+    mockBox(fixtures.board, () => makeRect(0, 0, 1920, 1000));
+    mockBox(fixtures.dial, () => makeRect(0, 0, 1400, 1000));
+    mockBox(fixtures.panel, () => makeRect(1400, 0, 420, 1000));
+
+    // Ten short (15 min = 7.5°) events. e1..e9 fill the morning; e10 sits at 14:45–15:00
+    // (3 o'clock, straight across from the right-side panel). At 09:00, e1..e8 fill the wide
+    // panel column so e10 overflows into a floating label. At 10:21 (after e1..e4 finish), e10
+    // enters the panel: panel.setTime MUST run before clock.setTime so e10 switches from
+    // floating-label-e10 to agenda-leader-e10 on that exact tick.
+    const events: ClockEventInput[] = Array.from({ length: 10 }, (_, idx) => {
+      const n = idx + 1;
+      const start =
+        n === 10
+          ? new Date(2026, 11, 28, 14, 45, 0, 0)
+          : new Date(new Date(2026, 11, 28, 9, 0, 0, 0).getTime() + (5 + idx * 20) * 60_000);
+      const end = new Date(start.getTime() + 15 * 60_000);
+      return {
+        id: `e${n}`,
+        title: `Event ${n} Long Title`,
+        startDate: start.toISOString(),
+        endDate: end.toISOString(),
+        isAllDay: false,
+        fallbackColor: "#3b82f6",
+      };
+    });
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>(name: string): Promise<T> =>
+        (name === "getEvents" ? events : "") as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fixtures.panel.hasAttribute("hidden")).toBe(false);
+    expect(fixtures.panel.querySelector('[data-testid="agenda-card-group-e10"]')).toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="floating-label-e10"]')).not.toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="agenda-leader-e10"]')).toBeNull();
+
+    // Advance past e1..e4 ending so e10 enters the visible panel column on a single tick.
+    currentTime = new Date(2026, 11, 28, 10, 21, 0, 0);
+    timers.fireInterval(TICK_INTERVAL_MS);
+
+    expect(fixtures.panel.querySelector('[data-testid="agenda-card-group-e10"]')).not.toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="agenda-leader-e10"]')).not.toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="floating-label-e10"]')).toBeNull();
+
+    // When panelPermitted is false, hidden panel must NOT suppress floating labels.
+    const hiddenPanelFixtures = createDomFixtures({ demo: false });
+    mockBox(hiddenPanelFixtures.board, () => makeRect(0, 0, 1920, 1000));
+    mockBox(hiddenPanelFixtures.dial, () => makeRect(0, 0, 1920, 1000));
+
+    bootWithCleanup(activeHandles, {
+      mounts: hiddenPanelFixtures,
+      now: () => new Date(2026, 11, 28, 9, 0, 0, 0),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(name: string): Promise<T> =>
+        (name === "getEvents" ? events : "") as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(hiddenPanelFixtures.panel.hasAttribute("hidden")).toBe(true);
+    expect(hiddenPanelFixtures.dial.querySelector('[data-testid="floating-label-e1"]')).not.toBeNull();
+  });
+
+  it("runs trackBoardLayout after append, observes #board, resolves wide/narrow/bottom notice-invariantly, and gates on panelPermitted", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+
+    let boardW = 1920;
+    let boardH = 1000;
+    let dialW = 1400;
+    let dialH = 1000;
+    let statusVisible = false;
+    let statusBottom = 1000;
+
+    mockBox(fixtures.board, () => makeRect(0, 0, boardW, boardH));
+    mockBox(fixtures.dial, () => makeRect(0, 0, dialW, dialH));
+    mockBox(fixtures.panel, () =>
+      fixtures.board.dataset["panelMode"] === "bottom"
+        ? makeRect(0, 820, boardW, 180)
+        : makeRect(dialW, 0, boardW - dialW, boardH)
+    );
+    mockBox(fixtures.status, () =>
+      makeRect(0, boardH, boardW, statusVisible ? statusBottom - boardH : 0)
+    );
+
+    const observedTargets: Element[] = [];
+    let triggerResize!: () => void;
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(2026, 11, 28, 4, 15, 0, 0),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>() => "" as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: (target, onResize) => {
+        observedTargets.push(target);
+        triggerResize = onResize;
+        return () => undefined;
+      },
+      clientWidth: () => boardW,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+
+    // Observes #board (not #panel) and runs initial layout synchronously after mounting SVG.
+    expect(observedTargets).toEqual([fixtures.board]);
+    expect(fixtures.board.dataset["panelMode"]).toBe("wide");
+    expect(fixtures.panel.style.getPropertyValue("--panel-units")).toBe("252");
+    expect(fixtures.panel.hasAttribute("hidden")).toBe(false);
+
+    // Narrow 16:10 board: notice-invariant across hidden vs visible #status row.
+    boardW = 1440;
+    boardH = 900;
+    dialW = 1165;
+    dialH = 900;
+    fixtures.status.setAttribute("hidden", "");
+    statusVisible = false;
+    triggerResize();
+    expect(fixtures.board.dataset["panelMode"]).toBe("narrow");
+    expect(fixtures.panel.style.getPropertyValue("--panel-units")).toBe("183");
+    const narrowMarginWithoutStatus =
+      fixtures.dial.querySelector("svg")?.getAttribute("data-label-margin") ?? null;
+
+    // Visible #status shrinks boardH/dialH by 32px while statusBottom stays 900 -> identical mode & margin.
+    boardH = 868;
+    dialH = 868;
+    statusVisible = true;
+    statusBottom = 900;
+    fixtures.status.removeAttribute("hidden");
+    triggerResize();
+    expect(fixtures.board.dataset["panelMode"]).toBe("narrow");
+    expect(fixtures.dial.querySelector("svg")?.getAttribute("data-label-margin") ?? null).toBe(
+      narrowMarginWithoutStatus
+    );
+
+    // Portrait board -> bottom strip mode.
+    boardW = 1080;
+    boardH = 1800;
+    dialW = 1080;
+    dialH = 1500;
+    fixtures.status.setAttribute("hidden", "");
+    statusVisible = false;
+    triggerResize();
+    expect(fixtures.board.dataset["panelMode"]).toBe("bottom");
+    expect(fixtures.panel.hasAttribute("hidden")).toBe(false);
+
+    // Square 700x700 -> bottom strip fallback; unmeasured 0x0 -> panel hidden.
+    boardW = 700;
+    boardH = 700;
+    dialW = 700;
+    dialH = 700;
+    triggerResize();
+    expect(fixtures.board.dataset["panelMode"]).toBe("bottom");
+    expect(fixtures.panel.hasAttribute("hidden")).toBe(false);
+
+    boardW = 0;
+    boardH = 0;
+    dialW = 0;
+    dialH = 0;
+    triggerResize();
+    expect(fixtures.board.dataset["panelMode"]).toBe("");
+    expect(fixtures.panel.hasAttribute("hidden")).toBe(true);
+
+    // panelPermitted: false hides #panel even on a wide 1920x1080 board.
+    const lockedFixtures = createDomFixtures({ demo: true });
+    mockBox(lockedFixtures.board, () => makeRect(0, 0, 1920, 1080));
+    mockBox(lockedFixtures.dial, () => makeRect(0, 0, 1920, 1080));
+    bootWithCleanup(activeHandles, {
+      mounts: lockedFixtures,
+      now: () => new Date(2026, 11, 28, 4, 15, 0, 0),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>() => "" as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    expect(lockedFixtures.panel.hasAttribute("hidden")).toBe(true);
+    expect(lockedFixtures.board.dataset["panelMode"]).toBe("");
+  });
+
+  it("handles demo scale swaps (preserving loadedAt anchor), session-only agendaMode, and the single tick loop with timer expiry auto-return", async () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    const audio = createFakeAudioContext();
+
+    let currentTime = new Date(2026, 11, 28, 3, 0, 0, 0);
+    let currentSearch = "?demo=1&now=03:00&freeze=1";
+    const replacedUrls: string[] = [];
+    const savedWires: string[] = [];
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>(name: string, ...args: unknown[]): Promise<T> => {
+        if (name === "savePreferences") savedWires.push(String(args[0]));
+        return String(args[0] ?? "") as unknown as T;
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: () => currentSearch,
+      replaceUrl: (nextSearch) => {
+        currentSearch = nextSearch;
+        replacedUrls.push(nextSearch);
+      },
+      reducedMotion: () => true,
+      getAudioContext: () => audio.context,
+    });
+
+    // Exactly one TICK_INTERVAL_MS loop and one POLL_INTERVAL_MS loop.
+    expect(timers.intervals.filter((item) => item.ms === TICK_INTERVAL_MS)).toHaveLength(1);
+    expect(timers.intervals.filter((item) => item.ms === POLL_INTERVAL_MS)).toHaveLength(1);
+
+    // Advance now by 15 seconds, then swap scale 12h -> 1h: fixture re-seats from loadedAt (03:00),
+    // NOT from 03:00:15, and URL + dial dataset + saved preference update cleanly.
+    currentTime = new Date(2026, 11, 28, 3, 0, 15, 0);
+    const oneHourRadio = fixtures.bar.querySelector(
+      'input[name="dial-scale"][value="1h"]'
+    ) as HTMLInputElement;
+    oneHourRadio.click();
+    await Promise.resolve();
+
+    expect(fixtures.dial.dataset["scale"]).toBe("1h");
+    expect(replacedUrls[0]).toBe("?demo=1&now=03:00&freeze=1&scale=1h");
+    expect(savedWires).toEqual(["dialScale=1h"]);
+    // At 03:00:15, 🟡 Tidy Up and Line Up is still the only draining arc on 1h (anchored at loadedAt).
+    expect(
+      Array.from(fixtures.dial.querySelectorAll('mask[id^="arc-drain-"]')).map((m) => m.id)
+    ).toEqual(["arc-drain-n"]);
+
+    // Toggle agendaMode -> session-only URL + dataset update, zero savePreferences calls.
+    const dayModeRadio = fixtures.bar.querySelector(
+      'input[name="agenda-mode"][value="day"]'
+    ) as HTMLInputElement;
+    dayModeRadio.click();
+    expect(fixtures.dial.dataset["agendaMode"]).toBe("day");
+    expect(replacedUrls[1]).toBe("?demo=1&now=03:00&freeze=1&scale=1h&agendaMode=day");
+    expect(savedWires).toEqual(["dialScale=1h"]);
+
+    // Timer flow: open popover, step duration down to 15s (minimum preset/step), start timer, switch
+    // to clock view, then advance ticks past 15s -> chime plays and view auto-returns to timer.
+    const timerBtn = fixtures.bar.querySelector(
+      '[data-testid="timer-bar-button"]'
+    ) as HTMLButtonElement;
+    timerBtn.click();
+
+    const minus1Min = fixtures.display.querySelector(
+      '[data-testid="timer-step-minus-1m"]'
+    ) as HTMLButtonElement;
+    for (let i = 0; i < 5; i += 1) minus1Min.click();
+
+    const startBtn = fixtures.display.querySelector(
+      '[data-testid="timer-popover-start"]'
+    ) as HTMLButtonElement;
+    startBtn.click();
+
+    expect(audio.oscillatorsCreated).toBe(0);
+    const timerView = fixtures.board.querySelector("#timer-view") as HTMLElement;
+    expect(timerView.hasAttribute("hidden")).toBe(false);
+    expect(fixtures.dial.hasAttribute("hidden")).toBe(true);
+
+    // Switch back to clock view while timer runs.
+    timerBtn.click();
+    expect(timerView.hasAttribute("hidden")).toBe(true);
+    expect(fixtures.dial.hasAttribute("hidden")).toBe(false);
+
+    // Advance clock past the 60s minimum duration and fire a single tick.
+    currentTime = new Date(currentTime.getTime() + 61_000);
+    timers.fireInterval(TICK_INTERVAL_MS);
+
+    expect(audio.oscillatorsCreated).toBe(2);
+    expect(timerView.hasAttribute("hidden")).toBe(false);
+    expect(fixtures.dial.hasAttribute("hidden")).toBe(true);
+    expect(
+      timerView.querySelector('[data-testid="timer-face-readout"]')?.textContent
+    ).toBe("00:00");
+    expect(
+      timerView.querySelector('[data-testid="timer-expired-ring"]')
+    ).not.toBeNull();
+  });
+
+  it("shows transient abandoned-write notice alongside standing notices and restores #status after 8_000 ms (#167)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 28, 14, 5, 0));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const fixtures = createDomFixtures({ demo: true, wire: "timeFormat=24h" });
+    const pin = parseClockPin("09:00", "1", new Date(2026, 11, 28, 14, 5, 0));
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      clockPin: pin,
+      panelPermitted: true,
+      callServer: <T>(): Promise<T> => new Promise<T>(() => undefined),
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1&now=09:00&freeze=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+
+    expect(fixtures.status.textContent).toContain("Clock frozen at");
+    expect(fixtures.status.textContent).toContain("Sample events — not a real calendar");
+
+    (
+      fixtures.bar.querySelector('input[name="dial-scale"][value="1h"]') as HTMLInputElement
+    ).click();
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fixtures.status.textContent).toContain("Clock frozen at");
+    expect(fixtures.status.textContent).toContain("Sample events — not a real calendar");
+    expect(fixtures.status.textContent).toContain(ABANDONED_WRITE_NOTICE);
+
+    await vi.advanceTimersByTimeAsync(ABANDONED_WRITE_NOTICE_MS);
+    expect(fixtures.status.hasAttribute("hidden")).toBe(false);
+    expect(fixtures.status.textContent).not.toContain(ABANDONED_WRITE_NOTICE);
+    expect(fixtures.status.textContent).toContain("Clock frozen at");
+  });
+
+  it("resolves URL/template overrides with templated data-* winning over query string and agendaMode fail-closed", () => {
+    const { dial } = createDomFixtures({
+      wire: "dialScale=12h;showEventDurations=0;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1",
+      attrs: {
+        "data-scale": "1h",
+        "data-durations": "1",
+        "data-time-format": "24h",
+        "data-agenda-side": "left",
+        "data-agenda-mode": "day",
+        "data-panel": "0",
+        "data-times": "0",
+        "data-labels": "ring",
+        "data-locus": "320",
+      },
+    });
+    const prefs = displayPreferences(dial, {
+      callServer: async <T>() => "" as unknown as T,
+    });
+
+    expect(chosenScale(dial, prefs, "?scale=12h")).toBe("1h");
+    expect(chosenDurations(dial, prefs, "?durations=0")).toBe(true);
+    expect(chosenTimeFormat(dial, "12h", "?timeFormat=12h")).toBe("24h");
+    expect(chosenAgendaSide(dial, "auto", "?agendaSide=right")).toBe("left");
+    expect(chosenAgendaMode(dial, "?agendaMode=scrolling")).toBe("day");
+    expect(chosenShowAgendaPanel(dial, true, "?panel=1")).toBe(false);
+    expect(chosenDigitalTimes(dial, true, "?times=1")).toBe(false);
+    const placement = chosenLabelPlacement(dial, "?labels=sides");
+    expect(placement).toBe("ring");
+    expect(chosenLabelLocus(dial, placement, "?locus=wide")).toBe(320);
+
+    // Invalid/empty agendaMode fails closed to "scrolling"; sides default locus is "clear", ring is null.
+    const bare = createDomFixtures({}).dial;
+    expect(chosenAgendaMode(bare, "?agendaMode=bogus")).toBe("scrolling");
+    expect(chosenLabelPlacement(bare, "")).toBe("sides");
+    expect(chosenLabelLocus(bare, "sides", "")).toBe("clear");
+    expect(chosenLabelLocus(bare, "ring", "")).toBeNull();
+  });
+});

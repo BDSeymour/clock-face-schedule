@@ -1,0 +1,1149 @@
+/**
+ * Display boot coordinator (#156).
+ *
+ * Extracted from `main.ts` so the load-order invariants, adaptive board layout, tick/poll loops,
+ * timer view lifecycle, and abandoned-write notices can be executed under jsdom with injected
+ * dependencies while `main.ts` remains a thin browser entry point.
+ */
+import {
+  type AgendaMode,
+  type AgendaSide,
+  type ClockEventInput,
+  type ClockPin,
+  type DialScaleId,
+  type PanelModeConfig,
+  type ResolvedAgendaSide,
+  type TimeFormat,
+  type TimeSource,
+  type TimerDirection,
+  type TimerState,
+  type TimerStyle,
+  agendaUpcomingMidpointAngles,
+  chooseAgendaSide,
+  choosePanelMode,
+  createTimeSource,
+  describeClockPin,
+  dialOrigin,
+  dialScale,
+  dialWindow,
+  effectiveShowSeconds,
+  formatTimerPillReadout,
+  getFetchWindow,
+  LABEL_MARGIN_KNEE_UNITS,
+  labelMarginUnits,
+  noticeFreeDialBox,
+  PANEL_BOTTOM_HEIGHT_UNITS,
+  PANEL_RESERVE_UNITS,
+  panelNamedKey,
+  pauseTimer,
+  remainingSeconds,
+  restartTimer,
+  resumeTimer,
+  shouldPlayCompletionCue,
+  startTimer,
+  tick,
+} from "../shared/clock";
+import { PREFERENCES, decodePreferences, resolveOverride } from "../shared/preferences";
+import { readClockPin } from "./clock-pin";
+import { fixtureRefresher } from "./fixture-refresh";
+import {
+  type PreferenceStore,
+  preferenceStore,
+  readDeploymentPreferenceWire,
+  readPreferenceWire,
+} from "./preferences";
+import { type AgendaCardAnchor, type AgendaPanelHandle, agendaPanel } from "./render/agenda-panel";
+import {
+  type AnalogClockHandle,
+  type LabelLocus,
+  type LabelPlacement,
+  DIAL_VIEWBOX_SIZE,
+  analogClock,
+} from "./render/analog-clock";
+import { type TimerFaceHandle, timerFace } from "./render/timer-face";
+import { type ScheduleStatus, describeStatus, nextStatus } from "./schedule-status";
+import { prefersReducedMotion, scaleSwapper, withQueryParam } from "./scale-swap";
+import { type TeacherBarHandle, type TeacherBarTimerView, teacherBar } from "./teacher-bar";
+import { getCompletionAudioContext, playCompletionCue } from "./timer-audio-cue";
+import {
+  type TimerClearConfirmDialogHandle,
+  type TimerPopoverSettings,
+  type TimerSetupPopoverHandle,
+  timerClearConfirmDialog,
+  timerSetupPopover,
+} from "./timer-popover";
+
+export const TICK_INTERVAL_MS = 1_000;
+export const POLL_INTERVAL_MS = 5 * 60 * 1_000;
+export const ABANDONED_WRITE_NOTICE_MS = 8_000;
+export const ABANDONED_WRITE_NOTICE =
+  "Couldn't save setting — display will keep using it until reload";
+
+/**
+ * Events are fetched for the dial's rolling window (#25) and the whole calendar day (#37, for
+ * #36's benefit), each widened by this many hours. The margin covers the time between polls: the
+ * rolling window moves continuously, so without it the leading edge would outrun the last fetch
+ * by however long it has been since. See `getFetchWindow`.
+ */
+export const FETCH_MARGIN_HOURS = 1;
+
+export type CallServerFn = <T>(name: string, ...args: unknown[]) => Promise<T>;
+export type ObserveResize = (target: Element, onResize: () => void) => () => void;
+
+export interface BootMounts {
+  dial?: Element | null;
+  board?: Element | null;
+  panel?: Element | null;
+  bar?: Element | null;
+  status?: Element | null;
+  display?: Element | null;
+}
+
+export interface OverrideLayers {
+  scale: [string | undefined, string | null];
+  durations: [string | undefined, string | null];
+  times: [string | undefined, string | null];
+  timeFormat: [string | undefined, string | null];
+  agendaSide: [string | undefined, string | null];
+  agendaMode: [string | undefined, string | null];
+  panel: [string | undefined, string | null];
+  labels: [string | undefined, string | null];
+  locus: [string | undefined, string | null];
+}
+
+export interface BootDependencies {
+  mounts?: BootMounts;
+  now?: TimeSource;
+  clockPin?: ClockPin | null;
+  panelPermitted?: boolean;
+  overrides?: OverrideLayers;
+  callServer?: CallServerFn;
+  setInterval?: (fn: () => void, ms: number) => number;
+  clearInterval?: (id: number) => void;
+  setTimeout?: (fn: () => void, ms: number) => number;
+  clearTimeout?: (id: number) => void;
+  observeResize?: ObserveResize;
+  locationSearch?: string | (() => string);
+  replaceUrl?: (nextSearch: string) => void;
+  clientWidth?: () => number;
+  reducedMotion?: () => boolean;
+  getAudioContext?: () => AudioContext;
+}
+
+export interface BootHandle {
+  preferences: PreferenceStore;
+  stop(): void;
+}
+
+export interface DisplayPreferencesOptions {
+  callServer?: CallServerFn;
+  schedule?: (run: () => void, delayMs: number) => () => void;
+  onWriteAbandoned?: (count: number) => void;
+}
+
+export interface TrackBoardLayoutOptions {
+  board: Element;
+  mount: Element;
+  panelHost: Element | null;
+  statusLine: Element | null;
+  clock: AnalogClockHandle;
+  panel: AgendaPanelHandle | null;
+  panelPermitted: boolean;
+  clientWidth?: () => number;
+  observeResize?: ObserveResize;
+  onLayoutChange?: () => void;
+}
+
+export interface BoardLayoutController {
+  apply: () => void;
+  stop: () => void;
+}
+
+/** google.script.run is callback-based; everything downstream wants to await. */
+export function callServer<T>(name: string, ...args: unknown[]): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const runner = google.script.run
+      .withSuccessHandler((value) => resolve(value as T))
+      .withFailureHandler(reject);
+
+    const fn = runner[name] as ((...args: unknown[]) => void) | undefined;
+    if (typeof fn !== "function") {
+      // Not a network failure: google.script.run's method list is generated from a static scan
+      // of top-level declarations, so a missing name means the build footer did not emit one.
+      reject(new Error(`no server function named "${name}" — check the build footer`));
+      return;
+    }
+    fn.apply(runner, args);
+  });
+}
+
+/**
+ * Which scale the dial opens on — the URL first, then what the teacher last pressed.
+ *
+ * The templated attribute beats the page's own query string because on the deployed app
+ * `window.location` is the sandbox iframe's rather than the parent URL `doGet` templated.
+ * `parseDialScaleId` is deliberately not used so unrecognised values fall through to the store.
+ */
+export function chosenScale(
+  mount: Element,
+  preferences: PreferenceStore,
+  search = window.location.search
+): DialScaleId {
+  const templated = mount instanceof HTMLElement ? mount.dataset["scale"] : undefined;
+  const query = new URLSearchParams(search).get("scale");
+
+  return resolveOverride(PREFERENCES.dialScale, [templated, query], preferences.get().dialScale);
+}
+
+/**
+ * Write a parameter choice onto both the mount element and the page's query string via
+ * `replaceUrl`. Wrapped so a sandbox without `allow-same-origin` cannot break the display.
+ */
+function recordMountParam(
+  mount: Element,
+  datasetKey: string,
+  param: string,
+  value: string,
+  readSearch: () => string,
+  replaceUrl: (nextSearch: string) => void
+): void {
+  if (mount instanceof HTMLElement) mount.dataset[datasetKey] = value;
+
+  try {
+    replaceUrl(withQueryParam(readSearch(), param, value));
+  } catch (error) {
+    console.warn(`${param} not written to the URL — ${(error as Error).message}`);
+  }
+}
+
+/** Resolves `showEventDurations` (#178) over `?durations=1|0`, templated attribute ahead of query. */
+export function chosenDurations(
+  mount: Element,
+  preferences: PreferenceStore,
+  search = window.location.search
+): boolean {
+  const templated = mount instanceof HTMLElement ? mount.dataset["durations"] : undefined;
+  const query = new URLSearchParams(search).get("durations");
+
+  return resolveOverride(
+    PREFERENCES.showEventDurations,
+    [templated, query],
+    preferences.get().showEventDurations
+  );
+}
+
+/** Resolves `timeFormat` (#169) with the same four-layer precedence as `chosenDurations`. */
+export function chosenTimeFormat(
+  mount: Element | null,
+  stored: TimeFormat,
+  search = window.location.search
+): TimeFormat {
+  const templated = mount instanceof HTMLElement ? mount.dataset["timeFormat"] : undefined;
+  const query = new URLSearchParams(search).get("timeFormat");
+
+  return resolveOverride(PREFERENCES.timeFormat, [templated, query], stored);
+}
+
+/**
+ * Resolves `showAgendaPanel` (#214) over `?panel=1|0` with the same four-layer precedence as
+ * `chosenDurations`. `true` still means "where the board fits", gated by `resolvePanelLayout`.
+ */
+export function chosenShowAgendaPanel(
+  mount: Element | null,
+  stored: boolean,
+  search = window.location.search
+): boolean {
+  const templated = mount instanceof HTMLElement ? mount.dataset["panel"] : undefined;
+  const query = new URLSearchParams(search).get("panel");
+
+  return resolveOverride(PREFERENCES.showAgendaPanel, [templated, query], stored);
+}
+
+/** Resolves `showDigitalTimes` (#241) over `?times=1|0`, independent of `chosenDurations`. */
+export function chosenDigitalTimes(
+  mount: Element | null,
+  stored: boolean,
+  search = window.location.search
+): boolean {
+  const templated = mount instanceof HTMLElement ? mount.dataset["times"] : undefined;
+  const query = new URLSearchParams(search).get("times");
+
+  return resolveOverride(PREFERENCES.showDigitalTimes, [templated, query], stored);
+}
+
+/** Resolves `agendaSide` (#172) with the same four-layer precedence as `chosenTimeFormat`. */
+export function chosenAgendaSide(
+  mount: Element | null,
+  stored: AgendaSide,
+  search = window.location.search
+): AgendaSide {
+  const templated = mount instanceof HTMLElement ? mount.dataset["agendaSide"] : undefined;
+  const query = new URLSearchParams(search).get("agendaSide");
+
+  return resolveOverride(PREFERENCES.agendaSide, [templated, query], stored);
+}
+
+function parseAgendaMode(layers: readonly (string | null | undefined)[]): AgendaMode {
+  for (const raw of layers) {
+    if (raw === "day" || raw === "scrolling") return raw;
+  }
+  return "scrolling";
+}
+
+function parseLabelPlacement(layers: readonly (string | null | undefined)[]): LabelPlacement {
+  return (layers[0] || layers[1]) === "ring" ? "ring" : "sides";
+}
+
+function parseLabelLocus(
+  layers: readonly (string | null | undefined)[],
+  placement: LabelPlacement
+): LabelLocus {
+  const raw = layers[0] || layers[1] || "";
+  if (raw === "wide" || raw === "clear") return raw;
+  const radius = Number(raw);
+  if (Number.isFinite(radius) && radius > 0 && radius <= 1000) return radius;
+  return placement === "sides" ? "clear" : null;
+}
+
+/**
+ * Resolves `agendaMode` (#41) from URL/template ONLY (session-only, never stored in
+ * `PropertiesService`). Defaults fail-closed to `"scrolling"`.
+ */
+export function chosenAgendaMode(
+  mount: Element | null,
+  search = window.location.search
+): AgendaMode {
+  const templated = mount instanceof HTMLElement ? mount.dataset["agendaMode"] : undefined;
+  const query = new URLSearchParams(search).get("agendaMode");
+  return parseAgendaMode([templated, query]);
+}
+
+/** Resolves `#138`'s label placement (`"sides"` by default, `"ring"` when `?labels=ring`). */
+export function chosenLabelPlacement(
+  mount: Element,
+  search = window.location.search
+): LabelPlacement {
+  const templated = mount instanceof HTMLElement ? mount.dataset["labels"] : undefined;
+  const query = new URLSearchParams(search).get("labels");
+  return parseLabelPlacement([templated, query]);
+}
+
+/** Resolves the locus radius a card sits on, in viewBox units (#138). */
+export function chosenLabelLocus(
+  mount: Element,
+  placement: LabelPlacement,
+  search = window.location.search
+): LabelLocus {
+  const templated = mount instanceof HTMLElement ? mount.dataset["locus"] : undefined;
+  const query = new URLSearchParams(search).get("locus");
+  return parseLabelLocus([templated, query], placement);
+}
+
+/**
+ * Preferences as `doGet` left them, backed by single-flight server persistence (#84, #157, #167).
+ */
+export function displayPreferences(
+  mount: Element,
+  options: DisplayPreferencesOptions = {}
+): PreferenceStore {
+  const serverCall = options.callServer ?? callServer;
+
+  return preferenceStore({
+    wire: readPreferenceWire(mount),
+    // The layer beneath the viewer's own, so a reset shows its result without a round trip (#157).
+    deploymentWire: readDeploymentPreferenceWire(mount),
+    save: (wire) =>
+      serverCall<string>("savePreferences", wire).catch((error: Error) => {
+        console.warn(`preference not saved — ${error.message}`);
+        throw error;
+      }),
+    reset: (keysWire) =>
+      serverCall<string>("resetPreferences", keysWire).catch((error: Error) => {
+        console.warn(`preference not reset — ${error.message}`);
+        throw error;
+      }),
+    schedule: options.schedule,
+    onWriteAbandoned: options.onWriteAbandoned,
+  });
+}
+
+/** Returns the bottom edge of `#status` when visible, or `null` when absent/hidden. */
+export function visibleStatusBottom(statusLine: Element | null): number | null {
+  return statusLine && !statusLine.hasAttribute("hidden")
+    ? statusLine.getBoundingClientRect().bottom
+    : null;
+}
+
+/** Measures the board's spare width in dial viewBox units (#30 item 1, #138 Q1.4). */
+export function measureLabelMargin(
+  mount: Element,
+  board: Element,
+  statusLine: Element | null,
+  panelWidthUnits: number | null,
+  viewportWidth = document.documentElement.clientWidth
+): number | null {
+  if (mount.hasAttribute("hidden")) return null;
+  const dialBox = mount.getBoundingClientRect();
+  const boardBox = board.getBoundingClientRect();
+
+  // Compensate for a visible #status row so card widths stay invariant across notice states.
+  const stableBox = noticeFreeDialBox(dialBox, boardBox.bottom, visibleStatusBottom(statusLine));
+  const panelShown = panelWidthUnits !== null;
+  const available = panelShown ? boardBox.width : viewportWidth;
+
+  return labelMarginUnits(
+    stableBox,
+    available,
+    DIAL_VIEWBOX_SIZE,
+    panelShown ? panelWidthUnits : PANEL_RESERVE_UNITS
+  );
+}
+
+/**
+ * Resolve the adaptive agenda panel layout (`wide` 252u, `narrow` 183u, `bottom`, or `null` hidden)
+ * from `#board`'s notice-free box (#39, #174 × #169, #185).
+ */
+export function resolvePanelLayout(
+  board: Element,
+  panelHost: Element | null,
+  statusLine: Element | null,
+  panelPermitted: boolean
+): PanelModeConfig | null {
+  if (!panelHost) return null;
+  const boardBox = board.getBoundingClientRect();
+  const stableBoard = noticeFreeDialBox(boardBox, boardBox.bottom, visibleStatusBottom(statusLine));
+
+  return panelPermitted
+    ? choosePanelMode(stableBoard, DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)
+    : null;
+}
+
+/** Measures the panel edge in dial viewBox coordinates for cross-SVG leader lines (#172). */
+export function measurePanelEdgeX(
+  mount: Element,
+  panelHost: Element | null,
+  side: ResolvedAgendaSide
+): number | null {
+  if (!panelHost || panelHost.hasAttribute("hidden")) return null;
+  const dialBox = mount.getBoundingClientRect();
+  const panelBox = panelHost.getBoundingClientRect();
+  const dialPx = Math.min(dialBox.width, dialBox.height);
+  if (!(dialPx > 0) || !(panelBox.width > 0) || !(panelBox.height > 0)) return null;
+
+  const pxPerUnit = dialPx / DIAL_VIEWBOX_SIZE;
+  const dialOriginX = dialBox.left + (dialBox.width - dialPx) / 2;
+  return side === "right"
+    ? (panelBox.left - dialOriginX) / pxPerUnit
+    : (panelBox.right - dialOriginX) / pxPerUnit;
+}
+
+function defaultObserveResize(target: Element, onResize: () => void): () => void {
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(onResize);
+    observer.observe(target);
+    return () => observer.disconnect();
+  }
+  window.addEventListener("resize", onResize);
+  return () => window.removeEventListener("resize", onResize);
+}
+
+/**
+ * Grant the labels' margin and settle the panel's column, now and whenever `#board` changes size.
+ * Observes `#board` rather than `#panel` so toggling `#panel` or switching widths never flaps.
+ */
+export function trackBoardLayout({
+  board,
+  mount,
+  panelHost,
+  statusLine,
+  clock,
+  panel,
+  panelPermitted,
+  clientWidth = () => document.documentElement.clientWidth,
+  observeResize = defaultObserveResize,
+  onLayoutChange,
+}: TrackBoardLayoutOptions): BoardLayoutController {
+  const apply = (): void => {
+    const layout = resolvePanelLayout(board, panelHost, statusLine, panelPermitted);
+    const shown = layout !== null;
+    if (board instanceof HTMLElement) {
+      const nextMode = layout?.mode ?? "";
+      if (board.dataset["panelMode"] !== nextMode) {
+        board.dataset["panelMode"] = nextMode;
+      }
+    }
+    if (panelHost instanceof HTMLElement && layout && layout.mode !== "bottom") {
+      const nextUnits = String(layout.widthUnits);
+      if (panelHost.style.getPropertyValue("--panel-units") !== nextUnits) {
+        panelHost.style.setProperty("--panel-units", nextUnits);
+      }
+    }
+    panelHost?.toggleAttribute("hidden", !shown);
+    if (layout) {
+      let bottomWidthUnits: number | undefined;
+      if (layout.mode === "bottom" && panelHost) {
+        const panelBox = panelHost.getBoundingClientRect();
+        if (panelBox.width > 0 && panelBox.height > 0) {
+          bottomWidthUnits = (panelBox.width / panelBox.height) * PANEL_BOTTOM_HEIGHT_UNITS;
+        }
+      }
+      panel?.setMode(layout.mode, bottomWidthUnits);
+    }
+    if (!mount.hasAttribute("hidden")) {
+      clock.setLabelMargin(
+        measureLabelMargin(
+          mount,
+          board,
+          statusLine,
+          layout ? (layout.mode === "bottom" ? 0 : layout.widthUnits) : null,
+          clientWidth()
+        )
+      );
+      onLayoutChange?.();
+    }
+  };
+
+  apply();
+  const stop = observeResize(board, apply);
+  return { apply, stop };
+}
+
+/**
+ * Mounts the dial, panel, teacher bar, and timer view, and drives tick/poll/resize loops.
+ * Returns `null` when `#dial` is absent.
+ */
+export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
+  const mounts = deps.mounts ?? {};
+  const rawDial = "dial" in mounts ? (mounts.dial ?? null) : document.querySelector("#dial");
+  if (!rawDial) return null;
+  const dial: Element = rawDial;
+
+  const statusLine =
+    "status" in mounts ? (mounts.status ?? null) : document.querySelector("#status");
+  const panelHost = "panel" in mounts ? (mounts.panel ?? null) : document.querySelector("#panel");
+  const barHost = "bar" in mounts ? (mounts.bar ?? null) : document.querySelector("#bar");
+  const board = "board" in mounts ? (mounts.board ?? null) : document.querySelector("#board");
+  const displayRoot =
+    "display" in mounts ? (mounts.display ?? null) : document.querySelector("#display");
+
+  const readSearch: () => string =
+    typeof deps.locationSearch === "function"
+      ? deps.locationSearch
+      : deps.locationSearch !== undefined
+        ? () => deps.locationSearch as string
+        : () => window.location.search;
+  const replaceUrl =
+    deps.replaceUrl ??
+    ((nextSearch: string) => {
+      window.history.replaceState(window.history.state, "", nextSearch + window.location.hash);
+    });
+
+  const setIntervalFn =
+    deps.setInterval ?? ((fn: () => void, ms: number) => window.setInterval(fn, ms));
+  const clearIntervalFn =
+    deps.clearInterval ?? ((id: number) => window.clearInterval(id));
+  const setTimeoutFn =
+    deps.setTimeout ?? ((fn: () => void, ms: number) => window.setTimeout(fn, ms));
+  const clearTimeoutFn =
+    deps.clearTimeout ?? ((id: number) => window.clearTimeout(id));
+  const callServerFn = deps.callServer ?? callServer;
+  const clientWidthFn = deps.clientWidth ?? (() => document.documentElement.clientWidth);
+  const reducedMotionFn = deps.reducedMotion ?? prefersReducedMotion;
+
+  const clockPin =
+    deps.clockPin !== undefined
+      ? deps.clockPin
+      : readClockPin(dial instanceof HTMLElement ? dial : null, readSearch(), new Date());
+  const now: TimeSource = deps.now ?? createTimeSource(clockPin);
+
+  let disposed = false;
+  let notices: string[] = [];
+  let baseStatusText: string | null = null;
+  let transientNotice: string | null = null;
+  let transientNoticeTimer: number | null = null;
+  let tickIntervalId: number | null = null;
+  let pollIntervalId: number | null = null;
+
+  function renderStatusLine(): void {
+    if (!statusLine) return;
+    const parts = [...notices];
+    if (baseStatusText !== null) parts.push(baseStatusText);
+    if (transientNotice !== null) parts.push(transientNotice);
+    statusLine.textContent = parts.join(" · ");
+    statusLine.toggleAttribute("hidden", parts.length === 0);
+  }
+
+  function setStatusText(text: string | null): void {
+    baseStatusText = text;
+    renderStatusLine();
+  }
+
+  function showTransientStatusNotice(text: string): void {
+    if (transientNoticeTimer !== null) {
+      clearTimeoutFn(transientNoticeTimer);
+      transientNoticeTimer = null;
+    }
+    transientNotice = text;
+    renderStatusLine();
+    transientNoticeTimer = setTimeoutFn(() => {
+      transientNoticeTimer = null;
+      transientNotice = null;
+      renderStatusLine();
+    }, ABANDONED_WRITE_NOTICE_MS);
+  }
+
+  const schedulePreferenceDeadline = (run: () => void, delayMs: number): (() => void) => {
+    const id = setTimeoutFn(run, delayMs);
+    return () => clearTimeoutFn(id);
+  };
+
+  const preferences = displayPreferences(dial, {
+    callServer: callServerFn,
+    schedule: schedulePreferenceDeadline,
+    onWriteAbandoned: () => showTransientStatusNotice(ABANDONED_WRITE_NOTICE),
+  });
+
+  const searchAtBoot = readSearch();
+  const overrides = deps.overrides;
+  let currentScale = overrides
+    ? resolveOverride(PREFERENCES.dialScale, overrides.scale, preferences.get().dialScale)
+    : chosenScale(dial, preferences, searchAtBoot);
+  const showDurations = overrides
+    ? resolveOverride(
+        PREFERENCES.showEventDurations,
+        overrides.durations,
+        preferences.get().showEventDurations
+      )
+    : chosenDurations(dial, preferences, searchAtBoot);
+  const showDigitalTimes = overrides
+    ? resolveOverride(
+        PREFERENCES.showDigitalTimes,
+        overrides.times,
+        preferences.get().showDigitalTimes
+      )
+    : chosenDigitalTimes(dial, preferences.get().showDigitalTimes, searchAtBoot);
+  const timeFormat = overrides
+    ? resolveOverride(PREFERENCES.timeFormat, overrides.timeFormat, preferences.get().timeFormat)
+    : chosenTimeFormat(dial, preferences.get().timeFormat, searchAtBoot);
+  const panelPermitted =
+    deps.panelPermitted ??
+    (overrides
+      ? resolveOverride(
+          PREFERENCES.showAgendaPanel,
+          overrides.panel,
+          decodePreferences(readPreferenceWire(dial)).showAgendaPanel
+        )
+      : chosenShowAgendaPanel(
+          dial,
+          decodePreferences(readPreferenceWire(dial)).showAgendaPanel,
+          searchAtBoot
+        ));
+
+  notices = clockPin ? [describeClockPin(clockPin, new Date(), timeFormat)] : [];
+  const agendaSidePreference = overrides
+    ? resolveOverride(PREFERENCES.agendaSide, overrides.agendaSide, preferences.get().agendaSide)
+    : chosenAgendaSide(dial, preferences.get().agendaSide, searchAtBoot);
+  let currentAgendaMode: AgendaMode = overrides
+    ? parseAgendaMode(overrides.agendaMode)
+    : chosenAgendaMode(dial, searchAtBoot);
+  let currentAgendaSide: ResolvedAgendaSide =
+    agendaSidePreference === "left" ? "left" : "right";
+  let currentEvents: ClockEventInput[] = [];
+
+  // One read for the whole load so dial, panel, and demo fixture anchor agree on the instant (#152).
+  const loadedAt = now();
+  let lastTickAt = loadedAt;
+  let lastAgendaMinute = Math.floor(loadedAt.getTime() / 60_000);
+  let lastAgendaNamesKey = "";
+
+  let panel: AgendaPanelHandle | null = null;
+
+  // Gated on the panel host's visible `hidden` attribute so hidden columns never suppress labels (#172).
+  const panelAnchors = (): ReadonlyMap<string, AgendaCardAnchor> | null =>
+    panel && panelHost && !panelHost.hasAttribute("hidden") ? panel.cardAnchors() : null;
+
+  const labelPlacement: LabelPlacement = overrides
+    ? parseLabelPlacement(overrides.labels)
+    : chosenLabelPlacement(dial, searchAtBoot);
+  const labelLocus: LabelLocus = overrides
+    ? parseLabelLocus(overrides.locus, labelPlacement)
+    : chosenLabelLocus(dial, labelPlacement, searchAtBoot);
+  const clock = analogClock({
+    events: [],
+    showSeconds: effectiveShowSeconds(preferences.get().showSeconds, undefined),
+    time: loadedAt,
+    scale: currentScale,
+    showDurations,
+    panelAnchors,
+    agendaSide: currentAgendaSide,
+    panelEdgeX: null,
+    labelPlacement,
+    labelLocus,
+  });
+  dial.append(clock.element);
+
+  const timerHost = document.createElement("div");
+  timerHost.id = "timer-view";
+  timerHost.toggleAttribute("hidden", true);
+  if (board) {
+    board.insertBefore(timerHost, dial.nextSibling);
+  } else {
+    dial.parentElement?.insertBefore(timerHost, dial.nextSibling);
+  }
+
+  panel = panelHost
+    ? agendaPanel({
+        events: [],
+        time: loadedAt,
+        showDurations,
+        showDigitalTimes,
+        timeFormat,
+        agendaSide: currentAgendaSide,
+        agendaMode: currentAgendaMode,
+      })
+    : null;
+  if (panel && panelHost) panelHost.append(panel.element);
+
+  function updateAgendaSide(at: Date): void {
+    const scale = dialScale(currentScale);
+    const periodStart = dialOrigin(at, scale);
+    const { windowStart, windowEnd } = dialWindow(at, scale);
+    const upcomingAngles = agendaUpcomingMidpointAngles(
+      currentEvents,
+      at,
+      panel?.namedIds() ?? new Set<string>(),
+      periodStart,
+      scale.periodMinutes,
+      windowStart,
+      windowEnd
+    );
+    const nextSide = chooseAgendaSide({
+      preference: agendaSidePreference,
+      currentSide: currentAgendaSide,
+      upcomingAngles,
+    });
+    currentAgendaSide = nextSide;
+    panel?.setAgendaSide(nextSide);
+    if (board instanceof HTMLElement && board.dataset["agendaSide"] !== nextSide) {
+      board.dataset["agendaSide"] = nextSide;
+    }
+    clock.setAgendaLayout(
+      nextSide,
+      board instanceof HTMLElement && board.dataset["panelMode"] === "bottom"
+        ? null
+        : measurePanelEdgeX(dial, panelHost, nextSide)
+    );
+  }
+
+  function applyEvents(events: ClockEventInput[], at: Date): void {
+    currentEvents = events;
+    // Panel first so the dial's suppression pass reads current card anchors (#172).
+    panel?.setEvents(events);
+    lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
+    updateAgendaSide(at);
+    clock.setEvents(events);
+  }
+
+  // After the append, so the box being measured is the one the drawing is laid out in.
+  const boardLayout = trackBoardLayout({
+    board: board ?? dial,
+    mount: dial,
+    panelHost,
+    statusLine,
+    clock,
+    panel,
+    panelPermitted,
+    clientWidth: clientWidthFn,
+    observeResize: deps.observeResize,
+    onLayoutChange: () => {
+      updateAgendaSide(lastTickAt);
+    },
+  });
+
+  interface ActiveTimerSettings {
+    style: TimerStyle;
+    direction: TimerDirection;
+    showDigital: boolean;
+    muted: boolean;
+  }
+
+  let barHandle: TeacherBarHandle | null = null;
+  let activeTimer: TimerState | null = null;
+  let activeTimerSettings: ActiveTimerSettings = {
+    style: preferences.get().timerStyle,
+    direction: preferences.get().timerDirection,
+    showDigital: preferences.get().timerShowDigital,
+    muted: preferences.get().timerMuted,
+  };
+  let currentView: TeacherBarTimerView = "clock";
+  let timerFaceHandle: TimerFaceHandle | null = null;
+  let popoverHandle: TimerSetupPopoverHandle | null = null;
+  let detachOutsideClick: (() => void) | null = null;
+  let clearDialogBackdrop: HTMLElement | null = null;
+  let clearDialogHandle: TimerClearConfirmDialogHandle | null = null;
+
+  function setDisplayView(nextView: TeacherBarTimerView): void {
+    currentView = nextView;
+    const showTimer = nextView === "timer" && activeTimer !== null;
+    dial.toggleAttribute("hidden", showTimer);
+    timerHost.toggleAttribute("hidden", !showTimer);
+    if (!showTimer) {
+      boardLayout.apply();
+    }
+  }
+
+  function syncTimerBar(at: Date): void {
+    if (!barHandle) return;
+    if (!activeTimer) {
+      barHandle.setTimerState({ active: false });
+      return;
+    }
+    const expired =
+      activeTimer.status === "finished" && activeTimer.completionReason === "expired";
+    const paused = activeTimer.status === "paused";
+    const remainingText = expired
+      ? "00:00"
+      : formatTimerPillReadout(remainingSeconds(activeTimer, at));
+    barHandle.setTimerState({
+      active: true,
+      remainingText,
+      view: currentView,
+      expired,
+      paused,
+    });
+  }
+
+  function resolveAudioContext(): AudioContext | null {
+    if (deps.getAudioContext) return deps.getAudioContext();
+    if (typeof AudioContext === "undefined") return null;
+    return getCompletionAudioContext();
+  }
+
+  function unlockTimerAudio(muted: boolean): void {
+    if (muted) return;
+    try {
+      resolveAudioContext();
+    } catch {
+      // Audio unavailable or blocked — timer state machine must still proceed.
+    }
+  }
+
+  function playTimerCompletionChime(muted: boolean): void {
+    if (muted) return;
+    try {
+      const ctx = resolveAudioContext();
+      if (ctx) playCompletionCue(ctx, { muted: false });
+    } catch {
+      // Visual blue expired state remains visible even if audio fails.
+    }
+  }
+
+  function updateTimerFace(at: Date): void {
+    if (!activeTimer) return;
+    const snapshot = {
+      state: activeTimer,
+      now: at,
+      style: activeTimerSettings.style,
+      direction: activeTimerSettings.direction,
+      showDigital: activeTimerSettings.showDigital,
+    };
+    if (!timerFaceHandle) {
+      timerFaceHandle = timerFace({
+        ...snapshot,
+        onPause: () => {
+          if (!activeTimer) return;
+          const instant = now();
+          activeTimer = pauseTimer(activeTimer, instant);
+          updateTimerFace(instant);
+          syncTimerBar(instant);
+        },
+        onResume: () => {
+          if (!activeTimer) return;
+          const instant = now();
+          activeTimer = resumeTimer(activeTimer, instant);
+          updateTimerFace(instant);
+          syncTimerBar(instant);
+        },
+        onRestart: () => {
+          if (!activeTimer) return;
+          unlockTimerAudio(activeTimerSettings.muted);
+          const instant = now();
+          activeTimer = restartTimer(activeTimer, instant);
+          updateTimerFace(instant);
+          syncTimerBar(instant);
+        },
+        onClear: openClearConfirmDialog,
+        onDismiss: clearActiveTimer,
+      });
+      timerHost.textContent = "";
+      timerHost.append(timerFaceHandle.element);
+      return;
+    }
+    timerFaceHandle.update(snapshot);
+  }
+
+  function closePopover(): void {
+    if (detachOutsideClick) {
+      detachOutsideClick();
+      detachOutsideClick = null;
+    }
+    if (popoverHandle) {
+      popoverHandle.destroy();
+      popoverHandle.element.remove();
+      popoverHandle = null;
+    }
+    barHandle?.setTimerPopoverOpen(false);
+  }
+
+  function closeClearConfirmDialog(): void {
+    if (clearDialogHandle) {
+      clearDialogHandle.destroy();
+      clearDialogHandle = null;
+    }
+    if (clearDialogBackdrop) {
+      clearDialogBackdrop.remove();
+      clearDialogBackdrop = null;
+    }
+  }
+
+  function clearActiveTimer(): void {
+    closeClearConfirmDialog();
+    activeTimer = null;
+    timerFaceHandle = null;
+    timerHost.textContent = "";
+    setDisplayView("clock");
+    barHandle?.setTimerState({ active: false });
+  }
+
+  function openClearConfirmDialog(): void {
+    if (clearDialogHandle || !activeTimer) return;
+    const backdrop = document.createElement("div");
+    backdrop.className = "timer-clear-backdrop";
+    backdrop.dataset["testid"] = "timer-clear-backdrop";
+
+    const dialog = timerClearConfirmDialog({
+      onConfirm: clearActiveTimer,
+      onCancel: closeClearConfirmDialog,
+    });
+    backdrop.append(dialog.element);
+    (displayRoot ?? document.body).append(backdrop);
+    clearDialogBackdrop = backdrop;
+    clearDialogHandle = dialog;
+  }
+
+  function startFromPopover(settings: TimerPopoverSettings): void {
+    unlockTimerAudio(settings.muted);
+    preferences.set({
+      timerDurationSeconds: settings.durationSeconds,
+      timerStyle: settings.style,
+      timerDirection: settings.direction,
+      timerShowDigital: settings.showDigital,
+      timerMuted: settings.muted,
+    });
+    activeTimerSettings = {
+      style: settings.style,
+      direction: settings.direction,
+      showDigital: settings.showDigital,
+      muted: settings.muted,
+    };
+    const startInstant = now();
+    activeTimer = startTimer(settings.durationSeconds, startInstant);
+    closePopover();
+    updateTimerFace(startInstant);
+    setDisplayView("timer");
+    syncTimerBar(startInstant);
+  }
+
+  function openPopover(): void {
+    if (popoverHandle) return;
+    const prefs = preferences.get();
+    const popover = timerSetupPopover({
+      initial: {
+        durationSeconds: prefs.timerDurationSeconds,
+        style: prefs.timerStyle,
+        direction: prefs.timerDirection,
+        showDigital: prefs.timerShowDigital,
+        muted: prefs.timerMuted,
+      },
+      onStart: startFromPopover,
+      onClose: closePopover,
+    });
+
+    (displayRoot ?? document.body).append(popover.element);
+    popoverHandle = popover;
+    barHandle?.setTimerPopoverOpen(true);
+
+    const onDocumentClick = (event: MouseEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (popover.element.contains(target)) return;
+      const timerButton = barHost?.querySelector('[data-testid="timer-bar-button"]');
+      if (timerButton && timerButton.contains(target)) return;
+      closePopover();
+    };
+    document.addEventListener("click", onDocumentClick);
+    detachOutsideClick = () => {
+      document.removeEventListener("click", onDocumentClick);
+    };
+  }
+
+  function handleTimerBarClick(): void {
+    if (!activeTimer) {
+      if (popoverHandle) closePopover();
+      else openPopover();
+      return;
+    }
+    const nextView: TeacherBarTimerView = currentView === "timer" ? "clock" : "timer";
+    setDisplayView(nextView);
+    syncTimerBar(now());
+  }
+
+  // Panel ticks before the dial so floating-label suppression sees current card anchors (#172).
+  tickIntervalId = setIntervalFn(() => {
+    const at = now();
+    lastTickAt = at;
+    panel?.setTime(at);
+    const minuteNow = Math.floor(at.getTime() / 60_000);
+    const namesNow = panel ? panelNamedKey(panel.namedIds()) : "";
+    if (minuteNow !== lastAgendaMinute || namesNow !== lastAgendaNamesKey) {
+      lastAgendaMinute = minuteNow;
+      lastAgendaNamesKey = namesNow;
+      updateAgendaSide(at);
+    }
+    clock.setTime(at);
+    if (activeTimer) {
+      const prev = activeTimer;
+      const next = tick(prev, at);
+      activeTimer = next;
+      if (shouldPlayCompletionCue(prev, next)) {
+        playTimerCompletionChime(activeTimerSettings.muted);
+        if (currentView !== "timer") {
+          setDisplayView("timer");
+        }
+      }
+      updateTimerFace(at);
+      syncTimerBar(at);
+    }
+  }, TICK_INTERVAL_MS);
+
+  const showingFixture = dial instanceof HTMLElement && dial.dataset["demo"] === "1";
+  let refreshFixture: (() => void) | null = null;
+
+  function seatFixture(forScale: DialScaleId): void {
+    refreshFixture = fixtureRefresher({
+      scale: forScale,
+      pin: clockPin,
+      loadedAt,
+      now,
+      setEvents: (events) => applyEvents(events, lastTickAt),
+    });
+    refreshFixture();
+  }
+
+  function drawScale(next: DialScaleId): void {
+    clock.setScale(next);
+    if (showingFixture) seatFixture(next);
+    else updateAgendaSide(lastTickAt);
+  }
+
+  const swapDial = scaleSwapper({
+    dial: dial instanceof HTMLElement ? dial : null,
+    redraw: drawScale,
+    reducedMotion: reducedMotionFn,
+  });
+
+  function changeScale(next: DialScaleId): void {
+    if (next === currentScale) return;
+    currentScale = next;
+    recordMountParam(dial, "scale", "scale", next, readSearch, replaceUrl);
+    preferences.set({ dialScale: next });
+    swapDial(next);
+  }
+
+  function changeAgendaMode(next: AgendaMode): void {
+    if (next === currentAgendaMode) return;
+    currentAgendaMode = next;
+    recordMountParam(dial, "agendaMode", "agendaMode", next, readSearch, replaceUrl);
+    panel?.setAgendaMode(next);
+    lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
+    updateAgendaSide(lastTickAt);
+    clock.setTime(lastTickAt);
+  }
+
+  if (barHost) {
+    barHandle = teacherBar({
+      scale: currentScale,
+      onScaleChange: changeScale,
+      agendaMode: currentAgendaMode,
+      onAgendaModeChange: changeAgendaMode,
+      onTimerClick: handleTimerBarClick,
+    });
+    barHost.append(barHandle.element);
+  }
+
+  function stop(): void {
+    if (disposed) return;
+    disposed = true;
+    if (tickIntervalId !== null) {
+      clearIntervalFn(tickIntervalId);
+      tickIntervalId = null;
+    }
+    if (pollIntervalId !== null) {
+      clearIntervalFn(pollIntervalId);
+      pollIntervalId = null;
+    }
+    if (transientNoticeTimer !== null) {
+      clearTimeoutFn(transientNoticeTimer);
+      transientNoticeTimer = null;
+    }
+    boardLayout.stop();
+    closePopover();
+    closeClearConfirmDialog();
+  }
+
+  if (showingFixture) {
+    setStatusText("Sample events — not a real calendar");
+    seatFixture(currentScale);
+    pollIntervalId = setIntervalFn(() => refreshFixture?.(), POLL_INTERVAL_MS);
+    return { preferences, stop };
+  }
+
+  let status: ScheduleStatus = { kind: "loading" };
+
+  function showStatus(): void {
+    setStatusText(describeStatus(status, timeFormat));
+  }
+
+  function fetchWindow(): Promise<ClockEventInput[]> {
+    const { windowStart, windowEnd } = getFetchWindow(now(), FETCH_MARGIN_HOURS);
+
+    return callServerFn<ClockEventInput[]>(
+      "getEvents",
+      windowStart.toISOString(),
+      windowEnd.toISOString()
+    );
+  }
+
+  async function refresh(): Promise<void> {
+    try {
+      const events = await fetchWindow();
+      if (disposed) return;
+      const at = now();
+      lastTickAt = at;
+      lastAgendaMinute = Math.floor(at.getTime() / 60_000);
+      status = nextStatus(status, { ok: true, at });
+      showStatus();
+      applyEvents(events, at);
+    } catch (error) {
+      if (disposed) return;
+      // Deliberately does not touch the dial: whatever it is showing stays up, marked old.
+      status = nextStatus(status, { ok: false, reason: (error as Error).message });
+      showStatus();
+    }
+  }
+
+  showStatus();
+  void refresh();
+  pollIntervalId = setIntervalFn(() => void refresh(), POLL_INTERVAL_MS);
+  return { preferences, stop };
+}
