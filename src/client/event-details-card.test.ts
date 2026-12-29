@@ -135,6 +135,22 @@ describe("eventDetailsCard (#231)", () => {
     card.destroy();
   });
 
+  it("does not duplicate the emoji on emoji-only event titles", () => {
+    const card = eventDetailsCard({
+      event: makeEvent({ id: "soccer", title: "🟤 ⚽" }),
+      now: new Date(2026, 11, 28, 10, 0, 0),
+      timeFormat: "12h",
+      onStartTimerUntilEnd: vi.fn(),
+      onClose: vi.fn(),
+    });
+
+    expect(card.element.querySelector('[data-testid="event-details-emoji"]')).toBeNull();
+    expect(card.element.querySelector('[data-testid="event-details-title"]')?.textContent).toBe(
+      "⚽"
+    );
+    card.destroy();
+  });
+
   it("dismisses via close button, backdrop click, and Escape (only when topmost)", () => {
     let topmost = false;
     const onClose = vi.fn();

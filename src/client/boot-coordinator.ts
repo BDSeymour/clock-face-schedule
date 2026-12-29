@@ -45,7 +45,11 @@ import {
 } from "../shared/clock";
 import { PREFERENCES, resolveOverride } from "../shared/preferences";
 import { readClockPin } from "./clock-pin";
-import { type EventDetailsCardHandle, eventDetailsCard } from "./event-details-card";
+import {
+  type EventDetailsCardHandle,
+  computeEventRemainingSeconds,
+  eventDetailsCard,
+} from "./event-details-card";
 import { fixtureRefresher } from "./fixture-refresh";
 import {
   type PreferenceStore,
@@ -791,7 +795,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   let clearDialogBackdrop: HTMLElement | null = null;
   let clearDialogHandle: TimerClearConfirmDialogHandle | null = null;
   let detailsHandle: EventDetailsCardHandle | null = null;
-  let detailsPreviousFocus: HTMLElement | null = null;
+  let detailsPreviousFocus: Element | null = null;
 
   function setDisplayView(nextView: TeacherBarTimerView): void {
     currentView = nextView;
@@ -925,8 +929,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
     const prev = detailsPreviousFocus;
     detailsPreviousFocus = null;
-    if (prev && prev.isConnected && typeof prev.focus === "function") {
-      prev.focus();
+    if (prev && prev.isConnected && "focus" in prev && typeof (prev as HTMLElement).focus === "function") {
+      (prev as HTMLElement).focus();
     }
   }
 
@@ -948,7 +952,13 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     syncTimerBar(startInstant);
   }
 
-  function openReplaceTimerConfirm(durationSeconds: number): void {
+  function openTimerConfirmDialog(params: {
+    title?: string;
+    description?: string;
+    confirmLabel?: string;
+    cancelLabel?: string;
+    onConfirm(): void;
+  }): void {
     if (clearDialogHandle) return;
     const backdrop = document.createElement("div");
     backdrop.className = "timer-clear-backdrop";
@@ -958,11 +968,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     });
 
     const dialog = timerClearConfirmDialog({
-      title: "Replace Active Timer?",
-      description: "Start a new timer until this event ends? The current timer will be replaced.",
-      confirmLabel: "Replace Timer",
-      cancelLabel: "Keep Current",
-      onConfirm: () => startTimerForDuration(durationSeconds),
+      ...params,
       onCancel: closeClearConfirmDialog,
     });
     backdrop.append(dialog.element);
@@ -971,13 +977,30 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     clearDialogHandle = dialog;
   }
 
+  function openReplaceTimerConfirm(event: ClockEventInput): void {
+    openTimerConfirmDialog({
+      title: "Replace Active Timer?",
+      description: "Start a new timer until this event ends? The current timer will be replaced.",
+      confirmLabel: "Replace Timer",
+      cancelLabel: "Keep Current",
+      onConfirm: () => {
+        const freshRemaining = computeEventRemainingSeconds(event, now());
+        if (freshRemaining <= 0) {
+          closeClearConfirmDialog();
+          detailsHandle?.update(now());
+          return;
+        }
+        startTimerForDuration(freshRemaining);
+      },
+    });
+  }
+
   function openEventDetails(eventId: string): void {
     const event = currentEvents.find((item) => item.id === eventId);
     if (!event) return;
     closePopover();
     closeEventDetails();
-    detailsPreviousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    detailsPreviousFocus = document.activeElement instanceof Element ? document.activeElement : null;
 
     const handle = eventDetailsCard({
       event,
@@ -986,7 +1009,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       isTopmost: () => clearDialogHandle === null,
       onStartTimerUntilEnd: (remainingSec) => {
         if (activeTimer && activeTimer.status !== "finished") {
-          openReplaceTimerConfirm(remainingSec);
+          openReplaceTimerConfirm(event);
           return;
         }
         startTimerForDuration(remainingSec);
@@ -995,6 +1018,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     });
     (displayRoot ?? document.body).append(handle.element);
     detailsHandle = handle;
+    const closeBtn = handle.element.querySelector('[data-testid="event-details-close"]');
+    if (closeBtn instanceof HTMLElement) closeBtn.focus();
   }
 
   function handleEventTargetActivation(event: Event): void {
@@ -1032,22 +1057,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   function openClearConfirmDialog(): void {
-    if (clearDialogHandle || !activeTimer) return;
-    const backdrop = document.createElement("div");
-    backdrop.className = "timer-clear-backdrop";
-    backdrop.dataset["testid"] = "timer-clear-backdrop";
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) closeClearConfirmDialog();
-    });
-
-    const dialog = timerClearConfirmDialog({
-      onConfirm: clearActiveTimer,
-      onCancel: closeClearConfirmDialog,
-    });
-    backdrop.append(dialog.element);
-    (displayRoot ?? document.body).append(backdrop);
-    clearDialogBackdrop = backdrop;
-    clearDialogHandle = dialog;
+    if (!activeTimer) return;
+    openTimerConfirmDialog({ onConfirm: clearActiveTimer });
   }
 
   function startFromPopover(settings: TimerPopoverSettings): void {

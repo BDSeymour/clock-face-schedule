@@ -1,6 +1,6 @@
 # Event Details Card & Active-Event Timer Shortcut
 
-**Status:** in progress — tracked in #231
+**Status:** done — shipped in #262
 **Issue:** #231
 **Docs:** ADR 0004, ADR 0008, ADR 0009 in `docs/DESIGN.md`
 

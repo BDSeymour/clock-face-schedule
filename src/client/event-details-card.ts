@@ -40,7 +40,11 @@ export interface EventDetailsCardHandle {
 
 let detailsDialogCounter = 0;
 
-function computeRemainingSeconds(startMs: number, endMs: number, atMs: number): number {
+export function computeEventRemainingSeconds(event: ClockEventInput, at: Date): number {
+  if (event.isAllDay) return 0;
+  const startMs = new Date(event.startDate).getTime();
+  const endMs = new Date(event.endDate).getTime();
+  const atMs = at.getTime();
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || !Number.isFinite(atMs)) return 0;
   if (!(startMs <= atMs && atMs < endMs)) return 0;
   return Math.min(TIMER_MAX_DURATION_SECONDS, Math.max(1, Math.ceil((endMs - atMs) / 1000)));
@@ -119,7 +123,7 @@ export function eventDetailsCard({
   const titleWrap = document.createElement("div");
   titleWrap.className = "event-details-title-wrap";
 
-  if (parsed.eventEmoji) {
+  if (parsed.eventEmoji && parsed.cleanTitle.length > 0) {
     const emojiEl = document.createElement("span");
     emojiEl.className = "event-details-emoji";
     emojiEl.dataset["testid"] = "event-details-emoji";
@@ -217,7 +221,7 @@ export function eventDetailsCard({
 
     const active = startMs <= atMs && atMs < endMs;
     const elapsed = endMs <= atMs;
-    latestRemainingSeconds = active ? computeRemainingSeconds(startMs, endMs, atMs) : 0;
+    latestRemainingSeconds = active ? computeEventRemainingSeconds(event, at) : 0;
 
     statusBadge.toggleAttribute("hidden", false);
     if (active) {

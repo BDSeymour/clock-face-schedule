@@ -913,12 +913,13 @@ describe("bootDisplay coordinator (#156)", () => {
     expect(fixtures.display.querySelector('[data-testid="timer-clear-dialog"]')).toBeNull();
     expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).not.toBeNull();
 
-    // Confirm replacement -> replaces active timer with fresh 12:00 remaining and opens Timer View.
+    // Confirm replacement after 30s delay -> recomputes fresh 11:30 remaining rather than stale 12:00.
     (
       fixtures.display.querySelector(
         '[data-testid="event-details-start-timer"]'
       ) as HTMLButtonElement
     ).click();
+    currentTime = new Date(2026, 11, 28, 3, 2, 30, 0);
     (
       fixtures.display.querySelector('[data-testid="timer-clear-confirm"]') as HTMLButtonElement
     ).click();
@@ -927,7 +928,7 @@ describe("bootDisplay coordinator (#156)", () => {
     expect(timerView.hasAttribute("hidden")).toBe(false);
     expect(
       timerView.querySelector('[data-testid="timer-face-readout"]')?.textContent
-    ).toBe("12:00");
+    ).toBe("11:30");
 
     // 4. After stop(), clicking an arc no longer opens the details card.
     handle.stop();
