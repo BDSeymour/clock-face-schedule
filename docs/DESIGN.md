@@ -1,7 +1,8 @@
 # Design notes
 
 Early architectural decisions for `clock-face-schedule`. Decisions are recorded as short
-ADR-style entries and will grow as the project does.
+ADR-style entries and will grow as the project does. Approaches that were measured and ruled out
+live in [REJECTED.md](./REJECTED.md).
 
 ## Architecture at a glance
 
@@ -304,8 +305,10 @@ and the timer's start, pause and stop are all of that kind.
 test above puts `showEventDurations` (#178, shipped in #191) in the safe bucket — it removes text,
 and text is evidently there or not. That is the opposite of the truth, and the counter-example is
 already stated in the source that ships it: **an absent duration is indistinguishable from one that
-did not fit**, which is the display's own failure mode rather than a legible setting. The element is
-not self-describing, because its absence has two possible causes and the viewer cannot tell which.
+did not fit**, which is the display's own failure mode rather than a legible setting. The same test
+governs an **automatic per-element decision** with nothing toggled (#175, reverted in `d1b90e9`):
+giving one card a duration and denying its neighbour one based on an invisible clearance budget
+leaves the viewer comparing the two cards with no way to account for the difference.
 
 So the discriminator is not *added-or-removed* versus *reinterpreted*. It is whether **the absence is
 one a viewer can account for from the picture**:
@@ -379,8 +382,9 @@ after the panel**, and the panel is **180 units wide, on the right**.
   the knee. Labels go from today's 8 chars a line to 13 with no change to the locus at all.
 - **#88's ellipse is not needed and should not be built.** It exists to spend a margin below the
   knee, where the circle binds early; it buys 11 chars against the circle's 8 at today's 50.4-unit
-  margin, and *nothing* past 75.4. Granting the margin dominates it outright, and avoids the
-  band-occlusion cost (#98) that the inward optimum carries.
+  margin, and *nothing* past 75.4. Granting the margin dominates it outright, and avoids both the
+  off-centre variant's **81° connector tilt** at 12 o'clock and the inward optimum's band-occlusion
+  cost (#98; see [REJECTED.md](./REJECTED.md)).
 - **A locus that clears the band outright is available at 3 and 9 o'clock, and on 16:9 it is free.**
   Measured after the fact, prompted by looking at the board (#30, #98): a card clears the band when
   its locus is `292 + W/2` (**a three-o'clock point solution, and not a locus — see the third
@@ -650,7 +654,13 @@ room, or if a target display falls outside 16:9–16:10.
 
 - **Truncation beats occlusion.** When two visual failures are in tension, a clipped or truncated
   card loses to a covered arc — a floating card is the sole copy of a title that did not fit its
-  arc, whereas a covered arc keeps its colour, angular position, and agenda row.
+  arc, whereas a covered arc keeps its colour, angular position, and agenda row. Coverage fraction
+  alone is not a legibility ordering (#200): an emoji-only arc or fragmented glyph with no fallback
+  outranks a truncated title that keeps those three cues.
+- **Occlusion outranks box containment (#138, #200).** Where a card placement can satisfy only one,
+  the card moves outside the dial's 600-unit box rather than covering an arc, numeral, or neighbour:
+  occlusion destroys information silently, whereas overhang remains readable and recoverable via the
+  frame budget (`labelVerticalBand` and the board edge still bind).
 - **Width and vertical separability peak in opposite quadrants.** On a circular locus, a card at 12
   or 6 o'clock gets 700.8 units (65 chars/line) and cannot separate vertically from a neighbour at
   all (`dy/dθ = 0`); at 3 or 9 o'clock it gets 105.1 units (8 chars/line) and separates fastest

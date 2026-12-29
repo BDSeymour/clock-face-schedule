@@ -159,10 +159,17 @@ export const PREFERENCES = {
    * Whether any surface states how long an event is (#178).
    *
    * One setting rather than four gates. Today an arc states a length when `fitDurationLine` clears
-   * it, a floating card when the collision pass can afford the line and the panel card always — so
-   * 16.6% of arcs state one on the band, 36.6% state one *anywhere on the dial* once their cards are
-   * counted, and **every one of 192 pinned states is mixed**. A viewer cannot recover that rule,
-   * because there is no rule: there are four pieces of geometry running out of room.
+   * it, a floating card when the collision pass can afford the line, and the panel card always — a
+   * viewer cannot recover that rule because four pieces of geometry are running out of room.
+   *
+   * Measured over the **192-state sweep** (every 15 minutes across 24 h × `{12h, 1h}`, `1920×1080`,
+   * `#status` hidden):
+   * - Pre-#191 base (2026-08-22, pre-bar, separate 12h/1h fixtures, 2,028 arcs): **16.6%** on the
+   *   band, **36.6%** anywhere on the dial, **192/192** states mixed.
+   * - `main` @ `30c3893` (panel-drawn `244.1u` margin, unified #212 fixture, 1,752 arcs): **14.5%**
+   *   (254/1,752) on the band, **69.0%** (1,209/1,752) anywhere on the dial (**70.2%** at `300.8u`
+   *   no-panel), **122/192** states mixed (96/96 on 12h; 26/96 on 1h where sparse 55-minute windows
+   *   carry 0–1 events).
    *
    * `true`, so an unconfigured board changes nothing but the consistency. That direction matters
    * here more than for any other key: ADR 0008's hazard is a mode nobody knows was changed, and an
