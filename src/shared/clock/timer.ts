@@ -305,6 +305,10 @@ function formatBandCapacity(seconds: number): string {
   return `${mins}m ${secs}s`;
 }
 
+function isOneMinute(seconds: number): boolean {
+  return Math.abs(seconds - MINUTE_SECONDS) <= CAP_EPSILON;
+}
+
 /**
  * Human-readable caption describing the band scale when non-default (anything other than uniform
  * `1 min / band`), or `""` when every band is an exact 60-second minute.
@@ -316,10 +320,10 @@ export function formatTimerBandScaleCaption(durationSeconds: number): string {
   const last = capacities[capacities.length - 1]!;
 
   if (capacities.length === 1) {
-    return Math.abs(first - MINUTE_SECONDS) <= CAP_EPSILON ? '' : formatBandCapacity(first);
+    return isOneMinute(first) ? '' : formatBandCapacity(first);
   }
   if (Math.abs(first - last) <= CAP_EPSILON) {
-    return Math.abs(first - MINUTE_SECONDS) <= CAP_EPSILON ? '' : `${formatBandCapacity(first)} / band`;
+    return isOneMinute(first) ? '' : `${formatBandCapacity(first)} / band`;
   }
   return `${formatBandCapacity(first)} inner bands · outer ${formatBandCapacity(last)}`;
 }
@@ -341,7 +345,7 @@ export function planTimerBands(
   options?: PlanTimerBandsOptions
 ): TimerBand[] {
   const safeDuration = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0;
-  const capacities = safeDuration > 0 ? timerBandCapacities(safeDuration) : [MINUTE_SECONDS];
+  const capacities = timerBandCapacities(safeDuration);
   const bandCount = capacities.length;
 
   const rInner = Math.max(0, finiteOr(options?.innerRadius, TIMER_INNER_RADIUS));

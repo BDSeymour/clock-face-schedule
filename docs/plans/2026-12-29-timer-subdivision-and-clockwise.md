@@ -1,6 +1,6 @@
 # Clean Timer Face Subdivision and Clockwise Emptying
 
-**Status:** in progress — PR pending for #270, #272
+**Status:** done — shipped in #279
 **Issue:** #270, #272
 **Docs:** ADR 0015 (`docs/DESIGN.md`), Decision #1 ruling (`#272` comment 1)
 

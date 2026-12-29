@@ -845,11 +845,11 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   function syncTimerAnimation(): void {
-    if (!shouldAnimateTimer()) {
+    if (!shouldAnimateTimer() || !requestAnimationFrameFn) {
       stopTimerAnimation();
       return;
     }
-    if (timerAnimFrameId !== null || !requestAnimationFrameFn) return;
+    if (timerAnimFrameId !== null) return;
     const step = (): void => {
       timerAnimFrameId = null;
       if (!shouldAnimateTimer()) return;
@@ -864,7 +864,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   const handleVisibilityChange = (): void => {
     syncTimerAnimation();
   };
-  document.addEventListener("visibilitychange", handleVisibilityChange);
+  if (requestAnimationFrameFn) {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
 
   function setDisplayView(nextView: TeacherBarTimerView): void {
     currentView = nextView;
@@ -1288,7 +1290,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     if (disposed) return;
     disposed = true;
     stopTimerAnimation();
-    document.removeEventListener("visibilitychange", handleVisibilityChange);
+    if (requestAnimationFrameFn) {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
     if (tickIntervalId !== null) {
       clearIntervalFn(tickIntervalId);
       tickIntervalId = null;
