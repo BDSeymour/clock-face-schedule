@@ -12,6 +12,7 @@ import {
   ABANDONED_WRITE_NOTICE_MS,
   type BootDependencies,
   type BootHandle,
+  EXPIRY_CHIME_REPEAT_MS,
   FETCH_MARGIN_HOURS,
   POLL_INTERVAL_MS,
   TICK_INTERVAL_MS,
@@ -1010,5 +1011,128 @@ describe("bootDisplay coordinator (#156)", () => {
     // stop() cancels rAF cleanly.
     handle.stop();
     expect(rafQueue.size).toBe(0);
+  });
+
+  it("repeats expiry chime until dismissed, restarted, or stopped, turns toolbar button into Dismiss, and stays silent when muted (#271)", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    const audio = createFakeAudioContext();
+    let currentTime = new Date(2026, 11, 28, 3, 0, 0, 0);
+
+    const handle = bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(_name: string, wire?: unknown): Promise<T> =>
+        String(wire ?? "") as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => audio.context,
+    });
+
+    const timerBtn = fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    const timerView = fixtures.board.querySelector("#timer-view") as HTMLElement;
+
+    // Start 1-minute unmuted timer and let it expire.
+    timerBtn.click();
+    (fixtures.display.querySelector('[data-preset-minutes="1"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+
+    currentTime = new Date(currentTime.getTime() + 61_000);
+    timers.fireInterval(TICK_INTERVAL_MS);
+
+    // Chime played immediately (2 oscillators) and scheduled one repeat interval; toolbar shows Dismiss.
+    expect(audio.oscillatorsCreated).toBe(2);
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(1);
+    expect(timerBtn.textContent).toBe("Dismiss");
+    expect(timerBtn.hasAttribute("aria-pressed")).toBe(false);
+    expect(timerBtn.getAttribute("aria-label")).toBe("Dismiss expired timer");
+
+    // Firing the repeat interval plays the two-note chime again.
+    timers.fireInterval(EXPIRY_CHIME_REPEAT_MS);
+    expect(audio.oscillatorsCreated).toBe(4);
+
+    // Clicking toolbar Dismiss stops repeat chime, clears timer, and returns to clock view.
+    timerBtn.click();
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(0);
+    expect(timerView.hasAttribute("hidden")).toBe(true);
+    expect(fixtures.dial.hasAttribute("hidden")).toBe(false);
+    expect(timerBtn.textContent).toBe("⏱ Timer");
+
+    // Expire again, then click Restart -> repeat interval is cancelled immediately.
+    timerBtn.click();
+    (fixtures.display.querySelector('[data-preset-minutes="1"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    currentTime = new Date(currentTime.getTime() + 61_000);
+    timers.fireInterval(TICK_INTERVAL_MS);
+    expect(audio.oscillatorsCreated).toBe(6);
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(1);
+
+    (timerView.querySelector('[data-testid="timer-btn-restart"]') as HTMLButtonElement).click();
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(0);
+    expect(timerBtn.textContent).toContain("⏱");
+
+    // Expire again, then call stop() -> no leaked repeat interval.
+    currentTime = new Date(currentTime.getTime() + 61_000);
+    timers.fireInterval(TICK_INTERVAL_MS);
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(1);
+    handle.stop();
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(0);
+
+    // Muted expired timer schedules zero repeat intervals and creates zero audio nodes.
+    const mutedFixtures = createDomFixtures({ demo: true, wire: "timerMuted=1" });
+    const mutedTimers = createManualTimers();
+    const mutedAudio = createFakeAudioContext();
+    let mutedTime = new Date(2026, 11, 28, 3, 0, 0, 0);
+
+    bootWithCleanup(activeHandles, {
+      mounts: mutedFixtures,
+      now: () => new Date(mutedTime.getTime()),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(_name: string, wire?: unknown): Promise<T> =>
+        String(wire ?? "") as unknown as T,
+      setInterval: mutedTimers.setInterval,
+      clearInterval: mutedTimers.clearInterval,
+      setTimeout: mutedTimers.setTimeout,
+      clearTimeout: mutedTimers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => mutedAudio.context,
+    });
+
+    const mutedBtn = mutedFixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    mutedBtn.click();
+    (mutedFixtures.display.querySelector('[data-preset-minutes="1"]') as HTMLButtonElement).click();
+    (mutedFixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    mutedTime = new Date(mutedTime.getTime() + 61_000);
+    mutedTimers.fireInterval(TICK_INTERVAL_MS);
+
+    expect(mutedAudio.oscillatorsCreated).toBe(0);
+    expect(
+      mutedTimers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS)
+    ).toHaveLength(0);
+    expect(mutedBtn.textContent).toBe("Dismiss");
   });
 });
