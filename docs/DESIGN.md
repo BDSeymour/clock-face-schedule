@@ -941,6 +941,13 @@ currently running calendar block without leaving the display.
 - **Opt-in Event Details Card (`src/client/event-details-card.ts`, #231):** tapping an event arc or
   agenda card opens a modal showing the full untruncated title, time range, and duration — plus a
   `"Start Timer Until Event Ends"` shortcut whenever `now` falls inside that event's window.
+- **Reload persistence (`src/shared/active-timer.ts`, `src/server/active-timer.ts`, #276):** an
+  active timer's state (`status`, `durationSeconds`, `bankedMs`, `startedAtMs`, optional
+  `accentColor`) persists asynchronously to `PropertiesService.getUserProperties()` under
+  `timer.active` (isolated from `pref.*` so `resetPreferences()` never clears it) and is templated
+  into `static/Index.html` via an HTML-safe `key=value;` wire with zero extra load round trip.
+  Reloading resumes still-running or paused timers accurately, while already-expired timers are
+  treated as dismissed and cleared without playing a chime.
 
 **Consequences.**
 - Single active timer only (no concurrent multi-timer stack).

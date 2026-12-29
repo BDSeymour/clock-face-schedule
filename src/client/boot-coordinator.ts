@@ -44,6 +44,11 @@ import {
   startTimer,
   tick,
 } from "../shared/clock";
+import {
+  type PersistedActiveTimer,
+  decodeActiveTimer,
+  encodeActiveTimer,
+} from "../shared/active-timer";
 import { PREFERENCES, resolveOverride } from "../shared/preferences";
 import { readClockPin } from "./clock-pin";
 import {
@@ -822,6 +827,103 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   let detailsHandle: EventDetailsCardHandle | null = null;
   let detailsPreviousFocus: Element | null = null;
 
+  const showingFixture = dial instanceof HTMLElement && dial.dataset["demo"] === "1";
+  const persistActiveTimerEnabled = !showingFixture && clockPin === null;
+  let timerPersistInFlight = false;
+  let queuedTimerPersistWire: string | null = null;
+  let detachResumeAudioUnlock: (() => void) | null = null;
+
+  function clearResumeAudioUnlock(): void {
+    if (detachResumeAudioUnlock) {
+      detachResumeAudioUnlock();
+      detachResumeAudioUnlock = null;
+    }
+  }
+
+  function armResumeAudioUnlock(): void {
+    clearResumeAudioUnlock();
+    if (activeTimerSettings.muted) return;
+    const onGesture = (): void => {
+      clearResumeAudioUnlock();
+      unlockTimerAudio(activeTimerSettings.muted);
+    };
+    document.addEventListener("pointerdown", onGesture, { once: true });
+    document.addEventListener("keydown", onGesture, { once: true });
+    detachResumeAudioUnlock = () => {
+      document.removeEventListener("pointerdown", onGesture);
+      document.removeEventListener("keydown", onGesture);
+    };
+  }
+
+  function drainTimerPersistQueue(): void {
+    if (disposed || timerPersistInFlight || queuedTimerPersistWire === null) return;
+    const wire = queuedTimerPersistWire;
+    queuedTimerPersistWire = null;
+    timerPersistInFlight = true;
+    let req: Promise<string>;
+    try {
+      req =
+        wire === ""
+          ? callServerFn<string>("clearActiveTimer")
+          : callServerFn<string>("saveActiveTimer", wire);
+    } catch (error) {
+      console.warn(`active timer persistence failed — ${(error as Error).message}`);
+      timerPersistInFlight = false;
+      drainTimerPersistQueue();
+      return;
+    }
+    req
+      .catch((error: Error) => {
+        console.warn(`active timer persistence failed — ${error.message}`);
+      })
+      .finally(() => {
+        timerPersistInFlight = false;
+        drainTimerPersistQueue();
+      });
+  }
+
+  function persistTimerWire(wire: string): void {
+    if (!persistActiveTimerEnabled) return;
+    queuedTimerPersistWire = wire;
+    drainTimerPersistQueue();
+  }
+
+  function persistTimerState(state: TimerState | null): void {
+    if (!state || (state.status !== "running" && state.status !== "paused")) {
+      persistTimerWire("");
+      return;
+    }
+    const payload: PersistedActiveTimer = {
+      status: state.status,
+      durationSeconds: state.durationSeconds,
+      bankedMs: Math.round(state.bankedSeconds * 1000),
+      startedAtMs: state.segmentStartedAt ? state.segmentStartedAt.getTime() : null,
+      accentColor: activeTimerSettings.accentColor,
+    };
+    persistTimerWire(encodeActiveTimer(payload));
+  }
+
+  function restoreTimerState(record: PersistedActiveTimer): TimerState {
+    const bankedSeconds = record.bankedMs / 1000;
+    const segmentStartedAt =
+      record.status === "running" && record.startedAtMs !== null
+        ? new Date(record.startedAtMs)
+        : null;
+    const elapsedInBand = ((bankedSeconds % 60) + 60) % 60;
+    const startedSecOfMin = segmentStartedAt
+      ? segmentStartedAt.getSeconds() + segmentStartedAt.getMilliseconds() / 1000
+      : 0;
+    const seamDegrees = (((startedSecOfMin - elapsedInBand) * 6) % 360 + 360) % 360;
+    return {
+      status: record.status,
+      completionReason: null,
+      durationSeconds: record.durationSeconds,
+      bankedSeconds,
+      segmentStartedAt,
+      seamDegrees,
+    };
+  }
+
   function stopTimerAnimation(): void {
     if (timerAnimFrameId !== null) {
       cancelAnimationFrameFn?.(timerAnimFrameId);
@@ -835,6 +937,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const next = tick(prev, at);
     activeTimer = next;
     if (shouldPlayCompletionCue(prev, next)) {
+      clearResumeAudioUnlock();
+      persistTimerWire("");
       startExpiryChimeRepeat();
       if (currentView !== "timer") {
         setDisplayView("timer");
@@ -986,24 +1090,29 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
           if (!activeTimer) return;
           const instant = now();
           activeTimer = pauseTimer(activeTimer, instant);
+          persistTimerState(activeTimer);
           stopTimerAnimation();
           updateTimerFace(instant);
           syncTimerBar(instant);
         },
         onResume: () => {
           if (!activeTimer) return;
+          clearResumeAudioUnlock();
           const instant = now();
           activeTimer = resumeTimer(activeTimer, instant);
+          persistTimerState(activeTimer);
           updateTimerFace(instant);
           syncTimerBar(instant);
           syncTimerAnimation();
         },
         onRestart: () => {
           if (!activeTimer) return;
+          clearResumeAudioUnlock();
           stopExpiryChimeRepeat();
           unlockTimerAudio(activeTimerSettings.muted);
           const instant = now();
           activeTimer = restartTimer(activeTimer, instant);
+          persistTimerState(activeTimer);
           updateTimerFace(instant);
           syncTimerBar(instant);
           syncTimerAnimation();
@@ -1074,6 +1183,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     durationSeconds: number,
     settings: ActiveTimerSettings
   ): void {
+    clearResumeAudioUnlock();
     stopExpiryChimeRepeat();
     unlockTimerAudio(settings.muted);
     activeTimerSettings = {
@@ -1082,6 +1192,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     };
     const startInstant = now();
     activeTimer = startTimer(durationSeconds, startInstant);
+    persistTimerState(activeTimer);
     closePopover(false);
     closeClearConfirmDialog();
     closeEventDetails();
@@ -1280,6 +1391,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   panelHost?.addEventListener("keydown", handleEventTargetKeyDown as EventListener);
 
   function clearActiveTimer(): void {
+    clearResumeAudioUnlock();
     stopExpiryChimeRepeat();
     stopTimerAnimation();
     closeClearConfirmDialog();
@@ -1291,6 +1403,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     };
     timerFaceHandle = null;
     timerHost.textContent = "";
+    persistTimerWire("");
     lastSyncedBarKey = "idle";
     setDisplayView("clock");
     barHandle?.setTimerState({ active: false });
@@ -1302,8 +1415,6 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   function startFromPopover(settings: TimerPopoverSettings): void {
-    stopExpiryChimeRepeat();
-    unlockTimerAudio(settings.muted);
     preferences.set({
       timerDurationSeconds: settings.durationSeconds,
       timerStyle: settings.style,
@@ -1389,7 +1500,6 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     detailsHandle?.update(at);
   }, TICK_INTERVAL_MS);
 
-  const showingFixture = dial instanceof HTMLElement && dial.dataset["demo"] === "1";
   let refreshFixture: (() => void) | null = null;
 
   function seatFixture(forScale: DialScaleId): void {
@@ -1444,9 +1554,35 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     barHost.append(barHandle.element);
   }
 
+  // Restore any persisted active timer on live loads (#276); expired records are silently dismissed.
+  if (persistActiveTimerEnabled && dial instanceof HTMLElement) {
+    const persisted = decodeActiveTimer(dial.dataset["activeTimer"]);
+    if (persisted) {
+      const candidate = restoreTimerState(persisted);
+      if (remainingSeconds(candidate, loadedAt) <= 0) {
+        persistTimerWire("");
+      } else {
+        activeTimerSettings = {
+          ...activeTimerSettings,
+          accentColor: persisted.accentColor,
+          resolvedAccent: persisted.accentColor ? resolveTimerAccent(persisted.accentColor) : undefined,
+        };
+        activeTimer = candidate;
+        updateTimerFace(loadedAt);
+        setDisplayView("timer");
+        syncTimerBar(loadedAt);
+        if (candidate.status === "running") {
+          armResumeAudioUnlock();
+        }
+      }
+    }
+  }
+
   function stop(): void {
     if (disposed) return;
     disposed = true;
+    clearResumeAudioUnlock();
+    queuedTimerPersistWire = null;
     stopExpiryChimeRepeat();
     stopTimerAnimation();
     if (requestAnimationFrameFn) {
