@@ -1,6 +1,6 @@
 # Record Review Principles (#200) and Rejected Approaches Registry (#210)
 
-**Status:** in progress — tracked in #200, #210
+**Status:** done — shipped in #265
 **Issue:** #200, #210
 **Docs:** `AGENTS.md`, `docs/DESIGN.md`, `docs/REJECTED.md` (new)
 
@@ -29,14 +29,15 @@
    occlusion-outranks-containment and fragment-rule invariants in ADR 0009, and cross-links to
    `docs/REJECTED.md` (including `#88`'s two previously-unrecorded ellipse variants).
 3. Update `src/shared/preferences.ts`'s `showEventDurations` docstring with the exact 192-state pin
-   set, pre-#191 baseline, and re-measured `main @ 30c3893` figures (explicitly skipping a slow
-   sweep unit test per `#200` Part 4).
+   set and re-measured `main @ 30c3893` figures (keeping the pre-#191 baseline of `16.6%` / `36.6%`,
+   `192/192` mixed over 2,028 arcs in the PR body/plan to avoid bloating unminified comments in
+   `Code.gs`, and explicitly skipping a slow sweep unit test per `#200` Part 4).
 4. Create `docs/REJECTED.md` recording all thirteen rejected families from `#210`, verified against
    primary plans and brainstorms, without trimming `docs/brainstorms/` (deferred to `#202`).
 
 ## Verification
 
-- `npm run build` — verify `build/Code.gs` has zero runtime or `src/shared/clock/*` delta (`19,843` B; +454 B comment-only in `src/shared/preferences.ts`)
+- `npm run build` — verify `build/Code.gs` has zero runtime or `src/shared/clock/*` delta (`19,472` B; +83 B comment-only in `src/shared/preferences.ts`)
 - `npm run check-types`
 - `npm run check-plans`
 - `npm test`

@@ -52,12 +52,10 @@ untouched — 1.316:1 is still no edge — but a number measured against the wro
 the passage arguing that only measured claims land. **Name the ground with the ratio**; a contrast
 figure without one is not yet a measurement.
 
-**A merge of `main` invalidates every measured figure on the branch** (#200). Geometry figures are
-measured against a base, and a base that moves takes the numbers with it — #190 moved every figure
-in #192's sweep without a line of #192 changing. When merging `main` into a branch, re-run the
-measurement and restate it **everywhere it is written**: the PR body, the plan, and source
-comments. The PR body is the copy a reviewer reads first and the one most often missed. Where both
-vintages are worth keeping, name the base each was measured on rather than silently overwriting it.
+**A merge of `main` invalidates every measured figure on the branch** (#200). When a base moves
+(as #190 moved every figure in #192's sweep without #192 changing), re-run the measurement and
+update it everywhere it appears — PR body, plan, and source comments — or name the base commit
+beside each vintage when keeping both.
 
 ## Render before you believe it works
 
@@ -181,11 +179,10 @@ board, and waiting for someone's real day to contain a useful overlap is not a p
   comment. Mention a road not taken only if a later coder would try it.
 - **A sweep figure in a source comment names its base and pin set** (#200) — count, interval,
   scale(s), board size, and base commit or PR — so it can be reproduced or retired on sight.
-- **A figure in pixels names its board; a figure in viewBox units usually need not** (#200). Almost
-  every label length in `Styles.html` is `vmin`- or `vh`-derived and the dial is height-bound on
-  landscape boards, so `--label-frame: 7.3vmin` measures `78.84 px` at `1920×1080` and `87.60 px`
-  at `1920×1200` while staying `113.47` viewBox units (`56.7` a side) on both. Name the board
-  beside pixel figures; quote viewBox units when the board-invariant geometry ratio is the point.
+- **A figure in pixels names its board; a figure in viewBox units usually need not** (#200). Label
+  lengths in `Styles.html` scale with `vmin`/`vh` on a height-bound dial (`--label-frame: 7.3vmin`
+  is `78.84 px` at `1920×1080` and `87.60 px` at `1920×1200`, but `113.47` viewBox units on both).
+  Name the board beside pixel figures; quote viewBox units when the layout ratio is the point.
 - **Evidence and decision logs go in issues and PRs**, as reader-opt-in `<details>` blocks — not in
   source. Source comments are read by everyone forever; rationale is read once, by a reviewer.
 - **Brainstorms are written to be picked up cold.** State the constraints any answer must keep, name

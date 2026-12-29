@@ -655,8 +655,7 @@ room, or if a target display falls outside 16:9–16:10.
 - **Truncation beats occlusion.** When two visual failures are in tension, a clipped or truncated
   card loses to a covered arc — a floating card is the sole copy of a title that did not fit its
   arc, whereas a covered arc keeps its colour, angular position, and agenda row. Coverage fraction
-  alone is not a legibility ordering (#200): an emoji-only arc or fragmented glyph with no fallback
-  outranks a truncated title that keeps those three cues.
+  alone is not a legibility ordering (see the fragment rule in `AGENTS.md`, #200).
 - **Occlusion outranks box containment (#138, #200).** Where a card placement can satisfy only one,
   the card moves outside the dial's 600-unit box rather than covering an arc, numeral, or neighbour:
   occlusion destroys information silently, whereas overhang remains readable and recoverable via the

@@ -47,8 +47,8 @@ keeping "every named event states its length" as the destination (ADR 0013).
 **Rejected:** Moving all durations exclusively to the agenda panel, or coupling `showEventDurations`
 so turning durations on forces the agenda panel on.
 
-**Why:** Sounds tidy, but fails outright on narrow or panel-less boards where no side column is
-drawn. The panel is additive and never load-bearing for the duration promise (ADR 0013).
+**Why:** Fails outright on narrow or panel-less boards where no side column is drawn. The panel is
+additive and never load-bearing for the duration promise (ADR 0013).
 
 ---
 
