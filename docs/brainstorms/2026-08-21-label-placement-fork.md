@@ -1,11 +1,11 @@
 # Brainstorm: where a floating label is allowed to sit
 
-**Status:** the reasoning behind #30's placement decisions and #138's proposal; the issues carry the
-work and record which parts are ready to build. The margin hand-off below **shipped** in #148 — which
-closed #30 carrying its item 2, now held in #180. The ring-vs-sides question is still deliberately
-**not** decided here, and as of 2026-08-22 the owner's call is that it is settled by **building the
-comparison spike and looking**, per "Why the fork is being resolved by looking" below. Nothing about
-it has been rendered yet.
+**Status:** partially retired — ~~the ring-vs-sides fork (#138, #98, #117)~~ **shipped in #232**;
+~~the margin hand-off (#148)~~ **shipped**; ~~#88 elliptical locus and off-centre/inward variants~~
+**rejected and promoted to ADR 0009 / `docs/REJECTED.md`**. Stays active in `docs/brainstorms/`
+until remaining open follow-ups settle: **#180** (merge fallback), **#121** (vertical edge clamp /
+label frame height), **#135** (card over status line), and **#177** (grow card into margin before
+truncating).
 
 ## Why there is a fork at all
 
@@ -373,17 +373,7 @@ removals and Branch B's width gain want different loci**, and nothing has measur
 
 ## Rejected, with reasons
 
-- **Restoring the 39.7 units #21 took.** Answered a scarce margin. Above the 75.4-unit knee the
-  question dissolves; below it, moving *out* spends frame clearance faster than it buys face clearance.
-- **A per-side semi-axis.** Necessary only under a board-centred dial. ADR 0009 centres the dial in the
-  remainder, so both margins are equal by construction.
-- **Pushing the locus outward as far as it will go.** Usable width has an optimum, not a monotone. The
-  familiar figures — peaking near a 350-unit locus, 167 at 450, 67 at 500 — are computed at a **233.3-unit
-  margin**, i.e. the whole of a 16:9 board's slack with no panel and the dial at full height. They are
-  `2 × (533.33 − R)` exactly. Quoted without that frame they mislead: at the margin this document grants,
-  and at today's 50.4, the frame term goes **negative** at both 450 and 500 — the card does not fit at
-  all rather than fitting badly — and the peak sits at **335.8** (215.1 units) rather than 350. The shape
-  of the claim survives; the numbers belong to a frame nothing here uses. Recompute the peak against
-  whichever margin is actually granted, per #88's derivation, rather than reusing a radius.
-- **More radius as the answer to crowding.** Restoring the whole 39.7 units moves the three-line
-  collision threshold from 15.4° to 13.5° — under four minutes of dial time.
+- ~~**Restoring the 39.7 units #21 took.**~~ — **rejected; promoted to `docs/REJECTED.md` (#6).**
+- ~~**A per-side semi-axis.**~~ — **rejected; promoted to ADR 0009 (dial centred in remainder).**
+- ~~**Pushing the locus outward as far as it will go.**~~ — **rejected; promoted to `AGENTS.md` and `docs/REJECTED.md` (#6).**
+- ~~**More radius as the answer to crowding.**~~ — **rejected; promoted to `AGENTS.md` and `docs/REJECTED.md` (#6).**

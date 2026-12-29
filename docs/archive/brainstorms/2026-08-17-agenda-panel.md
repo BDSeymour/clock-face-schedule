@@ -1,7 +1,6 @@
 # Brainstorm: an agenda panel beside the dial
 
-**Status:** decomposed into #36 and its sub-issues. This document remains the reasoning; the issues
-carry the work and record which parts are ready to build and which still need decisions.
+**Status:** archived — #36 and all child issues shipped; durable rules promoted to ADR 0009, ADR 0013, and `docs/REJECTED.md`.
 
 ## What it is
 

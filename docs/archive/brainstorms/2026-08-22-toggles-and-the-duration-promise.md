@@ -1,18 +1,6 @@
 # Brainstorm: what a toggle can promise when the surface carrying it is optional
 
-**Status:** the reasoning behind #178's open decision, prompted by the owner asking whether the
-agenda panel is itself a teacher's toggle. **Decided here:** no promise may require the panel, and
-"every event states its length" is not available at any setting — both by measurement rather than by
-argument. **Settled on #178 since, and this document is the input rather than the record:** the owner
-took the chain as `arc → card → panel` with the panel explicitly not guaranteed, and the wording as
-this document's **meaning 3 now, meaning 2 as the destination** — so the leaning below was adopted,
-and #178's comment of 2026-08-22 is the decision. **Still open:** whether the panel becomes a
-teacher's toggle at all — **#214** now, since #178 closed carrying only the durations boolean and
-left that half homeless. The render it was waiting on has been taken (#185/#213), and it re-priced
-the question rather than settling it: the correction is recorded below, at the two claims it lands
-on. Numbers are
-from a 192-state sweep of the built preview (every 15 minutes, both scales, 1920×1080), reading
-rendered surfaces rather than code paths.
+**Status:** archived — #178, #214, and #241 shipped; durable rules and rejections promoted to ADR 0008, ADR 0013, and `docs/REJECTED.md`.
 
 ## Why there is a question at all
 

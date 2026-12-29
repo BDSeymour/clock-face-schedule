@@ -10,8 +10,9 @@ Move plans with `git mv` (never delete-and-recreate) in a **promotion or hygiene
 original shipping PR itself** (#111: a PR cannot describe its own merge):
 
 - **Decisions promoted:** Once a merged plan's durable decisions land in `docs/DESIGN.md` /
-  `CLAUDE.md`, `git mv` it to `docs/archive/plans/` in that promotion PR, keeping its terminal
-  `**Status:**` (`done — shipped in #NN` or `superseded by ...`), `**Issue:**`, and `**Docs:**`.
+  `AGENTS.md` / `docs/REJECTED.md`, `git mv` it to `docs/archive/plans/` in that promotion PR,
+  keeping its terminal `**Status:**` (`done — shipped in #NN` or `superseded by ...`), `**Issue:**`,
+  and `**Docs:**`.
 - **Nothing worth promoting:** Once verified in a follow-up hygiene pass, `git mv` the merged plan
   to `docs/archive/plans/` with its terminal headers intact.
 
@@ -26,9 +27,9 @@ Brainstorms hold mixed-state items and retire in two steps:
    ```
 
 2. **Archive once fully resolved and promoted:** Once every open item has an outcome **and** any
-   durable rules or rejections are promoted into `docs/DESIGN.md` / `CLAUDE.md`, `git mv` the file
-   to `docs/archive/brainstorms/` with a `**Status:** archived — ...` (or `retired` / `superseded`)
-   header. A brainstorm with any open item stays in `docs/brainstorms/`.
+   durable rules or rejections are promoted into `docs/DESIGN.md` / `AGENTS.md` / `docs/REJECTED.md`,
+   `git mv` the file to `docs/archive/brainstorms/` with a `**Status:** archived — ...` (or
+   `retired` / `superseded`) header. A brainstorm with any open item stays in `docs/brainstorms/`.
 
 ## Offline guard
 
