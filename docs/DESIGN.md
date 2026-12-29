@@ -704,9 +704,11 @@ code to a fixed URL" is one command, and the version history is a real audit tra
 side effect.
 
 **Decision.** Two slots on one script project, driven by `.github/workflows/deploy.yml`. A push to
-`main` redeploys **staging**; publishing a **release** redeploys **production**; a
-`workflow_dispatch` covers what neither does. Deployment identity lives in a GitHub environment
-variable, so one job body serves all three.
+`main` redeploys **`staging`** (the pre-release slot) and publishes an incrementing alpha GitHub
+Pre-release (`vX.Y.Z-alpha.N`, computed from the highest stable semver tag by
+`scripts/next-alpha-tag.mjs`); publishing a full (non-prerelease / Latest) GitHub Release redeploys
+**`production`**; a `workflow_dispatch` covers what neither does. Deployment identity lives in a
+GitHub environment variable, so one deploy job body serves all three.
 
 Releases already carried this meaning in the repo before any of it was automated — the one existing
 release exists to hold the deployed URL as a bookmark. So the promotion signal was already being
@@ -717,12 +719,20 @@ One script project rather than two is safe because versions are immutable: deplo
 move what production is pinned to. It also keeps `SCRIPT_ID` and the manifest single-valued.
 
 **Consequences.**
-- **The release trigger is `published`, not `released` or `prereleased`.** `published` is the only
-  type that fires for both a stable release and a pre-release, including one published from a draft
-  — which `prereleased` does not. This repo's releases are pre-releases, so either narrower type
-  would have meant a production deploy that never ran and reported nothing. The cost is that
-  "pre-release" carries no staging/production distinction here; `[released]` buys that back if the
-  distinction is ever wanted, and would then require releases to stop being pre-releases.
+- **The release trigger is `released`, not `published` or `prereleased`.** `released` fires only for
+  full (non-prerelease) releases — whether published directly, published from a draft, or promoted
+  from an existing pre-release — so pre-releases stop at `staging` and cannot silently deploy to
+  `production`. (Before stable releases existed here, this was `published` so pre-releases could
+  still reach production; once `main` began publishing alpha pre-releases automatically, flipping to
+  `[released]` gave pre-release vs. production its real boundary.)
+- **Alpha pre-release publication runs in a separate `prerelease` job (`needs: deploy`).** The
+  `deploy` job computes the next `vX.Y.Z-alpha.N` tag (fetching remote tags with `git fetch --tags`
+  only on `push` so shallow clones never collide) so the Apps Script deployment description records
+  it, but only publishes the GitHub Pre-release after `staging` is confirmed live. Separating the
+  job — with a top-level `permissions: {}` default and no `environment: staging` on `prerelease` —
+  keeps `deploy` at `contents: read` (isolating `CLASPRC_JSON` from `contents: write`), while
+  workflow-level `concurrency` serialises both jobs under `deploy-staging` so consecutive merges see
+  the tag just created.
 - **A release deploys its tag, not the event's commit.** The checkout names
   `github.event.release.tag_name`, so what reaches production is what the release points at even
   when a release is cut from an older commit — which makes republishing an older tag a rollback.
