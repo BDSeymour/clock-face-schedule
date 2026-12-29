@@ -935,4 +935,162 @@ describe("bootDisplay coordinator (#156)", () => {
     arcN.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
   });
+
+  it("persists active timer lifecycle and restores running/paused timers on reload while silently dismissing expired ones (#276)", async () => {
+    const t0 = new Date(2026, 11, 28, 10, 0, 0, 0);
+    const tReload = new Date(t0.getTime() + 90_000); // 1m 30s later
+
+    // 1. Live running timer persisted in data-active-timer -> resumes at 03:30 remaining & unlocks audio on first gesture.
+    const runningWire = `st=running;d=300;b=0;s=${t0.getTime()}`;
+    const runningFixtures = createDomFixtures({
+      demo: false,
+      attrs: { "data-active-timer": runningWire },
+    });
+    const timers1 = createManualTimers();
+    const audio1 = createFakeAudioContext();
+    let audioContextCalls = 0;
+    const serverCalls1: { name: string; args: unknown[] }[] = [];
+
+    const handle1 = bootWithCleanup(activeHandles, {
+      mounts: runningFixtures,
+      now: () => new Date(tReload.getTime()),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(name: string, ...args: unknown[]): Promise<T> => {
+        serverCalls1.push({ name, args });
+        return (name === "getEvents" ? [] : "") as unknown as T;
+      },
+      setInterval: timers1.setInterval,
+      clearInterval: timers1.clearInterval,
+      setTimeout: timers1.setTimeout,
+      clearTimeout: timers1.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => {
+        audioContextCalls += 1;
+        return audio1.context;
+      },
+    });
+
+    const timerView1 = runningFixtures.board.querySelector("#timer-view") as HTMLElement;
+    expect(timerView1.hasAttribute("hidden")).toBe(false);
+    expect(runningFixtures.dial.hasAttribute("hidden")).toBe(true);
+    expect(
+      timerView1.querySelector('[data-testid="timer-face-readout"]')?.textContent
+    ).toBe("03:30");
+    expect(audioContextCalls).toBe(0);
+
+    // Opportunistic one-shot audio unlock fires on first user gesture.
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(audioContextCalls).toBe(1);
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(audioContextCalls).toBe(1);
+
+    // Pause persists paused state; Clear invokes clearActiveTimer.
+    (timerView1.querySelector('[data-testid="timer-btn-pause"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(serverCalls1.some((c) => c.name === "saveActiveTimer" && String(c.args[0]).startsWith("st=paused;d=300;b=90000"))).toBe(true);
+
+    (timerView1.querySelector('[data-testid="timer-btn-clear"]') as HTMLButtonElement).click();
+    (runningFixtures.display.querySelector('[data-testid="timer-clear-confirm"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(serverCalls1.some((c) => c.name === "clearActiveTimer")).toBe(true);
+    handle1.stop();
+
+    // 2. Paused timer persisted in data-active-timer -> resumes paused at exact remaining time.
+    const pausedFixtures = createDomFixtures({
+      demo: false,
+      attrs: { "data-active-timer": "st=paused;d=300;b=120000" },
+    });
+    const timers2 = createManualTimers();
+    const handle2 = bootWithCleanup(activeHandles, {
+      mounts: pausedFixtures,
+      now: () => new Date(tReload.getTime()),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(name: string): Promise<T> =>
+        (name === "getEvents" ? [] : "") as unknown as T,
+      setInterval: timers2.setInterval,
+      clearInterval: timers2.clearInterval,
+      setTimeout: timers2.setTimeout,
+      clearTimeout: timers2.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    const timerView2 = pausedFixtures.board.querySelector("#timer-view") as HTMLElement;
+    expect(timerView2.hasAttribute("hidden")).toBe(false);
+    expect(timerView2.querySelector('[data-testid="timer-face-readout"]')?.textContent).toBe("03:00");
+    expect(timerView2.querySelector('[data-testid="timer-face-status"]')?.textContent).toBe("PAUSED");
+    handle2.stop();
+
+    // 3. Expired timer on reload -> NOT displayed, zero chimes, silently calls clearActiveTimer.
+    const expiredFixtures = createDomFixtures({
+      demo: false,
+      attrs: { "data-active-timer": `st=running;d=60;b=0;s=${t0.getTime()}` },
+    });
+    const timers3 = createManualTimers();
+    const audio3 = createFakeAudioContext();
+    const serverCalls3: string[] = [];
+    const handle3 = bootWithCleanup(activeHandles, {
+      mounts: expiredFixtures,
+      now: () => new Date(tReload.getTime()), // 90s elapsed > 60s duration
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(name: string): Promise<T> => {
+        serverCalls3.push(name);
+        return (name === "getEvents" ? [] : "") as unknown as T;
+      },
+      setInterval: timers3.setInterval,
+      clearInterval: timers3.clearInterval,
+      setTimeout: timers3.setTimeout,
+      clearTimeout: timers3.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => audio3.context,
+    });
+    await Promise.resolve();
+    const timerView3 = expiredFixtures.board.querySelector("#timer-view") as HTMLElement;
+    expect(timerView3.hasAttribute("hidden")).toBe(true);
+    expect(expiredFixtures.dial.hasAttribute("hidden")).toBe(false);
+    expect(audio3.oscillatorsCreated).toBe(0);
+    expect(serverCalls3).toContain("clearActiveTimer");
+    handle3.stop();
+
+    // 4. Demo / pinned loads ignore data-active-timer completely.
+    const demoFixtures = createDomFixtures({
+      demo: true,
+      attrs: { "data-active-timer": runningWire },
+    });
+    const timers4 = createManualTimers();
+    const demoCalls: string[] = [];
+    const handle4 = bootWithCleanup(activeHandles, {
+      mounts: demoFixtures,
+      now: () => new Date(tReload.getTime()),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(name: string): Promise<T> => {
+        demoCalls.push(name);
+        return "" as unknown as T;
+      },
+      setInterval: timers4.setInterval,
+      clearInterval: timers4.clearInterval,
+      setTimeout: timers4.setTimeout,
+      clearTimeout: timers4.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    expect((demoFixtures.board.querySelector("#timer-view") as HTMLElement).hasAttribute("hidden")).toBe(true);
+    expect(demoCalls).toEqual([]);
+    handle4.stop();
+  });
 });

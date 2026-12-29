@@ -7,8 +7,10 @@
  * is all that is required. See ADR 0002 and scripts/build.mjs.
  */
 
+import { activeTimerWire } from "./active-timer";
 import { deploymentPreferencesWire, preferencesWire } from "./preferences";
 
+export { clearActiveTimer, saveActiveTimer } from "./active-timer";
 export { getEvents } from "./calendar";
 export { resetPreferences, savePreferences } from "./preferences";
 
@@ -75,6 +77,7 @@ export function doGet(event?: GoogleAppsScript.Events.DoGet): GoogleAppsScript.H
   template["locusParam"] = event?.parameter?.["locus"] ?? "";
   template["preferences"] = preferencesWire();
   template["deploymentPreferences"] = deploymentPreferencesWire();
+  template["activeTimer"] = activeTimerWire();
 
   return template
     .evaluate()
