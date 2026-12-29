@@ -6,8 +6,13 @@
  * title needed 561 of the viewBox's 600 units, and the only position satisfying that lay across
  * the numerals and the hands.
  */
-import { visualWidth } from './emoji';
-import { type FitTextResult, charBudget, normaliseText, packLines, textWidth } from './pack-lines';
+import {
+  type FitTextResult,
+  type TextWidthMeasurer,
+  normaliseText,
+  packLines,
+  textWidth
+} from './pack-lines';
 
 /** Line spacing, as a multiple of font size. */
 export const LINE_HEIGHT_RATIO = 1.4;
@@ -107,17 +112,22 @@ export function fitLabelToWidth(
   maxLines: number,
   padding: { x: number; y: number },
   trailingLine?: string,
-  trailingFontSize?: number
+  trailingFontSize?: number,
+  measureWidth?: TextWidthMeasurer
 ): LabelLayout {
-  const textAreaWidth = maxWidth - padding.x * 2;
-  const budget = charBudget(textAreaWidth, fontSize);
-  const fit = packLines(normaliseText(text), budget, maxLines);
+  const textAreaWidth = Math.max(0, maxWidth - padding.x * 2);
+  const fit = packLines(normaliseText(text), textAreaWidth, maxLines, {
+    fontSize,
+    measureWidth
+  });
 
   const effectiveTrailingSize = trailingFontSize ?? fontSize;
-  const trailingBudget =
-    effectiveTrailingSize === fontSize ? budget : charBudget(textAreaWidth, effectiveTrailingSize);
+  const trailingWidth =
+    trailingLine !== undefined
+      ? textWidth(trailingLine, effectiveTrailingSize, measureWidth)
+      : 0;
   const trailing =
-    trailingLine !== undefined && visualWidth(trailingLine) <= trailingBudget
+    trailingLine !== undefined && trailingWidth <= textAreaWidth + 1e-6
       ? trailingLine
       : undefined;
   const lines = trailing === undefined ? fit.lines : [...fit.lines, trailing];
@@ -125,16 +135,15 @@ export function fitLabelToWidth(
   if (trailing !== undefined) lineFontSizes.push(effectiveTrailingSize);
 
   const titleWidth = fit.lines.reduce(
-    (widest, line) => Math.max(widest, textWidth(line, fontSize)),
+    (widest, line) => Math.max(widest, textWidth(line, fontSize, measureWidth)),
     0
   );
-  const trailingWidth = trailing === undefined ? 0 : textWidth(trailing, effectiveTrailingSize);
 
   return {
     ...fit,
     lines,
     lineFontSizes,
-    width: Math.max(titleWidth, trailingWidth) + padding.x * 2,
+    width: Math.max(titleWidth, trailing === undefined ? 0 : trailingWidth) + padding.x * 2,
     height: cardHeightForLineSizes(lineFontSizes, fontSize, padding.y)
   };
 }
@@ -208,7 +217,8 @@ export function fitLabelToClearedWidth(
   padding: { x: number; y: number },
   widthForLines: (lineCount: number) => number,
   trailingLine?: string,
-  trailingFontSize?: number
+  trailingFontSize?: number,
+  measureWidth?: TextWidthMeasurer
 ): ClearedLabelLayout {
   const lay = (lineCount: number): LabelLayout =>
     fitLabelToWidth(
@@ -218,7 +228,8 @@ export function fitLabelToClearedWidth(
       maxLines,
       padding,
       trailingLine,
-      trailingFontSize
+      trailingFontSize,
+      measureWidth
     );
 
   const clearedHeight = (lineCount: number): number =>

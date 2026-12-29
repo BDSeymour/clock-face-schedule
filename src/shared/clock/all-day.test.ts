@@ -9,8 +9,7 @@ import {
   planAllDayBand
 } from './all-day';
 import { SWATCH_RESERVE } from './card-swatch';
-import { visualWidth } from './emoji';
-import { charBudget } from './pack-lines';
+import { textWidth } from './pack-lines';
 import { PANEL_NARROW_WIDTH_UNITS, PANEL_WIDE_WIDTH_UNITS } from './panel-layout';
 import type { ClockEventInput } from './types';
 
@@ -141,11 +140,8 @@ describe('planAllDayBand', () => {
     expect(right.x + right.width + ALL_DAY_PILL_STROKE / 2).toBeCloseTo(width, 4);
 
     for (const pill of plan.pills) {
-      const budget = charBudget(
-        pill.width - SWATCH_RESERVE - ALL_DAY_PILL_PADDING.x * 2,
-        ALL_DAY_FONT_SIZE
-      );
-      expect(visualWidth(pill.text)).toBeLessThanOrEqual(budget);
+      const textAreaWidth = pill.width - SWATCH_RESERVE - ALL_DAY_PILL_PADDING.x * 2;
+      expect(textWidth(pill.text, ALL_DAY_FONT_SIZE)).toBeLessThanOrEqual(textAreaWidth + 1e-6);
     }
   });
 
@@ -187,13 +183,10 @@ describe('planAllDayBand', () => {
     );
 
     const [pill] = plan.pills;
-    const budget = charBudget(
-      pill.width - SWATCH_RESERVE - ALL_DAY_PILL_PADDING.x * 2,
-      ALL_DAY_FONT_SIZE
-    );
+    const textAreaWidth = pill.width - SWATCH_RESERVE - ALL_DAY_PILL_PADDING.x * 2;
     expect(pill.didOverflow).toBe(true);
     expect(pill.text.endsWith('...') || pill.text.endsWith('…')).toBe(true);
-    expect(visualWidth(pill.text)).toBeLessThanOrEqual(budget);
+    expect(textWidth(pill.text, ALL_DAY_FONT_SIZE)).toBeLessThanOrEqual(textAreaWidth + 1e-6);
   });
 
   it('counts all entries in overflow badge when an ultra-narrow width leaves no room for a pill', () => {

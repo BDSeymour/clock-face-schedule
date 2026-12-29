@@ -1,25 +1,54 @@
 /**
- * Greedy word-packing into a character budget, shared by the two things that lay out event text:
- * titles curved along an arc, and floating labels wrapped inside a card.
+ * Greedy word-packing into a character or proportional width budget, shared by the surfaces that
+ * lay out event text: titles curved along an arc, floating labels wrapped inside a card, and
+ * agenda-panel cards/pills.
  *
  * Extracted from `fit-title.ts` when labels needed the same packing against a *width* budget
- * rather than an angular one. The packing is identical either way — only the arithmetic that
- * arrives at the budget differs — so it lives here and both callers supply their own budget.
- *
- * No DOM measurement anywhere: every budget reduces to a count of characters at
- * `fontSize × CHAR_WIDTH_RATIO` each, with an emoji counting double. Crude, but it runs at build
- * time and in a plain node test.
+ * rather than an angular one. Curved arc titles keep integer character budgets (`charBudget`)
+ * for arc-fanning slack; flat cards and labels pack directly against proportional width (#230),
+ * accepting an optional browser `measureWidth` callback (e.g. cached `CanvasRenderingContext2D`)
+ * with a calibrated 5-bucket proportional Node fallback so `src/shared/` stays DOM-free (ADR 0003).
  */
-import { emojiRunLength, sliceToWidth, visualWidth } from './emoji';
+import { EMOJI_WIDTH_UNITS, type Glyph, emojiRunLength, sliceToWidth, toGlyphs, visualWidth } from './emoji';
 
-/** Rough advance width per character, as a fraction of font size. */
+/** Rough advance width per character, as a fraction of font size (curved arc budget & fallback). */
 export const CHAR_WIDTH_RATIO = 0.6;
+
+/**
+ * Calibrated 5-bucket proportional advance widths (in em units) for the DOM-free Node fallback
+ * (#230). Measured against Chromium `system-ui` (`Segoe UI` / `DejaVu Sans`) and padded slightly
+ * so wide uppercase and emoji stress cases never clip while mixed-case English stops wrapping
+ * prematurely. Tabular digits (`0`–`9`, including `1` at `0.539 em`) stay in `normal`.
+ */
+export const PROPORTIONAL_WIDTH_EM = {
+  narrow: 0.33,
+  normal: 0.52,
+  uppercase: 0.68,
+  wide: 0.9,
+  emoji: 1.38
+} as const;
+
+const NARROW_CHARS = " iltrfjI:.,;!'|()[]";
+const WIDE_CHARS = 'mwMW@%\u2026';
+
+/** Tolerance for floating-point accumulation when comparing proportional widths. */
+const WIDTH_EPSILON = 1e-6;
 
 /** Single-character ellipsis (U+2026), for budgets too tight to spend three chars on a marker. */
 const ELLIPSIS_CHAR = '…';
 
 /** Three-dot ellipsis — wider, but reads more clearly when there's room. */
 const ELLIPSIS_ASCII = '...';
+
+/** Optional width measurer in the caller's coordinate units at `fontSize` (and optional weight). */
+export type TextWidthMeasurer = (text: string, fontSize: number, fontWeight?: number) => number;
+
+export interface PackLinesOptions {
+  /** Font size used to measure candidate lines in viewBox/pixel units (#230). */
+  fontSize: number;
+  /** Optional exact measurer (e.g. browser Canvas 2D); defaults to `proportionalTextWidth`. */
+  measureWidth?: TextWidthMeasurer;
+}
 
 export interface FitTextResult {
   /** The lines to render, at most `maxLines` of them. */
@@ -37,18 +66,56 @@ export interface FitTextResult {
  */
 const MAX_UNBROKEN_EMOJI = 3;
 
+function glyphEmWidth(glyph: Glyph): number {
+  if (glyph.width === EMOJI_WIDTH_UNITS) return PROPORTIONAL_WIDTH_EM.emoji;
+  const ch = glyph.text;
+  if (NARROW_CHARS.indexOf(ch) !== -1) return PROPORTIONAL_WIDTH_EM.narrow;
+  if (WIDE_CHARS.indexOf(ch) !== -1) return PROPORTIONAL_WIDTH_EM.wide;
+  if (ch >= 'A' && ch <= 'Z') return PROPORTIONAL_WIDTH_EM.uppercase;
+  return PROPORTIONAL_WIDTH_EM.normal;
+}
+
 /**
- * Whole characters that fit in `width`. Floors to a whole character so ascenders and descenders
- * don't bleed past the edges at sub-character precision.
+ * Estimate the rendered width of `text` at `fontSize` using the 5-bucket proportional glyph table.
+ * Pure and side-effect-free so esbuild tree-shakes it cleanly out of `Code.gs`.
+ */
+export function proportionalTextWidth(
+  text: string,
+  fontSize: number,
+  fontWeight?: number
+): number {
+  if (!(fontSize > 0) || text.length === 0) return 0;
+  let ems = 0;
+  for (const glyph of toGlyphs(text)) {
+    ems += glyphEmWidth(glyph);
+  }
+  const weightScale = fontWeight !== undefined && fontWeight >= 600 ? 1.04 : 1;
+  return ems * fontSize * weightScale;
+}
+
+/**
+ * Whole characters that fit in `width` under the flat `CHAR_WIDTH_RATIO` heuristic. Floors to a
+ * whole character so curved arc titles keep slack for radial glyph fanning.
  */
 export function charBudget(width: number, fontSize: number): number {
   if (width <= 0 || fontSize <= 0) return 0;
   return Math.floor(width / (fontSize * CHAR_WIDTH_RATIO));
 }
 
-/** Width `text` will occupy at `fontSize`, by the same heuristic `charBudget` inverts. */
-export function textWidth(text: string, fontSize: number): number {
-  return visualWidth(text) * fontSize * CHAR_WIDTH_RATIO;
+/**
+ * Width `text` will occupy at `fontSize`, using `measureWidth` when supplied or the 5-bucket
+ * proportional fallback otherwise (#230).
+ */
+export function textWidth(
+  text: string,
+  fontSize: number,
+  measureWidth?: TextWidthMeasurer,
+  fontWeight?: number
+): number {
+  if (!(fontSize > 0) || text.length === 0) return 0;
+  return measureWidth
+    ? measureWidth(text, fontSize, fontWeight)
+    : proportionalTextWidth(text, fontSize, fontWeight);
 }
 
 /** Truncate to `budget`, appending an ellipsis. Returns `text` unchanged if it fits. */
@@ -97,7 +164,87 @@ function packLine(
   return { line, nextIndex: i };
 }
 
-/** Collapse runs of whitespace so the character counts mean something. */
+/** Prefix of `text` (at whole-glyph / whole-emoji boundaries) that fits alongside `marker`. */
+function slicePrefixForMarker(
+  text: string,
+  maxWidth: number,
+  marker: string,
+  measure: (s: string) => number
+): string {
+  let prefix = '';
+  for (const glyph of toGlyphs(text)) {
+    const next = prefix + glyph.text;
+    if (measure(next + marker) > maxWidth + WIDTH_EPSILON) break;
+    prefix = next;
+  }
+  return prefix;
+}
+
+function formatWithMarkerToWidth(
+  text: string,
+  maxWidth: number,
+  measure: (s: string) => number
+): string {
+  const asciiWidth = measure(ELLIPSIS_ASCII);
+  const charWidth = measure(ELLIPSIS_CHAR);
+  if (maxWidth + WIDTH_EPSILON < Math.min(asciiWidth, charWidth)) return '';
+
+  if (asciiWidth <= maxWidth + WIDTH_EPSILON) {
+    const prefix = slicePrefixForMarker(text, maxWidth, ELLIPSIS_ASCII, measure).trimEnd();
+    if (prefix.length > 0 || asciiWidth <= charWidth + WIDTH_EPSILON) {
+      return `${prefix}${ELLIPSIS_ASCII}`;
+    }
+  }
+
+  if (charWidth <= maxWidth + WIDTH_EPSILON) {
+    const prefix = slicePrefixForMarker(text, maxWidth, ELLIPSIS_CHAR, measure).trimEnd();
+    return `${prefix}${ELLIPSIS_CHAR}`;
+  }
+
+  return '';
+}
+
+function truncateToWidth(
+  text: string,
+  maxWidth: number,
+  measure: (s: string) => number
+): string {
+  if (!(maxWidth > 0)) return '';
+  if (measure(text) <= maxWidth + WIDTH_EPSILON) return text;
+  return formatWithMarkerToWidth(text, maxWidth, measure);
+}
+
+function appendOverflowMarkerToWidth(
+  line: string,
+  maxWidth: number,
+  measure: (s: string) => number
+): string {
+  if (!(maxWidth > 0)) return '';
+  if (measure(`${line}${ELLIPSIS_ASCII}`) <= maxWidth + WIDTH_EPSILON) {
+    return `${line}${ELLIPSIS_ASCII}`;
+  }
+  return formatWithMarkerToWidth(line, maxWidth, measure);
+}
+
+function packLineToWidth(
+  words: string[],
+  startIndex: number,
+  maxWidth: number,
+  measure: (s: string) => number
+): { line: string; nextIndex: number } {
+  let line = '';
+  let i = startIndex;
+  while (i < words.length) {
+    const word = words[i];
+    const candidate = line.length === 0 ? word : `${line} ${word}`;
+    if (measure(candidate) > maxWidth + WIDTH_EPSILON) break;
+    line = candidate;
+    i += 1;
+  }
+  return { line, nextIndex: i };
+}
+
+/** Collapse runs of whitespace so width/character measurements mean something. */
 export function normaliseText(text: string): string {
   return text.trim().replace(/\s+/g, ' ');
 }
@@ -150,14 +297,59 @@ function mergeEmojiRuns(words: string[]): string[] {
 }
 
 /**
- * Pack `normalised` into at most `maxLines` lines of at most `budget` characters each.
+ * Pack `normalised` into at most `maxLines` lines.
+ *
+ * - Without `options`: `budget` is a count of character/visual-width units (used by curved arc
+ *   budgets via `charBudget`).
+ * - With `options` (`{ fontSize, measureWidth? }`): `budget` is a viewBox/pixel width limit and
+ *   every candidate is measured via `textWidth(s, options.fontSize, options.measureWidth)` (#230).
  *
  * Does NOT split mid-word except as a last resort: a single word longer than the budget is
  * ellipsized rather than hyphenated, because a broken word reads as a different word.
  */
-export function packLines(normalised: string, budget: number, maxLines: number): FitTextResult {
+export function packLines(
+  normalised: string,
+  budget: number,
+  maxLines: number,
+  options?: PackLinesOptions
+): FitTextResult {
   if (normalised.length === 0) return { lines: [], didOverflow: false };
   if (budget <= 0 || maxLines <= 0) return { lines: [], didOverflow: true };
+
+  if (options !== undefined) {
+    if (!(options.fontSize > 0)) return { lines: [], didOverflow: true };
+    const measure = (s: string) => textWidth(s, options.fontSize, options.measureWidth);
+    if (measure(normalised) <= budget + WIDTH_EPSILON) {
+      return { lines: [normalised], didOverflow: false };
+    }
+
+    const words = mergeEmojiRuns(normalised.split(' '));
+    if (words.length === 1 || maxLines === 1) {
+      return { lines: [truncateToWidth(normalised, budget, measure)], didOverflow: true };
+    }
+
+    const lines: string[] = [];
+    let index = 0;
+    while (lines.length < maxLines && index < words.length) {
+      const { line, nextIndex } = packLineToWidth(words, index, budget, measure);
+      if (line.length === 0) {
+        lines.push(truncateToWidth(words[index], budget, measure));
+        return { lines, didOverflow: true };
+      }
+      lines.push(line);
+      index = nextIndex;
+    }
+
+    if (index >= words.length) return { lines, didOverflow: false };
+
+    lines[lines.length - 1] = appendOverflowMarkerToWidth(
+      lines[lines.length - 1],
+      budget,
+      measure
+    );
+    return { lines, didOverflow: true };
+  }
+
   if (visualWidth(normalised) <= budget) return { lines: [normalised], didOverflow: false };
 
   const words = mergeEmojiRuns(normalised.split(' '));

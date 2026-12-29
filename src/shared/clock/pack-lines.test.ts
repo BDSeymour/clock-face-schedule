@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { charBudget, normaliseText, packLines, textWidth } from './pack-lines';
+import {
+  CHAR_WIDTH_RATIO,
+  PROPORTIONAL_WIDTH_EM,
+  charBudget,
+  normaliseText,
+  packLines,
+  proportionalTextWidth,
+  textWidth
+} from './pack-lines';
 
 describe('charBudget', () => {
   it.each([
@@ -11,8 +19,76 @@ describe('charBudget', () => {
     expect(charBudget(width, fontSize)).toBe(expected);
   });
 
-  it('inverts textWidth', () => {
-    expect(charBudget(textWidth('abcdefgh', 12), 12)).toBe(8);
+  it('inverts flat CHAR_WIDTH_RATIO sizing', () => {
+    expect(charBudget(8 * 12 * CHAR_WIDTH_RATIO, 12)).toBe(8);
+  });
+});
+
+describe('proportionalTextWidth and width-mode packLines (#230)', () => {
+  it('orders the 5 glyph buckets narrow < normal < uppercase < wide < emoji and keeps digit 1 tabular', () => {
+    expect(PROPORTIONAL_WIDTH_EM.narrow).toBeLessThan(PROPORTIONAL_WIDTH_EM.normal);
+    expect(PROPORTIONAL_WIDTH_EM.normal).toBeLessThan(PROPORTIONAL_WIDTH_EM.uppercase);
+    expect(PROPORTIONAL_WIDTH_EM.uppercase).toBeLessThan(PROPORTIONAL_WIDTH_EM.wide);
+    expect(PROPORTIONAL_WIDTH_EM.wide).toBeLessThan(PROPORTIONAL_WIDTH_EM.emoji);
+
+    expect(proportionalTextWidth('i', 100)).toBeCloseTo(33, 6);
+    expect(proportionalTextWidth('1', 100)).toBeCloseTo(proportionalTextWidth('0', 100), 6);
+    expect(proportionalTextWidth('A', 100)).toBeCloseTo(68, 6);
+    expect(proportionalTextWidth('W', 100)).toBeCloseTo(90, 6);
+    expect(proportionalTextWidth('🎂', 100)).toBeCloseTo(138, 6);
+    expect(proportionalTextWidth('A', 100, 600)).toBeGreaterThan(proportionalTextWidth('A', 100));
+  });
+
+  it('keeps mixed-case titles on one line in wide cards while wrapping wide uppercase strings', () => {
+    const wideTextArea = 232.3;
+    const fontSize = 21.2576;
+
+    expect(packLines('Tidy Up and Line Up', wideTextArea, 2, { fontSize })).toEqual({
+      lines: ['Tidy Up and Line Up'],
+      didOverflow: false
+    });
+    expect(packLines('🎂 Reading and Snacks', wideTextArea, 2, { fontSize })).toEqual({
+      lines: ['🎂 Reading and Snacks'],
+      didOverflow: false
+    });
+
+    const wideCaps = packLines('WWWWWW MMMMMM', wideTextArea, 2, { fontSize });
+    expect(wideCaps).toEqual({
+      lines: ['WWWWWW', 'MMMMMM'],
+      didOverflow: false
+    });
+  });
+
+  it('honours an injected custom measureWidth callback', () => {
+    const wideMeasurer = (s: string, fs: number) => s.length * fs * 1.0;
+    const narrowMeasurer = (s: string, fs: number) => s.length * fs * 0.25;
+
+    expect(textWidth('Lunch', 20, wideMeasurer)).toBe(100);
+    expect(packLines('Tidy Up and Line Up', 120, 2, { fontSize: 20, measureWidth: wideMeasurer }).didOverflow).toBe(true);
+    expect(packLines('Tidy Up and Line Up', 120, 2, { fontSize: 20, measureWidth: narrowMeasurer })).toEqual({
+      lines: ['Tidy Up and Line Up'],
+      didOverflow: false
+    });
+  });
+
+  it('never splits composite emoji during proportional truncation and degrades to single-char ellipsis on tight widths', () => {
+    const teacher = '\u{1F469}\u200D\u{1F3EB}';
+    for (let width = 40; width <= 160; width += 5) {
+      const line = packLines(`Trip ${teacher} Today`, width, 1, { fontSize: 20 }).lines[0] ?? '';
+      const hasWhole = line.indexOf(teacher) !== -1;
+      expect(hasWhole || (line.indexOf('\u{1F469}') === -1 && line.indexOf('\u{1F3EB}') === -1)).toBe(true);
+      expect(textWidth(line, 20)).toBeLessThanOrEqual(width + 1e-6);
+    }
+
+    // Ultra-tight width where "..." (0.99em) does not fit, "…" (0.90em) does.
+    expect(packLines('Conference', 18.5, 1, { fontSize: 20 })).toEqual({
+      lines: ['…'],
+      didOverflow: true
+    });
+    expect(packLines('Conference', 10, 1, { fontSize: 20 })).toEqual({
+      lines: [''],
+      didOverflow: true
+    });
   });
 });
 
