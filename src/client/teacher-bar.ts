@@ -49,6 +49,9 @@ export type TeacherBarTimerState =
       view: TeacherBarTimerView;
       expired?: boolean;
       paused?: boolean;
+      accentColor?: string;
+      accentLight?: string;
+      accentForeground?: string;
     };
 
 export interface TeacherBarParams {
@@ -206,7 +209,28 @@ export function teacherBar({
       timerButton.removeAttribute("aria-label");
       timerButton.setAttribute("aria-haspopup", "dialog");
       timerButton.setAttribute("aria-expanded", String(popoverOpen));
+      timerButton.style.removeProperty("--timer-accent");
+      timerButton.style.removeProperty("--timer-accent-light");
+      timerButton.style.removeProperty("--timer-accent-fg");
       return;
+    }
+
+    if (state.accentColor) {
+      timerButton.style.setProperty("--timer-accent", state.accentColor);
+      if (state.accentLight) {
+        timerButton.style.setProperty("--timer-accent-light", state.accentLight);
+      } else {
+        timerButton.style.removeProperty("--timer-accent-light");
+      }
+      if (state.accentForeground) {
+        timerButton.style.setProperty("--timer-accent-fg", state.accentForeground);
+      } else {
+        timerButton.style.removeProperty("--timer-accent-fg");
+      }
+    } else {
+      timerButton.style.removeProperty("--timer-accent");
+      timerButton.style.removeProperty("--timer-accent-light");
+      timerButton.style.removeProperty("--timer-accent-fg");
     }
 
     if (state.expired) {

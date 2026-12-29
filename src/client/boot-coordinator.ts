@@ -35,6 +35,7 @@ import {
   PANEL_BOTTOM_HEIGHT_UNITS,
   PANEL_RESERVE_UNITS,
   panelNamedKey,
+  parseEventTitle,
   pauseTimer,
   remainingSeconds,
   restartTimer,
@@ -65,7 +66,12 @@ import {
   DIAL_VIEWBOX_SIZE,
   analogClock,
 } from "./render/analog-clock";
-import { type TimerFaceHandle, timerFace } from "./render/timer-face";
+import {
+  type ResolvedTimerAccent,
+  type TimerFaceHandle,
+  resolveTimerAccent,
+  timerFace,
+} from "./render/timer-face";
 import { type ScheduleStatus, describeStatus, nextStatus } from "./schedule-status";
 import { prefersReducedMotion, scaleSwapper, withQueryParam } from "./scale-swap";
 import { type TeacherBarHandle, type TeacherBarTimerView, teacherBar } from "./teacher-bar";
@@ -792,6 +798,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     direction: TimerDirection;
     showDigital: boolean;
     muted: boolean;
+    accentColor?: string;
+    resolvedAccent?: ResolvedTimerAccent;
   }
 
   let barHandle: TeacherBarHandle | null = null;
@@ -807,6 +815,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   let timerAnimFrameId: number | null = null;
   let lastSyncedBarKey = "";
   let popoverHandle: TimerSetupPopoverHandle | null = null;
+  let popoverContext: "toolbar" | "event-details" | null = null;
   let detachOutsideClick: (() => void) | null = null;
   let clearDialogBackdrop: HTMLElement | null = null;
   let clearDialogHandle: TimerClearConfirmDialogHandle | null = null;
@@ -895,7 +904,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const remainingText = expired
       ? "00:00"
       : formatTimerPillReadout(remainingSeconds(activeTimer, at));
-    const nextKey = `${currentView}|${expired ? 1 : 0}|${paused ? 1 : 0}|${remainingText}`;
+    const resolvedAccent = activeTimerSettings.resolvedAccent ?? null;
+    const nextKey = `${currentView}|${expired ? 1 : 0}|${paused ? 1 : 0}|${remainingText}|${resolvedAccent?.accent ?? ""}`;
     if (nextKey === lastSyncedBarKey) return;
     lastSyncedBarKey = nextKey;
     barHandle.setTimerState({
@@ -904,6 +914,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       view: currentView,
       expired,
       paused,
+      accentColor: resolvedAccent?.accent,
+      accentLight: resolvedAccent?.light,
+      accentForeground: resolvedAccent?.foreground,
     });
   }
 
@@ -964,6 +977,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       style: activeTimerSettings.style,
       direction: activeTimerSettings.direction,
       showDigital: activeTimerSettings.showDigital,
+      accentColor: activeTimerSettings.accentColor,
     };
     if (!timerFaceHandle) {
       timerFaceHandle = timerFace({
@@ -1004,7 +1018,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     timerFaceHandle.update(snapshot);
   }
 
-  function closePopover(): void {
+  function closePopover(restoreEventOptionsFocus = false): void {
+    const prevContext = popoverContext;
+    popoverContext = null;
     if (detachOutsideClick) {
       detachOutsideClick();
       detachOutsideClick = null;
@@ -1014,7 +1030,17 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       popoverHandle.element.remove();
       popoverHandle = null;
     }
-    barHandle?.setTimerPopoverOpen(false);
+    if (prevContext === "event-details") {
+      detailsHandle?.setTimerOptionsExpanded(false);
+      if (restoreEventOptionsFocus) {
+        const trigger = detailsHandle?.element.querySelector(
+          '[data-testid="event-details-timer-options"]'
+        );
+        if (trigger instanceof HTMLElement) trigger.focus();
+      }
+    } else {
+      barHandle?.setTimerPopoverOpen(false);
+    }
   }
 
   function closeClearConfirmDialog(): void {
@@ -1029,6 +1055,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   function closeEventDetails(): void {
+    if (popoverContext === "event-details") {
+      closePopover(false);
+    }
     if (detailsHandle) {
       detailsHandle.destroy();
       detailsHandle.element.remove();
@@ -1041,23 +1070,35 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
   }
 
-  function startTimerForDuration(durationSeconds: number): void {
+  function startTimerWithSettings(
+    durationSeconds: number,
+    settings: ActiveTimerSettings
+  ): void {
     stopExpiryChimeRepeat();
-    const prefs = preferences.get();
-    unlockTimerAudio(prefs.timerMuted);
+    unlockTimerAudio(settings.muted);
     activeTimerSettings = {
-      style: prefs.timerStyle,
-      direction: prefs.timerDirection,
-      showDigital: prefs.timerShowDigital,
-      muted: prefs.timerMuted,
+      ...settings,
+      resolvedAccent: settings.accentColor ? resolveTimerAccent(settings.accentColor) : undefined,
     };
     const startInstant = now();
     activeTimer = startTimer(durationSeconds, startInstant);
+    closePopover(false);
     closeClearConfirmDialog();
     closeEventDetails();
     updateTimerFace(startInstant);
     setDisplayView("timer");
     syncTimerBar(startInstant);
+  }
+
+  function startTimerForDuration(durationSeconds: number, accentColor?: string): void {
+    const prefs = preferences.get();
+    startTimerWithSettings(durationSeconds, {
+      style: prefs.timerStyle,
+      direction: prefs.timerDirection,
+      showDigital: prefs.timerShowDigital,
+      muted: prefs.timerMuted,
+      accentColor,
+    });
   }
 
   function openTimerConfirmDialog(params: {
@@ -1085,42 +1126,125 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     clearDialogHandle = dialog;
   }
 
-  function openReplaceTimerConfirm(event: ClockEventInput): void {
+  function openReplaceTimerConfirm(
+    event: ClockEventInput,
+    options?: { durationSeconds?: number; settings?: ActiveTimerSettings }
+  ): void {
+    const eventColor = parseEventTitle(event.title, event.fallbackColor).color;
     openTimerConfirmDialog({
       title: "Replace Active Timer?",
       description: "Start a new timer until this event ends? The current timer will be replaced.",
       confirmLabel: "Replace Timer",
       cancelLabel: "Keep Current",
       onConfirm: () => {
+        if (options?.settings && options.durationSeconds !== undefined) {
+          startTimerWithSettings(options.durationSeconds, {
+            ...options.settings,
+            accentColor: eventColor,
+          });
+          return;
+        }
         const freshRemaining = computeEventRemainingSeconds(event, now());
         if (freshRemaining <= 0) {
           closeClearConfirmDialog();
           detailsHandle?.update(now());
           return;
         }
-        startTimerForDuration(freshRemaining);
+        startTimerForDuration(freshRemaining, eventColor);
       },
     });
+  }
+
+  function openEventTimerOptionsPopover(event: ClockEventInput, remainingSec: number): void {
+    if (popoverHandle && popoverContext === "event-details") {
+      closePopover(true);
+      return;
+    }
+    closePopover(false);
+    const prefs = preferences.get();
+    const eventColor = parseEventTitle(event.title, event.fallbackColor).color;
+
+    const popover = timerSetupPopover({
+      initial: {
+        durationSeconds: remainingSec,
+        style: prefs.timerStyle,
+        direction: prefs.timerDirection,
+        showDigital: prefs.timerShowDigital,
+        muted: prefs.timerMuted,
+      },
+      minDurationSeconds: 1,
+      onStart: (settings) => {
+        unlockTimerAudio(settings.muted);
+        preferences.set({
+          timerStyle: settings.style,
+          timerDirection: settings.direction,
+          timerShowDigital: settings.showDigital,
+          timerMuted: settings.muted,
+        });
+        const nextSettings: ActiveTimerSettings = {
+          style: settings.style,
+          direction: settings.direction,
+          showDigital: settings.showDigital,
+          muted: settings.muted,
+          accentColor: eventColor,
+        };
+        if (activeTimer && activeTimer.status !== "finished") {
+          closePopover(false);
+          openReplaceTimerConfirm(event, {
+            durationSeconds: settings.durationSeconds,
+            settings: nextSettings,
+          });
+          return;
+        }
+        startTimerWithSettings(settings.durationSeconds, nextSettings);
+      },
+      onClose: () => closePopover(true),
+    });
+
+    popover.element.dataset["popoverContext"] = "event-details";
+    (displayRoot ?? document.body).append(popover.element);
+    popoverHandle = popover;
+    popoverContext = "event-details";
+    detailsHandle?.setTimerOptionsExpanded(true);
+
+    const onDocumentClick = (clickEvent: MouseEvent): void => {
+      const target = clickEvent.target;
+      if (!(target instanceof Node)) return;
+      if (popover.element.contains(target)) return;
+      const optionsBtn = detailsHandle?.element.querySelector(
+        '[data-testid="event-details-timer-options"]'
+      );
+      if (optionsBtn && optionsBtn.contains(target)) return;
+      closePopover(true);
+    };
+    document.addEventListener("click", onDocumentClick);
+    detachOutsideClick = () => {
+      document.removeEventListener("click", onDocumentClick);
+    };
   }
 
   function openEventDetails(eventId: string): void {
     const event = currentEvents.find((item) => item.id === eventId);
     if (!event) return;
-    closePopover();
+    closePopover(false);
     closeEventDetails();
     detailsPreviousFocus = document.activeElement instanceof Element ? document.activeElement : null;
+    const eventColor = parseEventTitle(event.title, event.fallbackColor).color;
 
     const handle = eventDetailsCard({
       event,
       now: now(),
       timeFormat,
-      isTopmost: () => clearDialogHandle === null,
+      isTopmost: () => clearDialogHandle === null && popoverHandle === null,
       onStartTimerUntilEnd: (remainingSec) => {
         if (activeTimer && activeTimer.status !== "finished") {
           openReplaceTimerConfirm(event);
           return;
         }
-        startTimerForDuration(remainingSec);
+        startTimerForDuration(remainingSec, eventColor);
+      },
+      onOpenTimerOptions: (remainingSec) => {
+        openEventTimerOptionsPopover(event, remainingSec);
       },
       onClose: closeEventDetails,
     });
@@ -1160,6 +1284,11 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     stopTimerAnimation();
     closeClearConfirmDialog();
     activeTimer = null;
+    activeTimerSettings = {
+      ...activeTimerSettings,
+      accentColor: undefined,
+      resolvedAccent: undefined,
+    };
     timerFaceHandle = null;
     timerHost.textContent = "";
     lastSyncedBarKey = "idle";
@@ -1182,18 +1311,13 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       timerShowDigital: settings.showDigital,
       timerMuted: settings.muted,
     });
-    activeTimerSettings = {
+    startTimerWithSettings(settings.durationSeconds, {
       style: settings.style,
       direction: settings.direction,
       showDigital: settings.showDigital,
       muted: settings.muted,
-    };
-    const startInstant = now();
-    activeTimer = startTimer(settings.durationSeconds, startInstant);
-    closePopover();
-    updateTimerFace(startInstant);
-    setDisplayView("timer");
-    syncTimerBar(startInstant);
+      accentColor: undefined,
+    });
   }
 
   function openPopover(): void {
@@ -1209,11 +1333,12 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         muted: prefs.timerMuted,
       },
       onStart: startFromPopover,
-      onClose: closePopover,
+      onClose: () => closePopover(false),
     });
 
     (displayRoot ?? document.body).append(popover.element);
     popoverHandle = popover;
+    popoverContext = "toolbar";
     barHandle?.setTimerPopoverOpen(true);
 
     const onDocumentClick = (event: MouseEvent): void => {

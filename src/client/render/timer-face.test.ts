@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { pauseTimer, startTimer, tick } from "../../shared/clock";
-import { timerFace } from "./timer-face";
+import { contrastRatio, pauseTimer, startTimer, tick } from "../../shared/clock";
+import { resolveTimerAccent, timerFace } from "./timer-face";
 
 function callbacks() {
   return {
@@ -217,6 +217,61 @@ describe("timerFace", () => {
     expect(html).not.toContain("fillRule");
     expect(html).not.toContain("textAnchor");
     expect(html).not.toContain("dominantBaseline");
+  });
+
+  it("derives contrast-safe timer accents (>= 4.5:1) for every palette color and applies them to bands, pie, and expired ring (#274)", () => {
+    const palette = [
+      "#EF4444", // red
+      "#F97316", // orange
+      "#EAB308", // yellow
+      "#22C55E", // green
+      "#3B82F6", // blue
+      "#A855F7", // purple
+      "#1F2937", // black
+      "#F3F4F6", // white
+      "#92400E", // brown
+    ];
+
+    for (const raw of palette) {
+      const resolved = resolveTimerAccent(raw);
+      expect(contrastRatio(resolved.accent, "#16181d")).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(resolved.accent, "#0c0e12")).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(resolved.foreground, resolved.accent)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    const t0 = new Date("2026-08-17T10:00:00.000Z");
+    const state = startTimer(120, t0);
+    const yellow = resolveTimerAccent("#EAB308");
+
+    const bandsHandle = timerFace({
+      state,
+      now: t0,
+      style: "bands",
+      direction: "empties",
+      showDigital: true,
+      accentColor: "#EAB308",
+      ...callbacks(),
+    });
+    expect(
+      bandsHandle.element.querySelector('[data-testid="timer-band-fill-0"]')?.getAttribute("fill")
+    ).toBe(yellow.accent);
+    expect(bandsHandle.element.style.getPropertyValue("--timer-accent")).toBe(yellow.accent);
+    expect(bandsHandle.element.style.getPropertyValue("--timer-accent-fg")).toBe(yellow.foreground);
+
+    const expired = tick(state, new Date("2026-08-17T10:02:00.000Z"));
+    bandsHandle.update({
+      state: expired,
+      now: new Date("2026-08-17T10:02:00.000Z"),
+      style: "pie",
+      direction: "empties",
+      showDigital: true,
+      accentColor: "#1F2937",
+    });
+    const darkResolved = resolveTimerAccent("#1F2937");
+    expect(
+      bandsHandle.element.querySelector('[data-testid="timer-expired-ring"]')?.getAttribute("stroke")
+    ).toBe(darkResolved.accent);
+    expect(darkResolved.accent).not.toBe("#1F2937");
   });
 
   it("empties clockwise ([90°, 360°] at 25% elapsed) and fills clockwise ([0°, 90°]) in both bands and pie (#270)", () => {

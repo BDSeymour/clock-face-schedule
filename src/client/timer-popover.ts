@@ -18,6 +18,8 @@ export interface TimerPopoverSettings {
 
 export interface TimerSetupPopoverParams {
   initial: TimerPopoverSettings;
+  /** Optional lower duration floor (e.g. `1` when pre-filled from an active event with `< 60s` left). */
+  minDurationSeconds?: number;
   onStart(settings: TimerPopoverSettings): void;
   onClose(): void;
 }
@@ -47,11 +49,12 @@ export const TIMER_PRESET_MINUTES = [1, 2, 5, 10, 20] as const;
 
 const STEPPER_SUB_MINUTE_STOP_SECONDS = 15;
 
-function clampDurationSeconds(seconds: number): number {
-  if (!Number.isFinite(seconds)) return TIMER_MIN_DURATION_SECONDS;
+function clampDurationSeconds(seconds: number, minSeconds = TIMER_MIN_DURATION_SECONDS): number {
+  const safeMin = Math.max(1, Math.min(TIMER_MAX_DURATION_SECONDS, Math.round(minSeconds)));
+  if (!Number.isFinite(seconds)) return safeMin;
   return Math.min(
     TIMER_MAX_DURATION_SECONDS,
-    Math.max(TIMER_MIN_DURATION_SECONDS, Math.round(seconds))
+    Math.max(safeMin, Math.round(seconds))
   );
 }
 
@@ -59,19 +62,24 @@ function clampDurationSeconds(seconds: number): number {
  * Apply a stepper delta while letting `-15s` land cleanly on `00:15` before stepping down to `1s`
  * (e.g. `01:00 -> 00:45 -> 00:30 -> 00:15 -> 00:01`, or `00:26 -> 00:15 -> 00:01`).
  */
-function stepDurationSeconds(currentSeconds: number, delta: number): number {
+function stepDurationSeconds(
+  currentSeconds: number,
+  delta: number,
+  minSeconds = TIMER_MIN_DURATION_SECONDS
+): number {
   if (
     delta === -STEPPER_SUB_MINUTE_STOP_SECONDS &&
     currentSeconds > STEPPER_SUB_MINUTE_STOP_SECONDS &&
-    currentSeconds + delta < STEPPER_SUB_MINUTE_STOP_SECONDS
+    currentSeconds + delta < STEPPER_SUB_MINUTE_STOP_SECONDS &&
+    minSeconds <= STEPPER_SUB_MINUTE_STOP_SECONDS
   ) {
     return STEPPER_SUB_MINUTE_STOP_SECONDS;
   }
-  return clampDurationSeconds(currentSeconds + delta);
+  return clampDurationSeconds(currentSeconds + delta, minSeconds);
 }
 
-function formatDurationMmSs(seconds: number): string {
-  const clamped = clampDurationSeconds(seconds);
+function formatDurationMmSs(seconds: number, minSeconds = TIMER_MIN_DURATION_SECONDS): string {
+  const clamped = clampDurationSeconds(seconds, minSeconds);
   const minutes = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
@@ -175,11 +183,13 @@ function buildToggleRow(params: {
  */
 export function timerSetupPopover({
   initial,
+  minDurationSeconds = TIMER_MIN_DURATION_SECONDS,
   onStart,
   onClose
 }: TimerSetupPopoverParams): TimerSetupPopoverHandle {
+  const effectiveMin = Math.max(1, Math.min(TIMER_MAX_DURATION_SECONDS, Math.round(minDurationSeconds)));
   const state: TimerPopoverSettings = {
-    durationSeconds: clampDurationSeconds(initial.durationSeconds),
+    durationSeconds: clampDurationSeconds(initial.durationSeconds, effectiveMin),
     style: initial.style,
     direction: initial.direction,
     showDigital: initial.showDigital,
@@ -215,14 +225,14 @@ export function timerSetupPopover({
   const increaseButtons: HTMLButtonElement[] = [];
 
   function syncDurationUi(): void {
-    readout.textContent = formatDurationMmSs(state.durationSeconds);
+    readout.textContent = formatDurationMmSs(state.durationSeconds, effectiveMin);
 
     for (const entry of presetButtons) {
       const selected = entry.minutes * 60 === state.durationSeconds;
       entry.button.setAttribute("aria-pressed", String(selected));
     }
 
-    const atMin = state.durationSeconds <= TIMER_MIN_DURATION_SECONDS;
+    const atMin = state.durationSeconds <= effectiveMin;
     const atMax = state.durationSeconds >= TIMER_MAX_DURATION_SECONDS;
     for (const btn of decreaseButtons) {
       btn.setAttribute("aria-disabled", String(atMin));
@@ -233,7 +243,7 @@ export function timerSetupPopover({
   }
 
   function setDuration(nextSeconds: number): void {
-    state.durationSeconds = clampDurationSeconds(nextSeconds);
+    state.durationSeconds = clampDurationSeconds(nextSeconds, effectiveMin);
     syncDurationUi();
   }
 
@@ -266,7 +276,7 @@ export function timerSetupPopover({
     btn.setAttribute("aria-label", spec.ariaLabel);
     btn.textContent = spec.label;
     btn.addEventListener("click", () => {
-      setDuration(stepDurationSeconds(state.durationSeconds, spec.delta));
+      setDuration(stepDurationSeconds(state.durationSeconds, spec.delta, effectiveMin));
     });
     if (spec.delta < 0) {
       decreaseButtons.push(btn);
