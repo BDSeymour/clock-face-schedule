@@ -146,6 +146,8 @@ export interface BootDependencies {
   clearInterval?: (id: number) => void;
   setTimeout?: (fn: () => void, ms: number) => number;
   clearTimeout?: (id: number) => void;
+  requestAnimationFrame?: (fn: (ts: number) => void) => number;
+  cancelAnimationFrame?: (id: number) => void;
   observeResize?: ObserveResize;
   locationSearch?: string | (() => string);
   replaceUrl?: (nextSearch: string) => void;
@@ -570,6 +572,16 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     deps.setTimeout ?? ((fn: () => void, ms: number) => window.setTimeout(fn, ms));
   const clearTimeoutFn =
     deps.clearTimeout ?? ((id: number) => window.clearTimeout(id));
+  const requestAnimationFrameFn =
+    deps.requestAnimationFrame ??
+    (typeof window.requestAnimationFrame === "function"
+      ? (fn: (ts: number) => void) => window.requestAnimationFrame(fn)
+      : null);
+  const cancelAnimationFrameFn =
+    deps.cancelAnimationFrame ??
+    (typeof window.cancelAnimationFrame === "function"
+      ? (id: number) => window.cancelAnimationFrame(id)
+      : null);
   const callServerFn = deps.callServer ?? callServer;
   const clientWidthFn = deps.clientWidth ?? (() => document.documentElement.clientWidth);
   const reducedMotionFn = deps.reducedMotion ?? prefersReducedMotion;
@@ -790,12 +802,71 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   };
   let currentView: TeacherBarTimerView = "clock";
   let timerFaceHandle: TimerFaceHandle | null = null;
+  let timerAnimFrameId: number | null = null;
+  let lastSyncedBarKey = "";
   let popoverHandle: TimerSetupPopoverHandle | null = null;
   let detachOutsideClick: (() => void) | null = null;
   let clearDialogBackdrop: HTMLElement | null = null;
   let clearDialogHandle: TimerClearConfirmDialogHandle | null = null;
   let detailsHandle: EventDetailsCardHandle | null = null;
   let detailsPreviousFocus: Element | null = null;
+
+  function stopTimerAnimation(): void {
+    if (timerAnimFrameId !== null) {
+      cancelAnimationFrameFn?.(timerAnimFrameId);
+      timerAnimFrameId = null;
+    }
+  }
+
+  function advanceActiveTimer(at: Date): void {
+    if (!activeTimer) return;
+    const prev = activeTimer;
+    const next = tick(prev, at);
+    activeTimer = next;
+    if (shouldPlayCompletionCue(prev, next)) {
+      playTimerCompletionChime(activeTimerSettings.muted);
+      if (currentView !== "timer") {
+        setDisplayView("timer");
+      }
+    }
+    updateTimerFace(at);
+    syncTimerBar(at);
+    if (activeTimer.status !== "running") {
+      stopTimerAnimation();
+    }
+  }
+
+  function shouldAnimateTimer(): boolean {
+    if (disposed || !requestAnimationFrameFn) return false;
+    if (!activeTimer || activeTimer.status !== "running" || currentView !== "timer") return false;
+    if (reducedMotionFn()) return false;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+    return true;
+  }
+
+  function syncTimerAnimation(): void {
+    if (!shouldAnimateTimer() || !requestAnimationFrameFn) {
+      stopTimerAnimation();
+      return;
+    }
+    if (timerAnimFrameId !== null) return;
+    const step = (): void => {
+      timerAnimFrameId = null;
+      if (!shouldAnimateTimer()) return;
+      advanceActiveTimer(now());
+      if (shouldAnimateTimer()) {
+        timerAnimFrameId = requestAnimationFrameFn(step);
+      }
+    };
+    timerAnimFrameId = requestAnimationFrameFn(step);
+  }
+
+  const handleVisibilityChange = (): void => {
+    syncTimerAnimation();
+  };
+  if (requestAnimationFrameFn) {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
 
   function setDisplayView(nextView: TeacherBarTimerView): void {
     currentView = nextView;
@@ -805,12 +876,16 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     if (!showTimer) {
       boardLayout.apply();
     }
+    syncTimerAnimation();
   }
 
   function syncTimerBar(at: Date): void {
     if (!barHandle) return;
     if (!activeTimer) {
-      barHandle.setTimerState({ active: false });
+      if (lastSyncedBarKey !== "idle") {
+        lastSyncedBarKey = "idle";
+        barHandle.setTimerState({ active: false });
+      }
       return;
     }
     const expired =
@@ -819,6 +894,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const remainingText = expired
       ? "00:00"
       : formatTimerPillReadout(remainingSeconds(activeTimer, at));
+    const nextKey = `${currentView}|${expired ? 1 : 0}|${paused ? 1 : 0}|${remainingText}`;
+    if (nextKey === lastSyncedBarKey) return;
+    lastSyncedBarKey = nextKey;
     barHandle.setTimerState({
       active: true,
       remainingText,
@@ -869,6 +947,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
           if (!activeTimer) return;
           const instant = now();
           activeTimer = pauseTimer(activeTimer, instant);
+          stopTimerAnimation();
           updateTimerFace(instant);
           syncTimerBar(instant);
         },
@@ -878,6 +957,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
           activeTimer = resumeTimer(activeTimer, instant);
           updateTimerFace(instant);
           syncTimerBar(instant);
+          syncTimerAnimation();
         },
         onRestart: () => {
           if (!activeTimer) return;
@@ -886,6 +966,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
           activeTimer = restartTimer(activeTimer, instant);
           updateTimerFace(instant);
           syncTimerBar(instant);
+          syncTimerAnimation();
         },
         onClear: openClearConfirmDialog,
         onDismiss: clearActiveTimer,
@@ -1048,10 +1129,12 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   panelHost?.addEventListener("keydown", handleEventTargetKeyDown as EventListener);
 
   function clearActiveTimer(): void {
+    stopTimerAnimation();
     closeClearConfirmDialog();
     activeTimer = null;
     timerFaceHandle = null;
     timerHost.textContent = "";
+    lastSyncedBarKey = "idle";
     setDisplayView("clock");
     barHandle?.setTimerState({ active: false });
   }
@@ -1143,17 +1226,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
     clock.setTime(at);
     if (activeTimer) {
-      const prev = activeTimer;
-      const next = tick(prev, at);
-      activeTimer = next;
-      if (shouldPlayCompletionCue(prev, next)) {
-        playTimerCompletionChime(activeTimerSettings.muted);
-        if (currentView !== "timer") {
-          setDisplayView("timer");
-        }
-      }
-      updateTimerFace(at);
-      syncTimerBar(at);
+      advanceActiveTimer(at);
     }
     detailsHandle?.update(at);
   }, TICK_INTERVAL_MS);
@@ -1216,6 +1289,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   function stop(): void {
     if (disposed) return;
     disposed = true;
+    stopTimerAnimation();
+    if (requestAnimationFrameFn) {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
     if (tickIntervalId !== null) {
       clearIntervalFn(tickIntervalId);
       tickIntervalId = null;
