@@ -101,8 +101,10 @@ export interface PanelModeConfig {
 }
 
 /**
- * Card body size: **the size a lone arc's title renders at** — `roundCoord(75.92 × 0.28)`, where
- * 75.92 is `(600 / 2 − EDGE_MARGIN) × ARC_BAND_RATIO` (#174, ADR 0009's third amendment).
+ * Card body size: **the size a lone arc's title renders at** —
+ * `roundCoord(((DIAL_VIEWBOX_SIZE / 2 − EDGE_MARGIN) × ARC_BAND_RATIO) × TITLE_FONT_SIZE_RATIO)`
+ * using the shared constants in `./dial-geometry` and `./arc-title-layout` (#174, #193, ADR 0009's
+ * third amendment).
  *
  * ADR 0009 specified 26, and the panel that shipped at it was the *second-loudest text on the
  * display* — above every arc title and above the floating-label cards it shares its styling with,
@@ -119,8 +121,10 @@ export interface PanelModeConfig {
  * through `map-event.ts`'s import of the barrel, growing `Code.gs` by 322 bytes of geometry the
  * server has no business carrying (ADR 0003). `index.ts` records the same trap from a regex that
  * would not tree-shake. So this takes the shape `PANEL_CARD_STROKE` below already uses: a literal,
- * with `agenda-panel.test.ts` asserting it against the size `computeArcTitleLayout` returns for the
- * ring the dial actually draws. The guard is the test, not the expression.
+ * with `panel-layout.test.ts` and `agenda-panel.test.ts` asserting it against the size
+ * `computeArcTitleLayout` returns for the ring built from `./dial-geometry`, and
+ * `scripts/server-bundle.test.mjs` guarding `Code.gs` against any geometry leak. The guard is the
+ * test, not the expression.
  *
  * What it costs, and it is the only entry that is a cost: reading distance goes from 6.77 m to
  * **5.53 m** by the distance/150 convention. #70's argument for the panel survives it — a three-deep
