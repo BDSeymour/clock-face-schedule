@@ -12,6 +12,7 @@ import {
   ABANDONED_WRITE_NOTICE_MS,
   type BootDependencies,
   type BootHandle,
+  EXPIRY_CHIME_REPEAT_MS,
   FETCH_MARGIN_HOURS,
   POLL_INTERVAL_MS,
   TICK_INTERVAL_MS,
@@ -936,12 +937,13 @@ describe("bootDisplay coordinator (#156)", () => {
     expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
   });
 
-  it("persists active timer lifecycle and restores running/paused timers on reload while silently dismissing expired ones (#276)", async () => {
+  it("persists active timer lifecycle and restores running/paused timers (with event accent color) on reload while silently dismissing expired ones (#274, #276)", async () => {
     const t0 = new Date(2026, 11, 28, 10, 0, 0, 0);
     const tReload = new Date(t0.getTime() + 90_000); // 1m 30s later
 
-    // 1. Live running timer persisted in data-active-timer -> resumes at 03:30 remaining & unlocks audio on first gesture.
-    const runningWire = `st=running;d=300;b=0;s=${t0.getTime()}`;
+    // 1. Live running event-colored timer persisted in data-active-timer -> resumes at 03:30 remaining,
+    // preserves yellow event accent across shell & pill, and unlocks audio on first gesture.
+    const runningWire = `st=running;d=300;b=0;s=${t0.getTime()};c=eab308`;
     const runningFixtures = createDomFixtures({
       demo: false,
       attrs: { "data-active-timer": runningWire },
@@ -975,11 +977,15 @@ describe("bootDisplay coordinator (#156)", () => {
     });
 
     const timerView1 = runningFixtures.board.querySelector("#timer-view") as HTMLElement;
+    const shell1 = timerView1.querySelector('[data-testid="timer-view-shell"]') as HTMLElement;
+    const barBtn1 = runningFixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
     expect(timerView1.hasAttribute("hidden")).toBe(false);
     expect(runningFixtures.dial.hasAttribute("hidden")).toBe(true);
     expect(
       timerView1.querySelector('[data-testid="timer-face-readout"]')?.textContent
     ).toBe("03:30");
+    expect(shell1.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
+    expect(barBtn1.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
     expect(audioContextCalls).toBe(0);
 
     // Opportunistic one-shot audio unlock fires on first user gesture.
@@ -988,11 +994,15 @@ describe("bootDisplay coordinator (#156)", () => {
     document.dispatchEvent(new Event("pointerdown"));
     expect(audioContextCalls).toBe(1);
 
-    // Pause persists paused state; Clear invokes clearActiveTimer.
+    // Pause persists paused state (preserving c=eab308); Clear invokes clearActiveTimer.
     (timerView1.querySelector('[data-testid="timer-btn-pause"]') as HTMLButtonElement).click();
     await Promise.resolve();
     await Promise.resolve();
-    expect(serverCalls1.some((c) => c.name === "saveActiveTimer" && String(c.args[0]).startsWith("st=paused;d=300;b=90000"))).toBe(true);
+    expect(
+      serverCalls1.some(
+        (c) => c.name === "saveActiveTimer" && String(c.args[0]) === "st=paused;d=300;b=90000;c=eab308"
+      )
+    ).toBe(true);
 
     (timerView1.querySelector('[data-testid="timer-btn-clear"]') as HTMLButtonElement).click();
     (runningFixtures.display.querySelector('[data-testid="timer-clear-confirm"]') as HTMLButtonElement).click();
@@ -1092,5 +1102,310 @@ describe("bootDisplay coordinator (#156)", () => {
     expect((demoFixtures.board.querySelector("#timer-view") as HTMLElement).hasAttribute("hidden")).toBe(true);
     expect(demoCalls).toEqual([]);
     handle4.stop();
+  });
+
+  it("opens timer options from Event Details split dropdown, applies event color across bands/pill/restart, and resets on standalone/clear (#273, #274)", async () => {
+    const fixtures = createDomFixtures({ demo: false });
+    const timers = createManualTimers();
+    const audio = createFakeAudioContext();
+    const savedWires: string[] = [];
+
+    mockBox(fixtures.board, () => makeRect(0, 0, 1920, 1000));
+    mockBox(fixtures.dial, () => makeRect(0, 0, 1400, 1000));
+    mockBox(fixtures.panel, () => makeRect(1400, 0, 420, 1000));
+
+    // Active yellow event with 26 seconds remaining (sub-minute edge case for #273).
+    const currentTime = new Date(2026, 11, 28, 9, 59, 34, 0);
+    const activeEvent: ClockEventInput = {
+      id: "evt-yellow",
+      title: "🟡 Tidy Up",
+      startDate: new Date(2026, 11, 28, 9, 45, 0, 0).toISOString(),
+      endDate: new Date(2026, 11, 28, 10, 0, 0, 0).toISOString(),
+      isAllDay: false,
+      fallbackColor: "#3b82f6",
+    };
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>(name: string, ...args: unknown[]): Promise<T> => {
+        if (name === "getEvents") return [activeEvent] as unknown as T;
+        if (name === "savePreferences") savedWires.push(String(args[0]));
+        return String(args[0] ?? "") as unknown as T;
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => audio.context,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Open Event Details card and click dropdown toggle.
+    const cardTarget = fixtures.panel.querySelector('[data-testid="agenda-card-group-evt-yellow"]') as Element;
+    cardTarget.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    const optionsBtn = fixtures.display.querySelector(
+      '[data-testid="event-details-timer-options"]'
+    ) as HTMLButtonElement;
+    optionsBtn.click();
+
+    const popover = fixtures.display.querySelector('[data-testid="timer-setup-popover"]') as HTMLElement;
+    expect(popover).not.toBeNull();
+    expect(popover.dataset["popoverContext"]).toBe("event-details");
+    expect(optionsBtn.getAttribute("aria-expanded")).toBe("true");
+    // Sub-minute remaining duration (26s) is preserved verbatim, not bumped to 01:00.
+    expect(
+      popover.querySelector('[data-testid="timer-popover-duration"]')?.textContent
+    ).toBe("00:26");
+
+    // Pressing Escape closes ONLY the popover, leaving Event Details open.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(fixtures.display.querySelector('[data-testid="timer-setup-popover"]')).toBeNull();
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).not.toBeNull();
+    expect(optionsBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Re-open dropdown, switch to Pie + Fills, click Start -> saves options (NOT timerDurationSeconds),
+    // applies yellow event color to pie and toolbar pill.
+    optionsBtn.click();
+    (fixtures.display.querySelector('[data-testid="timer-style-pie"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-direction-fills"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+
+    expect(fixtures.display.querySelector('[data-testid="timer-setup-popover"]')).toBeNull();
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+    expect(savedWires).toHaveLength(1);
+    expect(savedWires[0]).toContain("timerStyle=pie");
+    expect(savedWires[0]).toContain("timerDirection=fills");
+    expect(savedWires[0]).not.toContain("timerDurationSeconds=");
+
+    const timerView = fixtures.board.querySelector("#timer-view") as HTMLElement;
+    const shell = timerView.querySelector('[data-testid="timer-view-shell"]') as HTMLElement;
+    const timerBtn = fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    expect(shell.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
+    expect(timerBtn.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
+
+    // Restart preserves the source event's color.
+    (timerView.querySelector('[data-testid="timer-btn-restart"]') as HTMLButtonElement).click();
+    expect(shell.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
+    expect(timerBtn.style.getPropertyValue("--timer-accent").toLowerCase()).toBe("#eab308");
+
+    // Clear resets toolbar button accent to neutral idle styling; standalone timer uses default sky blue.
+    (timerView.querySelector('[data-testid="timer-btn-clear"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-clear-confirm"]') as HTMLButtonElement).click();
+    expect(timerBtn.style.getPropertyValue("--timer-accent")).toBe("");
+
+    timerBtn.click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    const standaloneShell = timerView.querySelector('[data-testid="timer-view-shell"]') as HTMLElement;
+    expect(standaloneShell.style.getPropertyValue("--timer-accent")).toBe("#38bdf8");
+    expect(timerBtn.style.getPropertyValue("--timer-accent")).toBe("");
+  });
+
+  it("animates a visible running timer smoothly via requestAnimationFrame and pauses on reduced-motion, pause, view-switch, or stop (#272)", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    const audio = createFakeAudioContext();
+
+    let currentTime = new Date(2026, 11, 28, 3, 0, 0, 0);
+    let nextRafId = 1;
+    const rafQueue = new Map<number, (ts: number) => void>();
+    let cancelledIds: number[] = [];
+
+    const handle = bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(_name: string, wire?: unknown): Promise<T> =>
+        String(wire ?? "") as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      requestAnimationFrame: (fn) => {
+        const id = nextRafId++;
+        rafQueue.set(id, fn);
+        return id;
+      },
+      cancelAnimationFrame: (id) => {
+        cancelledIds.push(id);
+        rafQueue.delete(id);
+      },
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => false,
+      getAudioContext: () => audio.context,
+    });
+
+    // No rAF scheduled while no timer is running.
+    expect(rafQueue.size).toBe(0);
+
+    // Start a 1-minute timer -> schedules one rAF loop.
+    (fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-preset-minutes="1"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(1);
+
+    // Advance 500ms (sub-second!) and fire one rAF frame -> SVG arc advances smoothly before 1s tick.
+    currentTime = new Date(currentTime.getTime() + 500);
+    const [[firstId, firstCb]] = [...rafQueue.entries()];
+    rafQueue.delete(firstId);
+    firstCb(500);
+    const fillPath = fixtures.board
+      .querySelector('#timer-view [data-testid="timer-band-fill-0"]')
+      ?.getAttribute("d") ?? "";
+    expect(fillPath).toContain("A 240 240");
+    expect(rafQueue.size).toBe(1);
+
+    // Switching to clock view cancels rAF immediately; switching back resumes it.
+    (fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(0);
+    expect(cancelledIds.length).toBeGreaterThan(0);
+
+    (fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(1);
+
+    // Pausing cancels rAF; resuming re-arms it.
+    (fixtures.board.querySelector('[data-testid="timer-btn-pause"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(0);
+    (fixtures.board.querySelector('[data-testid="timer-btn-resume"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(1);
+
+    // stop() cancels rAF cleanly.
+    handle.stop();
+    expect(rafQueue.size).toBe(0);
+  });
+
+  it("repeats expiry chime until dismissed, restarted, or stopped, turns toolbar button into Dismiss, and stays silent when muted (#271)", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    const audio = createFakeAudioContext();
+    let currentTime = new Date(2026, 11, 28, 3, 0, 0, 0);
+
+    const handle = bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(_name: string, wire?: unknown): Promise<T> =>
+        String(wire ?? "") as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => audio.context,
+    });
+
+    const timerBtn = fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    const timerView = fixtures.board.querySelector("#timer-view") as HTMLElement;
+
+    // Start 1-minute unmuted timer and let it expire.
+    timerBtn.click();
+    (fixtures.display.querySelector('[data-preset-minutes="1"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+
+    currentTime = new Date(currentTime.getTime() + 61_000);
+    timers.fireInterval(TICK_INTERVAL_MS);
+
+    // Chime played immediately (2 oscillators) and scheduled one repeat interval; toolbar shows Dismiss.
+    expect(audio.oscillatorsCreated).toBe(2);
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(1);
+    expect(timerBtn.textContent).toBe("Dismiss");
+    expect(timerBtn.hasAttribute("aria-pressed")).toBe(false);
+    expect(timerBtn.getAttribute("aria-label")).toBe("Dismiss expired timer");
+
+    // Firing the repeat interval plays the two-note chime again.
+    timers.fireInterval(EXPIRY_CHIME_REPEAT_MS);
+    expect(audio.oscillatorsCreated).toBe(4);
+
+    // Clicking toolbar Dismiss stops repeat chime, clears timer, and returns to clock view.
+    timerBtn.click();
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(0);
+    expect(timerView.hasAttribute("hidden")).toBe(true);
+    expect(fixtures.dial.hasAttribute("hidden")).toBe(false);
+    expect(timerBtn.textContent).toBe("⏱ Timer");
+
+    // Expire again, then click Restart -> repeat interval is cancelled immediately.
+    timerBtn.click();
+    (fixtures.display.querySelector('[data-preset-minutes="1"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    currentTime = new Date(currentTime.getTime() + 61_000);
+    timers.fireInterval(TICK_INTERVAL_MS);
+    expect(audio.oscillatorsCreated).toBe(6);
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(1);
+
+    (timerView.querySelector('[data-testid="timer-btn-restart"]') as HTMLButtonElement).click();
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(0);
+    expect(timerBtn.textContent).toContain("⏱");
+
+    // Expire again, then call stop() -> no leaked repeat interval.
+    currentTime = new Date(currentTime.getTime() + 61_000);
+    timers.fireInterval(TICK_INTERVAL_MS);
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(1);
+    handle.stop();
+    expect(
+      timers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS && !i.cleared)
+    ).toHaveLength(0);
+
+    // Muted expired timer schedules zero repeat intervals and creates zero audio nodes.
+    const mutedFixtures = createDomFixtures({ demo: true, wire: "timerMuted=1" });
+    const mutedTimers = createManualTimers();
+    const mutedAudio = createFakeAudioContext();
+    let mutedTime = new Date(2026, 11, 28, 3, 0, 0, 0);
+
+    bootWithCleanup(activeHandles, {
+      mounts: mutedFixtures,
+      now: () => new Date(mutedTime.getTime()),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(_name: string, wire?: unknown): Promise<T> =>
+        String(wire ?? "") as unknown as T,
+      setInterval: mutedTimers.setInterval,
+      clearInterval: mutedTimers.clearInterval,
+      setTimeout: mutedTimers.setTimeout,
+      clearTimeout: mutedTimers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => mutedAudio.context,
+    });
+
+    const mutedBtn = mutedFixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    mutedBtn.click();
+    (mutedFixtures.display.querySelector('[data-preset-minutes="1"]') as HTMLButtonElement).click();
+    (mutedFixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    mutedTime = new Date(mutedTime.getTime() + 61_000);
+    mutedTimers.fireInterval(TICK_INTERVAL_MS);
+
+    expect(mutedAudio.oscillatorsCreated).toBe(0);
+    expect(
+      mutedTimers.intervals.filter((i) => i.ms === EXPIRY_CHIME_REPEAT_MS)
+    ).toHaveLength(0);
+    expect(mutedBtn.textContent).toBe("Dismiss");
   });
 });

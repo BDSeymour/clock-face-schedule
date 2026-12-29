@@ -11,15 +11,17 @@ import {
   type TimerStyle,
   TIMER_INNER_RADIUS,
   TIMER_OUTER_RADIUS,
+  adjustForContrast,
   describeArc,
   effectiveTimerShowDigital,
+  formatTimerBandScaleCaption,
   formatTimerReadout,
   planTimerBands,
   planTimerPie,
   polarToCartesian,
+  readableTextColor,
   remainingSeconds,
   roundCoord,
-  timerBandStepSeconds,
 } from "../../shared/clock";
 import { svg } from "../svg";
 import { DIAL_VIEWBOX_SIZE } from "./analog-clock";
@@ -43,6 +45,38 @@ const WIDE_BADGE_RX = 43;
 const TIMER_BLUE = "#38bdf8";
 /** Lighter calm sky accent for expired subtitle / secondary highlights: 10.65:1 on --card. */
 const TIMER_BLUE_LIGHT = "#7dd3fc";
+/** `--card` ground (`static/Styles.html`) that timer accents must clear >= 4.5:1 against (#274). */
+const TIMER_CARD_GROUND = "#16181d";
+const TIMER_ACCENT_MIN_CONTRAST = 4.5;
+const TIMER_ACCENT_LIGHT_MIN_CONTRAST = 7.0;
+const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
+
+export interface ResolvedTimerAccent {
+  readonly accent: string;
+  readonly light: string;
+  readonly foreground: string;
+}
+
+/**
+ * Derive contrast-safe timer colors from an optional event hex color (#274, ADR 0014).
+ *
+ * Flooring against `--card` (`#16181d`) at `4.5:1` simultaneously guarantees `>= 4.5:1` against
+ * `--page` (`#0c0e12`, darker) for bands, pie fills, expired ring, and outlined toolbar pills,
+ * while `readableTextColor` guarantees `>= 4.5:1` for text painted on filled buttons.
+ */
+export function resolveTimerAccent(accentColor?: string): ResolvedTimerAccent {
+  if (!accentColor || !HEX_COLOR_PATTERN.test(accentColor)) {
+    return {
+      accent: TIMER_BLUE,
+      light: TIMER_BLUE_LIGHT,
+      foreground: "#0c0e12",
+    };
+  }
+  const accent = adjustForContrast(accentColor, TIMER_CARD_GROUND, TIMER_ACCENT_MIN_CONTRAST);
+  const light = adjustForContrast(accent, TIMER_CARD_GROUND, TIMER_ACCENT_LIGHT_MIN_CONTRAST);
+  const foreground = readableTextColor(accent);
+  return { accent, light, foreground };
+}
 
 const FULL_FRACTION_THRESHOLD = 1 - 1e-4;
 const EMPTY_FRACTION_THRESHOLD = 1e-4;
@@ -57,6 +91,8 @@ export interface TimerFaceSnapshot {
   style: TimerStyle;
   direction: TimerDirection;
   showDigital: boolean;
+  /** Optional raw event color hex (#274); omitted for standalone timers (uses default sky blue). */
+  accentColor?: string;
 }
 
 export interface TimerFaceParams extends TimerFaceSnapshot {
@@ -121,11 +157,25 @@ function describePieSector(
   ].join(" ");
 }
 
+/**
+ * Span `[startAngle, endAngle]` for a filled slice of `sweepDegrees`.
+ *
+ * - `'fills'`: grows clockwise from 12 o'clock (`[0, sweepDegrees]`).
+ * - `'empties'`: drains clockwise from 12 o'clock (`[360 - sweepDegrees, 360]`, #270).
+ */
+function directionalSpan(
+  sweepDegrees: number,
+  direction: TimerDirection
+): [number, number] {
+  return direction === "empties" ? [360 - sweepDegrees, 360] : [0, sweepDegrees];
+}
+
 function renderBandsFace(
   layer: SVGGElement,
   durationSeconds: number,
   remainingSecs: number,
-  direction: TimerDirection
+  direction: TimerDirection,
+  accent: string
 ): void {
   const bands = planTimerBands(durationSeconds, remainingSecs, direction, {
     innerRadius: TIMER_INNER_RADIUS,
@@ -151,12 +201,13 @@ function renderBandsFace(
         svg("path", {
           "data-testid": `timer-band-fill-${band.index}`,
           d: describeAnnulusRing(CENTER, CENTER, band.outerRadius, band.innerRadius),
-          fill: TIMER_BLUE,
+          fill: accent,
           "fill-rule": "evenodd",
           stroke: "none",
         })
       );
     } else if (band.fillFraction > EMPTY_FRACTION_THRESHOLD) {
+      const [startAngle, endAngle] = directionalSpan(band.fillFraction * 360, direction);
       layer.append(
         svg("path", {
           "data-testid": `timer-band-fill-${band.index}`,
@@ -165,10 +216,10 @@ function renderBandsFace(
             CENTER,
             band.outerRadius,
             band.innerRadius,
-            0,
-            band.fillFraction * 360
+            startAngle,
+            endAngle
           ),
-          fill: TIMER_BLUE,
+          fill: accent,
           stroke: "none",
         })
       );
@@ -197,7 +248,8 @@ function renderPieFace(
   layer: SVGGElement,
   durationSeconds: number,
   remainingSecs: number,
-  direction: TimerDirection
+  direction: TimerDirection,
+  accent: string
 ): void {
   layer.append(
     svg("circle", {
@@ -219,26 +271,34 @@ function renderPieFace(
         cx: CENTER,
         cy: CENTER,
         r: TIMER_OUTER_RADIUS,
-        fill: TIMER_BLUE,
+        fill: accent,
       })
     );
   } else if (pie.sweepDegrees > EMPTY_PIE_DEGREES) {
+    const [startAngle, endAngle] = directionalSpan(pie.sweepDegrees, direction);
     layer.append(
       svg("path", {
         "data-testid": "timer-pie-sector",
-        d: describePieSector(CENTER, CENTER, TIMER_OUTER_RADIUS, 0, pie.sweepDegrees),
-        fill: TIMER_BLUE,
+        d: describePieSector(CENTER, CENTER, TIMER_OUTER_RADIUS, startAngle, endAngle),
+        fill: accent,
       })
     );
   }
 
-  for (let i = 0; i < 60; i += 1) {
-    const angle = i * 6;
-    const isQuarter = i % 15 === 0;
-    const isFiveMin = i % 5 === 0;
+  // Option P2 (#272): 1-second ticks for sub-minute timers (<= 60s), 12 clean clock-face ticks
+  // (quarters emphasized) for longer durations.
+  const isSubMinute = Number.isFinite(durationSeconds) && durationSeconds > 0 && durationSeconds <= 60;
+  const tickCount = isSubMinute ? Math.max(1, Math.round(durationSeconds)) : 12;
+
+  for (let i = 0; i < tickCount; i += 1) {
+    const angle = (i / tickCount) * 360;
+    const isQuarter = isSubMinute
+      ? i === 0 || (tickCount % 4 === 0 && i % (tickCount / 4) === 0)
+      : i % 3 === 0;
+    const isMajor = isSubMinute ? i % 5 === 0 : true;
     const outerRadius = isQuarter
       ? OUTER_TICK_OUTER
-      : isFiveMin
+      : isMajor
         ? PIE_FIVE_MIN_TICK_OUTER
         : PIE_MINUTE_TICK_OUTER;
 
@@ -246,17 +306,17 @@ function renderPieFace(
     const outer = polarToCartesian(CENTER, CENTER, outerRadius, angle);
     layer.append(
       svg("line", {
-        ...(isQuarter ? { "data-testid": `timer-outer-tick-${angle}` } : {}),
+        "data-testid": isQuarter ? `timer-outer-tick-${angle}` : `timer-pie-tick-${i}`,
         x1: inner.x,
         y1: inner.y,
         x2: outer.x,
         y2: outer.y,
         stroke: isQuarter
           ? "var(--card-foreground)"
-          : isFiveMin
+          : isMajor
             ? "var(--muted-foreground)"
             : "var(--border)",
-        "stroke-width": isQuarter ? "2.5" : isFiveMin ? "1.75" : "1",
+        "stroke-width": isQuarter ? "2.5" : isMajor ? "1.75" : "1",
         "stroke-linecap": "round",
       })
     );
@@ -282,7 +342,7 @@ function timerSvgAriaLabel(
   return `Timer: ${readoutText} remaining`;
 }
 
-function createSubtitleText(testId: string, label: string, y: number): SVGElement {
+function createSubtitleText(testId: string, label: string, y: number, fill: string): SVGElement {
   return svg(
     "text",
     {
@@ -291,7 +351,7 @@ function createSubtitleText(testId: string, label: string, y: number): SVGElemen
       y,
       "text-anchor": "middle",
       "dominant-baseline": "central",
-      fill: TIMER_BLUE_LIGHT,
+      fill,
       "font-family": FONT_STACK,
       "font-size": "11",
       "font-weight": "700",
@@ -324,6 +384,7 @@ export function timerFace({
   style,
   direction,
   showDigital,
+  accentColor,
   onPause,
   onResume,
   onRestart,
@@ -421,6 +482,11 @@ export function timerFace({
     const isPaused = mode === "paused";
     const remaining = isExpired ? 0 : remainingSeconds(snapshot.state, snapshot.now);
     const readoutText = formatTimerReadout(remaining);
+    const resolvedAccent = resolveTimerAccent(snapshot.accentColor);
+
+    element.style.setProperty("--timer-accent", resolvedAccent.accent);
+    element.style.setProperty("--timer-accent-light", resolvedAccent.light);
+    element.style.setProperty("--timer-accent-fg", resolvedAccent.foreground);
 
     svgEl.setAttribute("aria-label", timerSvgAriaLabel(mode, readoutText));
     element.dataset["timerStyle"] = snapshot.style;
@@ -430,9 +496,21 @@ export function timerFace({
     overlayLayer.textContent = "";
 
     if (snapshot.style === "pie") {
-      renderPieFace(faceLayer, snapshot.state.durationSeconds, remaining, snapshot.direction);
+      renderPieFace(
+        faceLayer,
+        snapshot.state.durationSeconds,
+        remaining,
+        snapshot.direction,
+        resolvedAccent.accent
+      );
     } else {
-      renderBandsFace(faceLayer, snapshot.state.durationSeconds, remaining, snapshot.direction);
+      renderBandsFace(
+        faceLayer,
+        snapshot.state.durationSeconds,
+        remaining,
+        snapshot.direction,
+        resolvedAccent.accent
+      );
     }
 
     if (isExpired) {
@@ -444,7 +522,7 @@ export function timerFace({
           cy: CENTER,
           r: EXPIRED_RING_RADIUS,
           fill: "none",
-          stroke: TIMER_BLUE,
+          stroke: resolvedAccent.accent,
           "stroke-width": "6",
         })
       );
@@ -457,7 +535,7 @@ export function timerFace({
 
     if (showBadge) {
       const isWide = showReadout && readoutText.length >= 7;
-      const badgeStroke = isExpired ? TIMER_BLUE : "var(--border)";
+      const badgeStroke = isExpired ? resolvedAccent.accent : "var(--border)";
       const badgeStrokeWidth = isExpired ? "2" : "1.5";
 
       if (isWide) {
@@ -511,26 +589,31 @@ export function timerFace({
 
       if (isPaused) {
         overlayLayer.append(
-          createSubtitleText("timer-face-status", "PAUSED", showReadout ? CENTER + 16 : CENTER)
+          createSubtitleText(
+            "timer-face-status",
+            "PAUSED",
+            showReadout ? CENTER + 16 : CENTER,
+            resolvedAccent.light
+          )
         );
       } else if (isExpired) {
-        overlayLayer.append(createSubtitleText("timer-face-expired", "TIME'S UP", CENTER + 16));
+        overlayLayer.append(
+          createSubtitleText("timer-face-expired", "TIME'S UP", CENTER + 16, resolvedAccent.light)
+        );
       }
     }
 
-    const stepSeconds = timerBandStepSeconds(snapshot.state.durationSeconds);
-    if (snapshot.style === "bands" && stepSeconds > 60) {
-      bandScaleCaption.textContent = `${Math.round(stepSeconds / 60)} min / band`;
-      bandScaleCaption.toggleAttribute("hidden", false);
-    } else {
-      bandScaleCaption.textContent = "";
-      bandScaleCaption.toggleAttribute("hidden", true);
-    }
+    const caption =
+      snapshot.style === "bands"
+        ? formatTimerBandScaleCaption(snapshot.state.durationSeconds)
+        : "";
+    bandScaleCaption.textContent = caption;
+    bandScaleCaption.toggleAttribute("hidden", caption === "");
 
     renderControls(mode);
   }
 
-  update({ state, now, style, direction, showDigital });
+  update({ state, now, style, direction, showDigital, accentColor });
 
   return {
     element,

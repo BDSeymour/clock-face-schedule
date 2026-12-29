@@ -193,6 +193,7 @@ export interface TimerBand {
   readonly index: number;
   readonly innerRadius: number;
   readonly outerRadius: number;
+  readonly capacitySeconds: number;
   readonly fillFraction: number;
   readonly state: TimerBandState;
 }
@@ -257,19 +258,85 @@ export function timerBandStepSeconds(durationSeconds: number): number {
   return Math.ceil(durationSeconds / (BAND_CAP * MINUTE_SECONDS)) * MINUTE_SECONDS;
 }
 
+const REMAINDER_ABSORB_RATIO = 0.25;
+const CAP_EPSILON = 1e-9;
+
 /**
- * Plan equal-area concentric rings from innermost (`index = 0`) to outermost (`bandCount - 1`).
+ * Duration capacity (in seconds) of each concentric band from innermost (`0`) to outermost (`N - 1`).
  *
- * Radii divide the annulus area `(rOuter^2 - rInner^2)` equally across bands so visual area tracks
- * time linearly rather than exaggerating outer bands. When `gap > 0`, interior boundaries are
- * inset symmetrically (capped below each band's thickness) while preserving ordering.
+ * Implements Decision #1 (#272) Option C (Round Inner Bands + Guarded Proportional Remainder):
+ * - `<= 60s`: one full-face band with capacity `durationSeconds` so sub-minute timers sweep 0° ↔ 360°.
+ * - `> 60s`: full inner bands keep `timerBandStepSeconds(durationSeconds)` (`60s` / `300s` / `600s`).
+ *   A trailing remainder `< 25%` of the step is absorbed into the outermost full band so small
+ *   remainders (e.g. `1m 01s`, `5m 02s`, `10m 05s`) never collapse into sub-pixel sliver rings;
+ *   larger remainders become a proportional-area outermost band sweeping 0° ↔ 360°.
+ */
+export function timerBandCapacities(durationSeconds: number): number[] {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    return [MINUTE_SECONDS];
+  }
+  if (durationSeconds <= MINUTE_SECONDS) {
+    return [durationSeconds];
+  }
+  const step = timerBandStepSeconds(durationSeconds);
+  const full = Math.floor(durationSeconds / step);
+  const remainder = durationSeconds - full * step;
+  if (remainder <= CAP_EPSILON) {
+    return Array.from({ length: full }, () => step);
+  }
+  if (full >= 1 && remainder < step * REMAINDER_ABSORB_RATIO) {
+    const capacities = Array.from({ length: full }, () => step);
+    capacities[capacities.length - 1] += remainder;
+    return capacities;
+  }
+  return [...Array.from({ length: full }, () => step), remainder];
+}
+
+function formatBandCapacity(seconds: number): string {
+  const rounded = Math.round(seconds);
+  if (rounded < MINUTE_SECONDS) {
+    return `${rounded} sec`;
+  }
+  if (rounded % MINUTE_SECONDS === 0) {
+    return `${rounded / MINUTE_SECONDS} min`;
+  }
+  const mins = Math.floor(rounded / MINUTE_SECONDS);
+  const secs = rounded % MINUTE_SECONDS;
+  return `${mins}m ${secs}s`;
+}
+
+function isOneMinute(seconds: number): boolean {
+  return Math.abs(seconds - MINUTE_SECONDS) <= CAP_EPSILON;
+}
+
+/**
+ * Human-readable caption describing the band scale when non-default (anything other than uniform
+ * `1 min / band`), or `""` when every band is an exact 60-second minute.
+ */
+export function formatTimerBandScaleCaption(durationSeconds: number): string {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return '';
+  const capacities = timerBandCapacities(durationSeconds);
+  const first = capacities[0]!;
+  const last = capacities[capacities.length - 1]!;
+
+  if (capacities.length === 1) {
+    return isOneMinute(first) ? '' : formatBandCapacity(first);
+  }
+  if (Math.abs(first - last) <= CAP_EPSILON) {
+    return isOneMinute(first) ? '' : `${formatBandCapacity(first)} / band`;
+  }
+  return `${formatBandCapacity(first)} inner bands · outer ${formatBandCapacity(last)}`;
+}
+
+/**
+ * Plan proportional-area concentric rings from innermost (`index = 0`) to outermost (`N - 1`).
+ *
+ * Each band's annulus area is proportional to `capacitySeconds / durationSeconds` so colored area
+ * tracks time linearly across every duration, and every band sweeps a full `0° ↔ 360°`.
  *
  * Progress conventions:
- * - `'empties'`: inner bands stay `1` (`'full'`), the outermost non-empty band drains `1 -> 0`
- *   (`'active'`), and spent outer bands are `0` (`'empty'`). Odd remainder seconds sit in the
- *   outermost band and drain first so the final band is a full unit.
- * - `'fills'`: innermost bands fill `0 -> 1` first (`'active'` -> `'full'`) while outer bands stay
- *   `0` (`'empty'`), progressing monotonically outward from `t = 0` to `t = durationSeconds`.
+ * - `'empties'`: starts with every band `'full'` (`1`) and drains outside-in (`1 -> 0`).
+ * - `'fills'`: starts with every band `'empty'` (`0`) and fills inside-out (`0 -> 1`).
  */
 export function planTimerBands(
   durationSeconds: number,
@@ -278,8 +345,8 @@ export function planTimerBands(
   options?: PlanTimerBandsOptions
 ): TimerBand[] {
   const safeDuration = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0;
-  const bandSeconds = timerBandStepSeconds(safeDuration);
-  const bandCount = Math.max(1, Math.ceil(safeDuration / bandSeconds));
+  const capacities = timerBandCapacities(safeDuration);
+  const bandCount = capacities.length;
 
   const rInner = Math.max(0, finiteOr(options?.innerRadius, TIMER_INNER_RADIUS));
   const rOuter = Math.max(rInner, finiteOr(options?.outerRadius, TIMER_OUTER_RADIUS));
@@ -292,9 +359,15 @@ export function planTimerBands(
   const clampedElapsed = safeDuration - clampedRemaining;
 
   const bands: TimerBand[] = [];
+  let cumulativeAreaFraction = 0;
+  let cumulativeCapacity = 0;
+
   for (let k = 0; k < bandCount; k += 1) {
-    const rawR0 = Math.sqrt(rInnerSq + (k / bandCount) * areaSpan);
-    const rawR1 = Math.sqrt(rInnerSq + ((k + 1) / bandCount) * areaSpan);
+    const capacity = capacities[k]!;
+    const areaFraction = safeDuration > 0 ? capacity / safeDuration : 1 / bandCount;
+    const rawR0 = Math.sqrt(rInnerSq + cumulativeAreaFraction * areaSpan);
+    cumulativeAreaFraction = Math.min(1, cumulativeAreaFraction + areaFraction);
+    const rawR1 = Math.sqrt(rInnerSq + cumulativeAreaFraction * areaSpan);
     const rawWidth = rawR1 - rawR0;
     const halfGap = Math.min(requestedGap / 2, rawWidth * 0.4);
 
@@ -303,9 +376,11 @@ export function planTimerBands(
 
     const bandProgressSeconds =
       direction === 'empties'
-        ? clamp(clampedRemaining - k * bandSeconds, 0, bandSeconds)
-        : clamp(clampedElapsed - k * bandSeconds, 0, bandSeconds);
-    const fillFraction = safeDuration > 0 ? clamp01(bandProgressSeconds / bandSeconds) : 0;
+        ? clamp(clampedRemaining - cumulativeCapacity, 0, capacity)
+        : clamp(clampedElapsed - cumulativeCapacity, 0, capacity);
+    cumulativeCapacity += capacity;
+
+    const fillFraction = safeDuration > 0 && capacity > 0 ? clamp01(bandProgressSeconds / capacity) : 0;
     const state: TimerBandState =
       fillFraction <= 0 ? 'empty' : fillFraction >= 1 ? 'full' : 'active';
 
@@ -313,6 +388,7 @@ export function planTimerBands(
       index: k,
       innerRadius,
       outerRadius,
+      capacitySeconds: capacity,
       fillFraction,
       state
     });

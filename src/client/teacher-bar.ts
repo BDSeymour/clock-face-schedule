@@ -49,6 +49,9 @@ export type TeacherBarTimerState =
       view: TeacherBarTimerView;
       expired?: boolean;
       paused?: boolean;
+      accentColor?: string;
+      accentLight?: string;
+      accentForeground?: string;
     };
 
 export interface TeacherBarParams {
@@ -144,9 +147,7 @@ function activeTimerAriaLabel(
   state: Extract<TeacherBarTimerState, { active: true }>
 ): string {
   if (state.expired) {
-    return state.view === "timer"
-      ? "Timer finished — return to clock schedule"
-      : "Timer finished — show timer view";
+    return "Dismiss expired timer";
   }
   const suffix = state.paused
     ? `${state.remainingText} remaining, paused`
@@ -208,10 +209,42 @@ export function teacherBar({
       timerButton.removeAttribute("aria-label");
       timerButton.setAttribute("aria-haspopup", "dialog");
       timerButton.setAttribute("aria-expanded", String(popoverOpen));
+      timerButton.style.removeProperty("--timer-accent");
+      timerButton.style.removeProperty("--timer-accent-light");
+      timerButton.style.removeProperty("--timer-accent-fg");
       return;
     }
 
-    const visualState = state.expired ? "expired" : state.paused ? "paused" : "running";
+    if (state.accentColor) {
+      timerButton.style.setProperty("--timer-accent", state.accentColor);
+      if (state.accentLight) {
+        timerButton.style.setProperty("--timer-accent-light", state.accentLight);
+      } else {
+        timerButton.style.removeProperty("--timer-accent-light");
+      }
+      if (state.accentForeground) {
+        timerButton.style.setProperty("--timer-accent-fg", state.accentForeground);
+      } else {
+        timerButton.style.removeProperty("--timer-accent-fg");
+      }
+    } else {
+      timerButton.style.removeProperty("--timer-accent");
+      timerButton.style.removeProperty("--timer-accent-light");
+      timerButton.style.removeProperty("--timer-accent-fg");
+    }
+
+    if (state.expired) {
+      timerButton.textContent = "Dismiss";
+      timerButton.dataset["timerState"] = "expired";
+      timerButton.dataset["timerView"] = state.view;
+      timerButton.removeAttribute("aria-pressed");
+      timerButton.setAttribute("aria-label", activeTimerAriaLabel(state));
+      timerButton.removeAttribute("aria-haspopup");
+      timerButton.removeAttribute("aria-expanded");
+      return;
+    }
+
+    const visualState = state.paused ? "paused" : "running";
     timerButton.textContent = `⏱ ${state.remainingText}`;
     timerButton.dataset["timerState"] = visualState;
     timerButton.dataset["timerView"] = state.view;

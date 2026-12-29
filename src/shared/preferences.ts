@@ -149,11 +149,10 @@ export const PREFERENCES = {
    * The last duration a teacher set, so #47's field opens pre-populated — the one interaction in
    * this app performed under time pressure.
    *
-   * The range is the invented number here: a floor of one minute because the timer's encoding is
-   * one band per minute, and a ceiling of twelve hours because that is the dial's own period. The
-   * class-timer brainstorm's presets (1/2/5/10/20 minutes) all sit inside it.
+   * Floor of 1 second (#272) so sub-minute timers (including event-launched remainders under 60s)
+   * persist cleanly alongside the twelve-hour dial ceiling. Presets stay 1/2/5/10/20 minutes.
    */
-  timerDurationSeconds: wholeNumber(5 * MINUTE_SECONDS, MINUTE_SECONDS, TWELVE_HOURS_SECONDS),
+  timerDurationSeconds: wholeNumber(5 * MINUTE_SECONDS, 1, TWELVE_HOURS_SECONDS),
 
   /**
    * Whether any surface states how long an event is (#178).
