@@ -199,6 +199,27 @@ describe("the deploy workflow's safety rails", () => {
   });
 
   /**
+   * Apps Script's `projects.deployments.list` is eventually consistent after `clasp redeploy` —
+   * 4 of 8 runs on `main`/`v11.0.0` read the prior version ~2 s after a successful redeploy. The
+   * confirm step must retry stale version mismatches with backoff while failing immediately if the
+   * deployment ID itself is absent or if the version still disagrees after all attempts.
+   */
+  it("retries stale version reads in Confirm the slot moved while failing fast on missing slots", () => {
+    const confirmStart = executable.indexOf("- name: Confirm the slot moved");
+    const confirmEnd = executable.indexOf("- name: Remove credentials from the workspace");
+    expect(confirmStart).toBeGreaterThan(-1);
+    expect(confirmEnd).toBeGreaterThan(confirmStart);
+
+    const confirm = executable.slice(confirmStart, confirmEnd);
+    expect(confirm).toMatch(/for attempt in 1 2 3 4 5;/);
+    expect(confirm).toMatch(/process\.exit\(2\)/);
+    expect(confirm).toMatch(/process\.exit\(3\)/);
+    expect(confirm).toMatch(/elif \(\( status != 3 \|\| attempt == 5 \)\); then/);
+    expect(confirm).toMatch(/sleep "\$delay"/);
+    expect(confirm).toMatch(/\(\( confirmed == 1 \)\) \|\| exit 1/);
+  });
+
+  /**
    * The gate is re-run here rather than inherited from ci.yml because a promotion dispatch can name
    * any ref — including a commit whose CI run predates a dependency change. Deploying is the one
    * job that must not take an earlier run's word for it.
