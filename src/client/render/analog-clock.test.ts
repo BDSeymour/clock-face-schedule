@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type ClockEventInput,
   INK_HEIGHT_RATIO,
@@ -30,6 +30,7 @@ import { type AnalogClockParams, analogClock } from "./analog-clock";
 import { MAX_ON_ARC_TITLE_DEPTH } from "./event-arc";
 import { cardStrokeWidth } from "./event-card";
 import { CONNECTOR_OPACITY, connectorColor } from "./floating-label";
+import * as floatingLabelModule from "./floating-label";
 
 const SIZE = 600;
 const CX = SIZE / 2;
@@ -2469,6 +2470,64 @@ describe("analogClock's side placement default (#138)", () => {
           expect(cardsOverlap(rects[i], rects[j])).toBe(false);
         }
       }
+    }
+  });
+});
+
+describe("floatingLabelGeometry deduplication (#224)", () => {
+  it("runs floatingLabelGeometry at most once per (card, duration-state, cardAngle) across sides, ring, pile, and agenda leaders", () => {
+    const spy = vi.spyOn(floatingLabelModule, "floatingLabelGeometry");
+
+    try {
+      const uniqueCallCount = (fn: () => void) => {
+        spy.mockClear();
+        fn();
+        const tuples = spy.mock.calls.map(([params]) => {
+          const hasDuration = params.duration !== undefined ? 1 : 0;
+          return `${params.id}|${hasDuration}|${params.cardAngle ?? "anchor"}`;
+        });
+        expect(tuples.length).toBe(new Set(tuples).size);
+        return tuples.length;
+      };
+
+      // Single isolated card in "sides" mode with duration: pre-pass computes (duration, targetAngle),
+      // cardAngle === targetAngle so grownGeoms reuses it, and floatingLabel reuses the winning geometry.
+      // Total: 2 calls (1 grown/target + 1 title-only/target) instead of 4.
+      expect(
+        uniqueCallCount(() => {
+          build([input("single", 2, 2.5, { title: LONG_TITLE })]);
+        })
+      ).toBe(2);
+
+      // Single isolated card with showDurations: false: pre-pass computes title-only at targetAngle,
+      // reused by baseGeoms and floatingLabel -> 1 call instead of 3.
+      expect(
+        uniqueCallCount(() => {
+          build([input("single-nodur", 2, 2.5, { title: LONG_TITLE })], { showDurations: false });
+        })
+      ).toBe(1);
+
+      // Pile with non-zero vertical nudges and ring fallback.
+      expect(uniqueCallCount(() => build(pile))).toBeGreaterThan(0);
+      expect(uniqueCallCount(() => build(pile, { labelPlacement: "ring" }))).toBe(pile.length * 2);
+
+      // Multi-card fixture with agenda panel leaders (exercises fixed-point loop re-entry).
+      const pinTime = new Date(2026, 7, 15, 4, 15, 0);
+      const anchor = fixtureAnchor({ origin: pinTime, frozen: true, displaced: true }, pinTime, "12h");
+      const events = sampleEvents(anchor);
+      const panel = agendaPanel({ events, time: pinTime });
+      expect(
+        uniqueCallCount(() => {
+          analogClock({
+            events,
+            time: pinTime,
+            labelMargin: 234.5,
+            panelAnchors: () => panel.cardAnchors(),
+          });
+        })
+      ).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
     }
   });
 });

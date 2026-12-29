@@ -62,7 +62,7 @@ export const BAND_BACKGROUND = "#0c0e12";
  * Not pure white, which is why it has to be measured rather than assumed — it is 17.54:1 on the band
  * against `#ffffff`'s 19.32:1, and on a mid-luminance fill that gap is the whole decision.
  */
-const BAND_FOREGROUND = "#f2f4f8";
+export const BAND_FOREGROUND = "#f2f4f8";
 
 /** The other candidate a title copy can take, and the one `readableTextColor` picks for most fills. */
 const BLACK_TEXT = "#000000";

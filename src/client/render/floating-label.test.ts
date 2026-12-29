@@ -783,3 +783,53 @@ describe("floatingLabel's cardAngle", () => {
     expect(movedToThree.rect.width).toBeLessThan(atTwelve.rect.width);
   });
 });
+
+describe("floatingLabel precomputed geometry (#224)", () => {
+  const baseParams = {
+    id: "e1",
+    text: "Parent Teacher Conference",
+    anchorAngle: 45,
+    cardAngle: 90,
+    anchorRadius: ANCHOR_RADIUS,
+    labelRadius: LABEL_RADIUS,
+    color: "#22c55e",
+    cx: CX,
+    cy: CY,
+    clockBox: CLOCK_BOX,
+    faceRadius: FACE_RADIUS,
+    duration: "45 min",
+  };
+
+  it.each([0, 24, -18])(
+    "produces identical SVG output when given precomputed geometry with verticalNudge=%i",
+    (verticalNudge) => {
+      const precomputed = floatingLabelGeometry(baseParams);
+      const originalY = precomputed.rect.y;
+      const nudgedParams = verticalNudge === 0 ? baseParams : { ...baseParams, verticalNudge };
+
+      const expected = floatingLabel(nudgedParams);
+      const actual = floatingLabel(nudgedParams, precomputed);
+
+      expect(actual.outerHTML).toBe(expected.outerHTML);
+      expect(precomputed.rect.y).toBe(originalY);
+    }
+  );
+
+  it("uses the precomputed geometry directly instead of recomputing from params", () => {
+    const precomputed = floatingLabelGeometry(baseParams);
+    const custom = {
+      ...precomputed,
+      rect: { ...precomputed.rect, y: precomputed.rect.y + 10 },
+      lines: ["Precomputed Line"],
+      lineFontSizes: [14],
+    };
+
+    const group = floatingLabel({ ...baseParams, verticalNudge: 5 }, custom);
+
+    expect(lineTexts(group)).toEqual(["Precomputed Line"]);
+    expect(Number(part(group, "rect")?.getAttribute("y"))).toBeCloseTo(
+      roundCoord(custom.rect.y + 5),
+      4
+    );
+  });
+});

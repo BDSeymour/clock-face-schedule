@@ -264,7 +264,14 @@ export function floatingLabelGeometry({
   };
 }
 
-export function floatingLabel(params: FloatingLabelParams): SVGGElement {
+/**
+ * Render a floating label card and its connector. When `precomputed` is supplied, it must be
+ * nudge-free (`verticalNudge: 0`); `params.verticalNudge` is applied by shifting `precomputed.rect.y`.
+ */
+export function floatingLabel(
+  params: FloatingLabelParams,
+  precomputed?: FloatingLabelGeometry
+): SVGGElement {
   const {
     id,
     anchorAngle,
@@ -273,13 +280,22 @@ export function floatingLabel(params: FloatingLabelParams): SVGGElement {
     cx,
     cy,
     fontSize = DEFAULT_FONT_SIZE,
+    verticalNudge = 0,
   } = params;
   const anchor = polarToCartesian(cx, cy, anchorRadius, anchorAngle);
+  const geometry = precomputed
+    ? verticalNudge === 0
+      ? precomputed
+      : {
+          ...precomputed,
+          rect: { ...precomputed.rect, y: precomputed.rect.y + verticalNudge },
+        }
+    : floatingLabelGeometry(params);
   const {
     rect: { x: left, y: top, width, height },
     lines,
     lineFontSizes,
-  } = floatingLabelGeometry(params);
+  } = geometry;
   const centre = { x: left + width / 2, y: top + height / 2 };
   const cardLines: EventCardLine[] = lines.map((line, index) => {
     const lineSize = lineFontSizes[index] ?? fontSize;

@@ -286,10 +286,10 @@ four-deep cluster at `?now=02:00`).
 
 **The picture is not the same, and unpinned it is not even stable.** The angle origin is the period's
 start, so the dial rotates continuously and which titles overflow to a floating label follows angular
-position — the frame is tightest at 3 and 9 o'clock. Measured across pins: five cards at `03:00`,
-four at `04:15`, three at `08:30`, and unpinned the set drifts from one minute to the next as the
-dial turns. **So judge anything about label placement or crowding on a pinned dial, and say which
-pin** — an unpinned screenshot of a card collision is not reproducible, including by you.
+position — the frame is tightest at 3 and 9 o'clock. The floating-card set varies across pins
+(`03:00`, `04:15`, `08:30`), and unpinned it drifts from one minute to the next as the dial turns.
+**So judge anything about label placement or crowding on a pinned dial, and say which pin** — an
+unpinned screenshot of a card collision is not reproducible, including by you.
 
 That constant offset is what puts a drain in the default look: 🟡 Tidy Up and Line Up spans `now`
 whatever the wall clock says, so an unpinned preview draws one draining arc — from the first frame,

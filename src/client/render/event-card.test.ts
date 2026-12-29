@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import styles from "../../../static/Styles.html?raw";
 import {
   DURATION_MIN_FONT_SIZE,
   SUPERSCRIPT_SCALE,
@@ -11,7 +12,28 @@ import {
   roundCoord,
   textWidth,
 } from "../../shared/clock";
-import { ARC_FILL_OPACITY, BAND_BACKGROUND, arcFillColor, arcOutlineColor } from "./event-arc";
+import {
+  ARC_FILL_OPACITY,
+  BAND_BACKGROUND,
+  BAND_FOREGROUND,
+  arcFillColor,
+  arcOutlineColor,
+} from "./event-arc";
+
+function extractRootTokens(css: string): Record<string, string> {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rootBlock = /:root\s*\{([^}]*)\}/.exec(stripped)?.[1] ?? "";
+  const tokens: Record<string, string> = {};
+  for (const declaration of rootBlock.split(";")) {
+    const match = /^\s*(--[a-z0-9-]+)\s*:\s*([^;\s]+)\s*$/i.exec(declaration);
+    if (match) {
+      tokens[match[1].toLowerCase()] = match[2].toLowerCase();
+    }
+  }
+  return tokens;
+}
+
+const ROOT_TOKENS = extractRootTokens(styles);
 import {
   PROGRESS_BAR_FILL,
   PROGRESS_BAR_HEIGHT,
@@ -467,6 +489,7 @@ describe("eventCardNodes", () => {
       expect(rect?.getAttribute("fill")).toBe(BAND_BACKGROUND);
       expect(swatch?.getAttribute("fill")).toBe("#6b7280");
       expect(border?.getAttribute("stroke")).toBe("#6b7280");
+      expect(text?.getAttribute("fill")).toBe(BAND_FOREGROUND);
 
       const painted = compositeOver(
         BAND_BACKGROUND,
@@ -474,6 +497,17 @@ describe("eventCardNodes", () => {
         Number(wash?.getAttribute("fill-opacity"))
       )!;
       expect(contrastRatio(text?.getAttribute("fill") ?? "", painted)!).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+
+  describe("CSS-to-TS colour token parity with Styles.html (#225)", () => {
+    it("matches Styles.html :root tokens for card ground and foreground", () => {
+      expect(ROOT_TOKENS["--page"]).toMatch(/^#[0-9a-f]{6}$/);
+      expect(ROOT_TOKENS["--card"]).toMatch(/^#[0-9a-f]{6}$/);
+      expect(ROOT_TOKENS["--card-foreground"]).toMatch(/^#[0-9a-f]{6}$/);
+      expect(BAND_BACKGROUND).toBe(ROOT_TOKENS["--page"]);
+      expect(BAND_BACKGROUND).not.toBe(ROOT_TOKENS["--card"]);
+      expect(BAND_FOREGROUND).toBe(ROOT_TOKENS["--card-foreground"]);
     });
   });
 });
