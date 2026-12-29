@@ -34,7 +34,7 @@
 import { describe, expect, it } from "vitest";
 
 import TEMPLATE from "../../static/Index.html?raw";
-import CLIENT from "../client/main.ts?raw";
+import CLIENT from "../client/boot-coordinator.ts?raw";
 import SERVER from "./main.ts?raw";
 
 /**
