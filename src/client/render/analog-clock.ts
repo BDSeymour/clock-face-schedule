@@ -8,6 +8,9 @@ import {
   type DialScaleId,
   type Point,
   type ResolvedAgendaSide,
+  ARC_BAND_RATIO,
+  DIAL_VIEWBOX_SIZE,
+  EDGE_MARGIN,
   adrBandClearingCircle,
   angleForTime,
   assignRings,
@@ -47,33 +50,9 @@ import {
 } from "./floating-label";
 import { windowTrack } from "./window-track";
 
-/**
- * The dial's viewBox extent. Exported because the host has to convert its own pixel measurements
- * into these units to hand a `labelMargin` back (#30 item 1), and a second copy of 600 is how the
- * two would drift.
- */
-export const DIAL_VIEWBOX_SIZE = 600;
-
-/**
- * Clearance between the outermost arc and the nominal SVG edge.
- *
- * Exported for the same reason `ARC_BAND_RATIO` is, and for one more caller (#174): the agenda
- * panel's body size *is* a lone arc's title size, so `agenda-panel.test.ts` has to build the ring
- * this dial actually draws to check that. A suite carrying its own copy of the band would stay green
- * while the panel drifted above the arc titles it exists to serve.
- */
-export const EDGE_MARGIN = 8;
-
-/**
- * The radial budget, as fractions of the dial's radius. The face takes whatever is left.
- *
- * The band carries the thing this display exists to show — how much of the period is committed —
- * so it gets a much larger share than the ported design's 16%, which was tuned for a kitchen wall
- * read from a few feet. The face gives up some radius for it and its numerals shrink accordingly,
- * which is the right trade for a dial read across a classroom: the arcs are the content, the face
- * is the reference.
- */
-export const ARC_BAND_RATIO = 0.26;
+// Re-exported from `src/shared/clock/dial-geometry.ts` (#193) so client modules and tests keep
+// importing dial geometry from the renderer without restating the three viewBox constants.
+export { ARC_BAND_RATIO, DIAL_VIEWBOX_SIZE, EDGE_MARGIN };
 const FACE_GAP_RATIO = 0.04;
 
 /**
