@@ -79,10 +79,10 @@ describe("timerSetupPopover", () => {
     expect(muted.checked).toBe(false);
   });
 
-  it("updates MM:SS readout on preset clicks and clamps steppers to [60, 43200]", () => {
+  it("preserves sub-minute initial durations and steps cleanly across [1, 43200] (#272)", () => {
     const onStart = vi.fn();
     const handle = timerSetupPopover({
-      initial: defaultSettings({ durationSeconds: 10 }),
+      initial: defaultSettings({ durationSeconds: 26 }),
       onStart,
       onClose: vi.fn()
     });
@@ -105,20 +105,38 @@ describe("timerSetupPopover", () => {
       '[data-testid="timer-step-plus-1m"]'
     ) as HTMLButtonElement;
 
-    // Initial value below floor is clamped to 01:00.
-    expect(readout.textContent).toBe("01:00");
-    expect(minus1m.getAttribute("aria-disabled")).toBe("true");
+    // Sub-minute initial value (e.g. from Event Details) is preserved verbatim.
+    expect(readout.textContent).toBe("00:26");
+    expect(minus1m.getAttribute("aria-disabled")).toBe("false");
 
-    // Stepping below floor stays at 60s.
+    // -15s stops cleanly on 00:15 before stepping down to the 00:01 floor.
+    minus15s.click();
+    expect(readout.textContent).toBe("00:15");
+    minus15s.click();
+    expect(readout.textContent).toBe("00:01");
+    expect(minus1m.getAttribute("aria-disabled")).toBe("true");
+    expect(minus15s.getAttribute("aria-disabled")).toBe("true");
+
+    // Stepping below floor stays at 1s.
     minus15s.click();
     minus1m.click();
-    expect(readout.textContent).toBe("01:00");
+    expect(readout.textContent).toBe("00:01");
 
-    // Step up by 15s and 1m -> 02:15 (135s).
+    // Step up by 15s and 1m -> 01:16 (76s), then preset 1 min and step down via 15s increments.
     plus15s.click();
     plus1m.click();
-    expect(readout.textContent).toBe("02:15");
+    expect(readout.textContent).toBe("01:16");
     expect(minus1m.getAttribute("aria-disabled")).toBe("false");
+
+    const preset1 = handle.element.querySelector('[data-preset-minutes="1"]') as HTMLButtonElement;
+    preset1.click();
+    expect(readout.textContent).toBe("01:00");
+    minus15s.click();
+    expect(readout.textContent).toBe("00:45");
+    minus15s.click();
+    expect(readout.textContent).toBe("00:30");
+    minus15s.click();
+    expect(readout.textContent).toBe("00:15");
 
     // Preset 20 min sets 20:00.
     const preset20 = handle.element.querySelector('[data-preset-minutes="20"]') as HTMLButtonElement;
@@ -131,6 +149,18 @@ describe("timerSetupPopover", () => {
     expect(onStart).toHaveBeenCalledWith(
       expect.objectContaining({ durationSeconds: 1200 })
     );
+
+    // Zero or invalid initial value clamps to 00:01.
+    const minHandle = timerSetupPopover({
+      initial: defaultSettings({ durationSeconds: 0 }),
+      onStart,
+      onClose: vi.fn()
+    });
+    handles.push(minHandle);
+    document.body.append(minHandle.element);
+    expect(
+      minHandle.element.querySelector('[data-testid="timer-popover-duration"]')?.textContent
+    ).toBe("00:01");
 
     // Ceiling clamp at 12 hours (43200s -> 720:00).
     const maxHandle = timerSetupPopover({
@@ -149,7 +179,7 @@ describe("timerSetupPopover", () => {
     maxPlus1m.click();
     expect(maxReadout.textContent).toBe("720:00");
     expect(maxPlus1m.getAttribute("aria-disabled")).toBe("true");
-    expect(TIMER_MIN_DURATION_SECONDS).toBe(60);
+    expect(TIMER_MIN_DURATION_SECONDS).toBe(1);
     expect(TIMER_MAX_DURATION_SECONDS).toBe(43_200);
   });
 

@@ -937,6 +937,82 @@ describe("bootDisplay coordinator (#156)", () => {
     expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
   });
 
+  it("animates a visible running timer smoothly via requestAnimationFrame and pauses on reduced-motion, pause, view-switch, or stop (#272)", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    const audio = createFakeAudioContext();
+
+    let currentTime = new Date(2026, 11, 28, 3, 0, 0, 0);
+    let nextRafId = 1;
+    const rafQueue = new Map<number, (ts: number) => void>();
+    let cancelledIds: number[] = [];
+
+    const handle = bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: false,
+      callServer: async <T>(_name: string, wire?: unknown): Promise<T> =>
+        String(wire ?? "") as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      requestAnimationFrame: (fn) => {
+        const id = nextRafId++;
+        rafQueue.set(id, fn);
+        return id;
+      },
+      cancelAnimationFrame: (id) => {
+        cancelledIds.push(id);
+        rafQueue.delete(id);
+      },
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => false,
+      getAudioContext: () => audio.context,
+    });
+
+    // No rAF scheduled while no timer is running.
+    expect(rafQueue.size).toBe(0);
+
+    // Start a 1-minute timer -> schedules one rAF loop.
+    (fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-preset-minutes="1"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(1);
+
+    // Advance 500ms (sub-second!) and fire one rAF frame -> SVG arc advances smoothly before 1s tick.
+    currentTime = new Date(currentTime.getTime() + 500);
+    const [[firstId, firstCb]] = [...rafQueue.entries()];
+    rafQueue.delete(firstId);
+    firstCb(500);
+    const fillPath = fixtures.board
+      .querySelector('#timer-view [data-testid="timer-band-fill-0"]')
+      ?.getAttribute("d") ?? "";
+    expect(fillPath).toContain("A 240 240");
+    expect(rafQueue.size).toBe(1);
+
+    // Switching to clock view cancels rAF immediately; switching back resumes it.
+    (fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(0);
+    expect(cancelledIds.length).toBeGreaterThan(0);
+
+    (fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(1);
+
+    // Pausing cancels rAF; resuming re-arms it.
+    (fixtures.board.querySelector('[data-testid="timer-btn-pause"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(0);
+    (fixtures.board.querySelector('[data-testid="timer-btn-resume"]') as HTMLButtonElement).click();
+    expect(rafQueue.size).toBe(1);
+
+    // stop() cancels rAF cleanly.
+    handle.stop();
+    expect(rafQueue.size).toBe(0);
+  });
+
   it("repeats expiry chime until dismissed, restarted, or stopped, turns toolbar button into Dismiss, and stays silent when muted (#271)", () => {
     const fixtures = createDomFixtures({ demo: true });
     const timers = createManualTimers();

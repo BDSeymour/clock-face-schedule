@@ -13,13 +13,13 @@ import {
   TIMER_OUTER_RADIUS,
   describeArc,
   effectiveTimerShowDigital,
+  formatTimerBandScaleCaption,
   formatTimerReadout,
   planTimerBands,
   planTimerPie,
   polarToCartesian,
   remainingSeconds,
   roundCoord,
-  timerBandStepSeconds,
 } from "../../shared/clock";
 import { svg } from "../svg";
 import { DIAL_VIEWBOX_SIZE } from "./analog-clock";
@@ -121,6 +121,19 @@ function describePieSector(
   ].join(" ");
 }
 
+/**
+ * Span `[startAngle, endAngle]` for a filled slice of `sweepDegrees`.
+ *
+ * - `'fills'`: grows clockwise from 12 o'clock (`[0, sweepDegrees]`).
+ * - `'empties'`: drains clockwise from 12 o'clock (`[360 - sweepDegrees, 360]`, #270).
+ */
+function directionalSpan(
+  sweepDegrees: number,
+  direction: TimerDirection
+): [number, number] {
+  return direction === "empties" ? [360 - sweepDegrees, 360] : [0, sweepDegrees];
+}
+
 function renderBandsFace(
   layer: SVGGElement,
   durationSeconds: number,
@@ -157,6 +170,7 @@ function renderBandsFace(
         })
       );
     } else if (band.fillFraction > EMPTY_FRACTION_THRESHOLD) {
+      const [startAngle, endAngle] = directionalSpan(band.fillFraction * 360, direction);
       layer.append(
         svg("path", {
           "data-testid": `timer-band-fill-${band.index}`,
@@ -165,8 +179,8 @@ function renderBandsFace(
             CENTER,
             band.outerRadius,
             band.innerRadius,
-            0,
-            band.fillFraction * 360
+            startAngle,
+            endAngle
           ),
           fill: TIMER_BLUE,
           stroke: "none",
@@ -223,22 +237,30 @@ function renderPieFace(
       })
     );
   } else if (pie.sweepDegrees > EMPTY_PIE_DEGREES) {
+    const [startAngle, endAngle] = directionalSpan(pie.sweepDegrees, direction);
     layer.append(
       svg("path", {
         "data-testid": "timer-pie-sector",
-        d: describePieSector(CENTER, CENTER, TIMER_OUTER_RADIUS, 0, pie.sweepDegrees),
+        d: describePieSector(CENTER, CENTER, TIMER_OUTER_RADIUS, startAngle, endAngle),
         fill: TIMER_BLUE,
       })
     );
   }
 
-  for (let i = 0; i < 60; i += 1) {
-    const angle = i * 6;
-    const isQuarter = i % 15 === 0;
-    const isFiveMin = i % 5 === 0;
+  // Option P2 (#272): 1-second ticks for sub-minute timers (<= 60s), 12 clean clock-face ticks
+  // (quarters emphasized) for longer durations.
+  const isSubMinute = Number.isFinite(durationSeconds) && durationSeconds > 0 && durationSeconds <= 60;
+  const tickCount = isSubMinute ? Math.max(1, Math.round(durationSeconds)) : 12;
+
+  for (let i = 0; i < tickCount; i += 1) {
+    const angle = (i / tickCount) * 360;
+    const isQuarter = isSubMinute
+      ? i === 0 || (tickCount % 4 === 0 && i % (tickCount / 4) === 0)
+      : i % 3 === 0;
+    const isMajor = isSubMinute ? i % 5 === 0 : true;
     const outerRadius = isQuarter
       ? OUTER_TICK_OUTER
-      : isFiveMin
+      : isMajor
         ? PIE_FIVE_MIN_TICK_OUTER
         : PIE_MINUTE_TICK_OUTER;
 
@@ -246,17 +268,17 @@ function renderPieFace(
     const outer = polarToCartesian(CENTER, CENTER, outerRadius, angle);
     layer.append(
       svg("line", {
-        ...(isQuarter ? { "data-testid": `timer-outer-tick-${angle}` } : {}),
+        "data-testid": isQuarter ? `timer-outer-tick-${angle}` : `timer-pie-tick-${i}`,
         x1: inner.x,
         y1: inner.y,
         x2: outer.x,
         y2: outer.y,
         stroke: isQuarter
           ? "var(--card-foreground)"
-          : isFiveMin
+          : isMajor
             ? "var(--muted-foreground)"
             : "var(--border)",
-        "stroke-width": isQuarter ? "2.5" : isFiveMin ? "1.75" : "1",
+        "stroke-width": isQuarter ? "2.5" : isMajor ? "1.75" : "1",
         "stroke-linecap": "round",
       })
     );
@@ -518,14 +540,12 @@ export function timerFace({
       }
     }
 
-    const stepSeconds = timerBandStepSeconds(snapshot.state.durationSeconds);
-    if (snapshot.style === "bands" && stepSeconds > 60) {
-      bandScaleCaption.textContent = `${Math.round(stepSeconds / 60)} min / band`;
-      bandScaleCaption.toggleAttribute("hidden", false);
-    } else {
-      bandScaleCaption.textContent = "";
-      bandScaleCaption.toggleAttribute("hidden", true);
-    }
+    const caption =
+      snapshot.style === "bands"
+        ? formatTimerBandScaleCaption(snapshot.state.durationSeconds)
+        : "";
+    bandScaleCaption.textContent = caption;
+    bandScaleCaption.toggleAttribute("hidden", caption === "");
 
     renderControls(mode);
   }
