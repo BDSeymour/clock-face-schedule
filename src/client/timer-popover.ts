@@ -41,11 +41,11 @@ export interface TimerClearConfirmDialogHandle {
   destroy(): void;
 }
 
-export const TIMER_MIN_DURATION_SECONDS = 60;
+export const TIMER_MIN_DURATION_SECONDS = 1;
 export const TIMER_MAX_DURATION_SECONDS = 43_200;
 export const TIMER_PRESET_MINUTES = [1, 2, 5, 10, 20] as const;
 
-let clearDialogCounter = 0;
+const STEPPER_SUB_MINUTE_STOP_SECONDS = 15;
 
 function clampDurationSeconds(seconds: number): number {
   if (!Number.isFinite(seconds)) return TIMER_MIN_DURATION_SECONDS;
@@ -55,12 +55,29 @@ function clampDurationSeconds(seconds: number): number {
   );
 }
 
+/**
+ * Apply a stepper delta while letting `-15s` land cleanly on `00:15` before stepping down to `1s`
+ * (e.g. `01:00 -> 00:45 -> 00:30 -> 00:15 -> 00:01`, or `00:26 -> 00:15 -> 00:01`).
+ */
+function stepDurationSeconds(currentSeconds: number, delta: number): number {
+  if (
+    delta === -STEPPER_SUB_MINUTE_STOP_SECONDS &&
+    currentSeconds > STEPPER_SUB_MINUTE_STOP_SECONDS &&
+    currentSeconds + delta < STEPPER_SUB_MINUTE_STOP_SECONDS
+  ) {
+    return STEPPER_SUB_MINUTE_STOP_SECONDS;
+  }
+  return clampDurationSeconds(currentSeconds + delta);
+}
+
 function formatDurationMmSs(seconds: number): string {
   const clamped = clampDurationSeconds(seconds);
   const minutes = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
+
+let clearDialogCounter = 0;
 
 function attachEscapeListener(onEscape: () => void): () => void {
   let destroyed = false;
@@ -249,7 +266,7 @@ export function timerSetupPopover({
     btn.setAttribute("aria-label", spec.ariaLabel);
     btn.textContent = spec.label;
     btn.addEventListener("click", () => {
-      setDuration(state.durationSeconds + spec.delta);
+      setDuration(stepDurationSeconds(state.durationSeconds, spec.delta));
     });
     if (spec.delta < 0) {
       decreaseButtons.push(btn);

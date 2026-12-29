@@ -254,7 +254,7 @@ describe("the store", () => {
 
   it.each([
     ["past the top of its range", 43201],
-    ["below the bottom of its range", 30],
+    ["below the bottom of its range", 0],
     ["not a whole number", 90.5]
   ])("ignores a duration %s, in memory as well as on the wire", (_case, duration) => {
     const store = preferenceStore({ wire: "", save, reset });
