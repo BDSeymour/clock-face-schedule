@@ -80,6 +80,7 @@ import {
 
 export const TICK_INTERVAL_MS = 1_000;
 export const POLL_INTERVAL_MS = 5 * 60 * 1_000;
+export const EXPIRY_CHIME_REPEAT_MS = 2_800;
 export const ABANDONED_WRITE_NOTICE_MS = 8_000;
 export const ABANDONED_WRITE_NOTICE =
   "Couldn't save setting — display will keep using it until reload";
@@ -588,6 +589,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   const pendingPreferenceTimers = new Set<number>();
   let tickIntervalId: number | null = null;
   let pollIntervalId: number | null = null;
+  let expiryChimeIntervalId: number | null = null;
 
   function renderStatusLine(): void {
     if (!statusLine) return;
@@ -853,6 +855,30 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
   }
 
+  function stopExpiryChimeRepeat(): void {
+    if (expiryChimeIntervalId !== null) {
+      clearIntervalFn(expiryChimeIntervalId);
+      expiryChimeIntervalId = null;
+    }
+  }
+
+  function isTimerExpired(state: TimerState | null): boolean {
+    return state !== null && state.status === "finished" && state.completionReason === "expired";
+  }
+
+  function startExpiryChimeRepeat(): void {
+    stopExpiryChimeRepeat();
+    if (disposed || activeTimerSettings.muted) return;
+    playTimerCompletionChime(false);
+    expiryChimeIntervalId = setIntervalFn(() => {
+      if (disposed || activeTimerSettings.muted || !isTimerExpired(activeTimer)) {
+        stopExpiryChimeRepeat();
+        return;
+      }
+      playTimerCompletionChime(false);
+    }, EXPIRY_CHIME_REPEAT_MS);
+  }
+
   function updateTimerFace(at: Date): void {
     if (!activeTimer) return;
     const snapshot = {
@@ -881,6 +907,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         },
         onRestart: () => {
           if (!activeTimer) return;
+          stopExpiryChimeRepeat();
           unlockTimerAudio(activeTimerSettings.muted);
           const instant = now();
           activeTimer = restartTimer(activeTimer, instant);
@@ -935,6 +962,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   function startTimerForDuration(durationSeconds: number): void {
+    stopExpiryChimeRepeat();
     const prefs = preferences.get();
     unlockTimerAudio(prefs.timerMuted);
     activeTimerSettings = {
@@ -1048,6 +1076,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   panelHost?.addEventListener("keydown", handleEventTargetKeyDown as EventListener);
 
   function clearActiveTimer(): void {
+    stopExpiryChimeRepeat();
     closeClearConfirmDialog();
     activeTimer = null;
     timerFaceHandle = null;
@@ -1062,6 +1091,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   function startFromPopover(settings: TimerPopoverSettings): void {
+    stopExpiryChimeRepeat();
     unlockTimerAudio(settings.muted);
     preferences.set({
       timerDurationSeconds: settings.durationSeconds,
@@ -1124,6 +1154,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       else openPopover();
       return;
     }
+    if (isTimerExpired(activeTimer)) {
+      clearActiveTimer();
+      return;
+    }
     const nextView: TeacherBarTimerView = currentView === "timer" ? "clock" : "timer";
     setDisplayView(nextView);
     syncTimerBar(now());
@@ -1147,7 +1181,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       const next = tick(prev, at);
       activeTimer = next;
       if (shouldPlayCompletionCue(prev, next)) {
-        playTimerCompletionChime(activeTimerSettings.muted);
+        startExpiryChimeRepeat();
         if (currentView !== "timer") {
           setDisplayView("timer");
         }
@@ -1216,6 +1250,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   function stop(): void {
     if (disposed) return;
     disposed = true;
+    stopExpiryChimeRepeat();
     if (tickIntervalId !== null) {
       clearIntervalFn(tickIntervalId);
       tickIntervalId = null;
