@@ -1,6 +1,6 @@
 # Event Details Split Timer Combo Button and Event-Colored Timers
 
-**Status:** in progress — PR pending for #273, #274
+**Status:** done — shipped in #285
 **Issue:** #273, #274
 **Docs:** ADR 0014, ADR 0015 (`docs/DESIGN.md`)
 

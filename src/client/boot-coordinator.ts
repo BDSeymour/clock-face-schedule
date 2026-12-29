@@ -66,7 +66,12 @@ import {
   DIAL_VIEWBOX_SIZE,
   analogClock,
 } from "./render/analog-clock";
-import { type TimerFaceHandle, resolveTimerAccent, timerFace } from "./render/timer-face";
+import {
+  type ResolvedTimerAccent,
+  type TimerFaceHandle,
+  resolveTimerAccent,
+  timerFace,
+} from "./render/timer-face";
 import { type ScheduleStatus, describeStatus, nextStatus } from "./schedule-status";
 import { prefersReducedMotion, scaleSwapper, withQueryParam } from "./scale-swap";
 import { type TeacherBarHandle, type TeacherBarTimerView, teacherBar } from "./teacher-bar";
@@ -780,6 +785,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     showDigital: boolean;
     muted: boolean;
     accentColor?: string;
+    resolvedAccent?: ResolvedTimerAccent;
   }
 
   let barHandle: TeacherBarHandle | null = null;
@@ -822,9 +828,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const remainingText = expired
       ? "00:00"
       : formatTimerPillReadout(remainingSeconds(activeTimer, at));
-    const resolvedAccent = activeTimerSettings.accentColor
-      ? resolveTimerAccent(activeTimerSettings.accentColor)
-      : null;
+    const resolvedAccent = activeTimerSettings.resolvedAccent ?? null;
     barHandle.setTimerState({
       active: true,
       remainingText,
@@ -964,7 +968,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     settings: ActiveTimerSettings
   ): void {
     unlockTimerAudio(settings.muted);
-    activeTimerSettings = { ...settings };
+    activeTimerSettings = {
+      ...settings,
+      resolvedAccent: settings.accentColor ? resolveTimerAccent(settings.accentColor) : undefined,
+    };
     const startInstant = now();
     activeTimer = startTimer(durationSeconds, startInstant);
     closePopover(false);
@@ -1170,6 +1177,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     activeTimerSettings = {
       ...activeTimerSettings,
       accentColor: undefined,
+      resolvedAccent: undefined,
     };
     timerFaceHandle = null;
     timerHost.textContent = "";
