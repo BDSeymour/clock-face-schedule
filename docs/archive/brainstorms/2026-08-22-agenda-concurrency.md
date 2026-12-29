@@ -1,12 +1,6 @@
 # Brainstorm: concurrent events in the agenda panel, and what a cursor can mean there
 
-**Status:** open reasoning for #40 (the playhead) and #41 (the display modes), neither of which is
-ready to build. Nothing here is decided. It adds two things the issues did not have: the concurrency
-and speed figures #40 flags as risks are now **measured** rather than intuited, and the panel is
-shown to have a concurrency defect **today**, before any cursor exists. Two inputs from the owner
-(2026-08-22) are folded in and are treated as settled: **the cards may be set smaller than they are
-now**, and **every card must state its start and end times** — which is #169, and which the body
-size #190 has now shipped already makes affordable.
+**Status:** archived — #40, #41, #169, and #174 shipped; durable rules and rejections promoted to ADR 0009 and `docs/REJECTED.md`.
 
 **Re-measured against `main` after #190 and #172 landed.** Every arithmetic figure below is unchanged
 by them — the sweeps take a body size as a parameter — but the rendered card counts moved, and are

@@ -1,7 +1,6 @@
 # Brainstorm needed: the dial cannot distinguish minutes from hours
 
-**Status:** decomposed into #32 and its sub-issues. This document remains the reasoning; the issues
-carry the work and record which parts are ready to build and which still need decisions.
+**Status:** archived — 1-hour scale mode shipped (#34, #85) and two concentric rings deferred (#24); durable rules promoted to ADR 0011 and ADR 0012.
 
 ## The observation
 

@@ -1,7 +1,6 @@
 # Brainstorm: a teacher-set countdown timer on the face
 
-**Status:** decomposed into #42 and its sub-issues. This document remains the reasoning; the issues
-carry the work and record which parts are ready to build and which still need decisions.
+**Status:** archived — #42–#48 shipped; durable rules promoted to ADR 0008 and ADR 0015.
 
 ## What it is
 

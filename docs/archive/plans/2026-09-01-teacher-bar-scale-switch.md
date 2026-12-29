@@ -1,10 +1,6 @@
 # The teacher's top bar, and the 1h/12h switch in it
 
-**Status:** in progress — [#85](https://github.com/BenSeymourODB/clock-face-schedule/issues/85) keeps
-the one decision this cannot take offline (how the switch reads from the back of the room, which
-wants the hardware), and
-[#47](https://github.com/BenSeymourODB/clock-face-schedule/issues/47) is the bar's second occupant,
-still not-ready on three interaction decisions of its own.
+**Status:** done — shipped in #211 (#85) and #254/#255 (#47)
 **Issue:** #85 (the switch and the bar), alongside #47 (the bar's other tenant) and #34 (the scale)
 **Docs:** ADR 0008, ADR 0009, `docs/brainstorms/2026-08-17-two-time-scales.md`,
 `docs/plans/2026-08-19-one-hour-scale-mode.md`,

@@ -186,8 +186,10 @@ describe("the other two headers a plan owes", () => {
    * before this rule existed. Read from disk, it fails the day someone tightens the rule.
    */
   it("accepts the stated absence the repo actually contains", async () => {
-    const plans = await readPlans();
-    const stated = plans.find((plan) => plan.name === "2026-08-21-soft-halo-edge.md");
+    const [active, archived] = await Promise.all([readPlans(), readArchivedPlans()]);
+    const stated = [...active, ...archived].find(
+      (plan) => plan.name === "2026-08-21-soft-halo-edge.md",
+    );
 
     expect(stated).toBeDefined();
     expect(readHeader(stated.markdown, "Issue")).toMatch(/^none\b/);
@@ -281,11 +283,10 @@ describe("reading a named header", () => {
  */
 describe("every plan in docs/plans", () => {
   it("carries all three headers, and a status still true after its own PR merged", async () => {
-    const plans = await readPlans();
+    const [plans, archivedPlans] = await Promise.all([readPlans(), readArchivedPlans()]);
 
-    // A guard over real files passes for free if the glob resolves to nothing. #111 tabulates ten
-    // plans by name and the repo had 24 when this landed, so a single digit means the read broke.
-    expect(plans.length).toBeGreaterThan(10);
+    // A guard over real files passes for free if the glob resolves to nothing.
+    expect(plans.length + archivedPlans.length).toBeGreaterThan(10);
 
     const stale = checkPlans(plans);
     const report = stale.map(({ name, problems }) => `${name} ${problems.join("; ")}`);
@@ -368,6 +369,9 @@ describe("archived brainstorms in docs/archive/brainstorms", () => {
 describe("every archived doc in docs/archive", () => {
   it("is resolved, archived, retired, or superseded", async () => {
     const [plans, brainstorms] = await Promise.all([readArchivedPlans(), readArchivedBrainstorms()]);
+
+    expect(plans.length).toBeGreaterThan(0);
+    expect(brainstorms.length).toBeGreaterThan(0);
 
     expect(checkArchivedPlans(plans)).toEqual([]);
     expect(checkArchivedBrainstorms(brainstorms)).toEqual([]);
