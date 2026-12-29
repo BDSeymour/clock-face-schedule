@@ -1,0 +1,264 @@
+/**
+ * Classroom Event Details Card modal (#231).
+ *
+ * Opened by tapping or clicking any event arc, floating label card, or agenda card. Shows the
+ * full untruncated title, colour accent, emoji, formatted start–end time range (respecting global
+ * 12h/24h preference), total/remaining duration, and — when `now` falls inside the event's active
+ * window — a one-tap `"Start Timer Until Event Ends"` shortcut.
+ *
+ * Pure HTML DOM builder (strictly `document.createElement` and `textContent`, zero `innerHTML`).
+ */
+import {
+  type ClockEventInput,
+  type TimeFormat,
+  formatClockTimeRangeSegments,
+  formatEventDuration,
+  formatRemainingDuration,
+  formatTimerReadout,
+  parseEventTitle,
+} from "../shared/clock";
+import { arcOutlineColor } from "./render/event-arc";
+import { TIMER_MAX_DURATION_SECONDS } from "./timer-popover";
+
+export interface EventDetailsCardParams {
+  event: ClockEventInput;
+  now: Date;
+  timeFormat: TimeFormat;
+  /** Invoked synchronously inside the shortcut button's click handler (preserving Web Audio unlock). */
+  onStartTimerUntilEnd(remainingSeconds: number): void;
+  onClose(): void;
+  /** Optional check preventing `Escape` from closing this card while a nested confirm dialog is open. */
+  isTopmost?: () => boolean;
+}
+
+export interface EventDetailsCardHandle {
+  element: HTMLElement;
+  /** Refresh live active/ended status, remaining duration, and timer shortcut countdown on each tick. */
+  update(at: Date): void;
+  destroy(): void;
+}
+
+let detailsDialogCounter = 0;
+
+function computeRemainingSeconds(startMs: number, endMs: number, atMs: number): number {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || !Number.isFinite(atMs)) return 0;
+  if (!(startMs <= atMs && atMs < endMs)) return 0;
+  return Math.min(TIMER_MAX_DURATION_SECONDS, Math.max(1, Math.ceil((endMs - atMs) / 1000)));
+}
+
+function appendTimeRange(
+  container: HTMLElement,
+  start: Date,
+  end: Date,
+  timeFormat: TimeFormat
+): void {
+  container.textContent = "";
+  const segments = formatClockTimeRangeSegments(start, end, timeFormat);
+  for (const segment of segments) {
+    if (segment.superscript) {
+      const sup = document.createElement("sup");
+      sup.className = "event-details-sup";
+      sup.textContent = segment.text;
+      container.append(sup);
+    } else {
+      container.append(document.createTextNode(segment.text));
+    }
+  }
+}
+
+/**
+ * Builds the Event Details modal backdrop + `role="dialog"` card.
+ */
+export function eventDetailsCard({
+  event,
+  now,
+  timeFormat,
+  onStartTimerUntilEnd,
+  onClose,
+  isTopmost = () => true,
+}: EventDetailsCardParams): EventDetailsCardHandle {
+  detailsDialogCounter += 1;
+  const titleId = `event-details-title-${detailsDialogCounter}`;
+  const parsed = parseEventTitle(event.title, event.fallbackColor);
+  const accentColor = arcOutlineColor(parsed.color);
+
+  const start = new Date(event.startDate);
+  const end = new Date(event.endDate);
+  const startMs = start.getTime();
+  const endMs = end.getTime();
+  const validRange = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs;
+  const totalMinutes = validRange ? Math.round((endMs - startMs) / 60_000) : 0;
+  const totalDurationText = !event.isAllDay ? formatEventDuration(totalMinutes) : "";
+
+  const backdrop = document.createElement("div");
+  backdrop.className = "event-details-backdrop";
+  backdrop.dataset["testid"] = "event-details-backdrop";
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) onClose();
+  });
+
+  const dialog = document.createElement("div");
+  dialog.className = "event-details-dialog";
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+  dialog.setAttribute("aria-labelledby", titleId);
+  dialog.dataset["testid"] = "event-details-dialog";
+  dialog.dataset["eventId"] = event.id;
+
+  const accent = document.createElement("div");
+  accent.className = "event-details-accent";
+  accent.dataset["testid"] = "event-details-accent";
+  accent.style.backgroundColor = accentColor;
+
+  const body = document.createElement("div");
+  body.className = "event-details-body";
+
+  const header = document.createElement("div");
+  header.className = "event-details-header";
+
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "event-details-title-wrap";
+
+  if (parsed.eventEmoji) {
+    const emojiEl = document.createElement("span");
+    emojiEl.className = "event-details-emoji";
+    emojiEl.dataset["testid"] = "event-details-emoji";
+    emojiEl.setAttribute("aria-hidden", "true");
+    emojiEl.textContent = parsed.eventEmoji;
+    titleWrap.append(emojiEl);
+  }
+
+  const heading = document.createElement("h2");
+  heading.id = titleId;
+  heading.className = "event-details-title";
+  heading.dataset["testid"] = "event-details-title";
+  heading.textContent = parsed.cleanTitle || parsed.eventEmoji || event.title;
+  titleWrap.append(heading);
+
+  const closeButton = document.createElement("button");
+  closeButton.type = "button";
+  closeButton.className = "event-details-close";
+  closeButton.dataset["testid"] = "event-details-close";
+  closeButton.setAttribute("aria-label", "Close event details");
+  closeButton.textContent = "×";
+  closeButton.addEventListener("click", () => {
+    onClose();
+  });
+
+  header.append(titleWrap, closeButton);
+
+  const meta = document.createElement("div");
+  meta.className = "event-details-meta";
+
+  const timeEl = document.createElement("p");
+  timeEl.className = "event-details-time";
+  timeEl.dataset["testid"] = "event-details-time";
+  if (event.isAllDay) {
+    timeEl.textContent = "All day";
+  } else if (validRange) {
+    appendTimeRange(timeEl, start, end, timeFormat);
+  }
+  meta.append(timeEl);
+
+  const statusRow = document.createElement("div");
+  statusRow.className = "event-details-status-row";
+
+  const statusBadge = document.createElement("span");
+  statusBadge.className = "event-details-status";
+  statusBadge.dataset["testid"] = "event-details-status";
+
+  const durationEl = document.createElement("span");
+  durationEl.className = "event-details-duration";
+  durationEl.dataset["testid"] = "event-details-duration";
+
+  statusRow.append(statusBadge, durationEl);
+  meta.append(statusRow);
+
+  const actions = document.createElement("div");
+  actions.className = "event-details-actions";
+
+  let latestRemainingSeconds = 0;
+
+  const startTimerButton = document.createElement("button");
+  startTimerButton.type = "button";
+  startTimerButton.className = "event-details-start-timer";
+  startTimerButton.dataset["testid"] = "event-details-start-timer";
+
+  const buttonLabel = document.createElement("span");
+  buttonLabel.textContent = "Start Timer Until Event Ends";
+
+  const buttonCountdown = document.createElement("span");
+  buttonCountdown.className = "event-details-timer-countdown";
+  buttonCountdown.dataset["testid"] = "event-details-timer-countdown";
+
+  startTimerButton.append(buttonLabel, buttonCountdown);
+  startTimerButton.addEventListener("click", () => {
+    if (latestRemainingSeconds > 0) {
+      onStartTimerUntilEnd(latestRemainingSeconds);
+    }
+  });
+  actions.append(startTimerButton);
+
+  body.append(header, meta, actions);
+  dialog.append(accent, body);
+  backdrop.append(dialog);
+
+  function update(at: Date): void {
+    const atMs = at.getTime();
+    if (event.isAllDay || !validRange) {
+      latestRemainingSeconds = 0;
+      statusBadge.textContent = event.isAllDay ? "All day" : "";
+      statusBadge.dataset["state"] = "all-day";
+      statusBadge.toggleAttribute("hidden", !event.isAllDay);
+      durationEl.textContent = "";
+      actions.toggleAttribute("hidden", true);
+      return;
+    }
+
+    const active = startMs <= atMs && atMs < endMs;
+    const elapsed = endMs <= atMs;
+    latestRemainingSeconds = active ? computeRemainingSeconds(startMs, endMs, atMs) : 0;
+
+    statusBadge.toggleAttribute("hidden", false);
+    if (active) {
+      statusBadge.textContent = "In progress";
+      statusBadge.dataset["state"] = "active";
+      const remainingText = formatRemainingDuration(endMs - atMs);
+      durationEl.textContent = totalDurationText
+        ? `${remainingText} (${totalDurationText} total)`
+        : remainingText;
+      buttonCountdown.textContent = formatTimerReadout(latestRemainingSeconds);
+      actions.toggleAttribute("hidden", false);
+    } else if (elapsed) {
+      statusBadge.textContent = "Ended";
+      statusBadge.dataset["state"] = "elapsed";
+      durationEl.textContent = totalDurationText;
+      actions.toggleAttribute("hidden", true);
+    } else {
+      statusBadge.textContent = "Upcoming";
+      statusBadge.dataset["state"] = "upcoming";
+      durationEl.textContent = totalDurationText;
+      actions.toggleAttribute("hidden", true);
+    }
+  }
+
+  update(now);
+
+  let destroyed = false;
+  function onKeyDown(e: KeyboardEvent): void {
+    if (destroyed || e.key !== "Escape" || !isTopmost()) return;
+    e.preventDefault();
+    onClose();
+  }
+  document.addEventListener("keydown", onKeyDown);
+
+  return {
+    element: backdrop,
+    update,
+    destroy(): void {
+      if (destroyed) return;
+      destroyed = true;
+      document.removeEventListener("keydown", onKeyDown);
+    },
+  };
+}

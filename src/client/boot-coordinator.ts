@@ -45,6 +45,7 @@ import {
 } from "../shared/clock";
 import { PREFERENCES, resolveOverride } from "../shared/preferences";
 import { readClockPin } from "./clock-pin";
+import { type EventDetailsCardHandle, eventDetailsCard } from "./event-details-card";
 import { fixtureRefresher } from "./fixture-refresh";
 import {
   type PreferenceStore,
@@ -685,6 +686,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     panelEdgeX: null,
     labelPlacement,
     labelLocus,
+    interactive: true,
   });
   dial.append(clock.element);
 
@@ -706,6 +708,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         timeFormat,
         agendaSide: currentAgendaSide,
         agendaMode: currentAgendaMode,
+        interactive: true,
       })
     : null;
   if (panel && panelHost) panelHost.append(panel.element);
@@ -787,6 +790,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   let detachOutsideClick: (() => void) | null = null;
   let clearDialogBackdrop: HTMLElement | null = null;
   let clearDialogHandle: TimerClearConfirmDialogHandle | null = null;
+  let detailsHandle: EventDetailsCardHandle | null = null;
+  let detailsPreviousFocus: HTMLElement | null = null;
 
   function setDisplayView(nextView: TeacherBarTimerView): void {
     currentView = nextView;
@@ -912,6 +917,111 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
   }
 
+  function closeEventDetails(): void {
+    if (detailsHandle) {
+      detailsHandle.destroy();
+      detailsHandle.element.remove();
+      detailsHandle = null;
+    }
+    const prev = detailsPreviousFocus;
+    detailsPreviousFocus = null;
+    if (prev && prev.isConnected && typeof prev.focus === "function") {
+      prev.focus();
+    }
+  }
+
+  function startTimerForDuration(durationSeconds: number): void {
+    const prefs = preferences.get();
+    unlockTimerAudio(prefs.timerMuted);
+    activeTimerSettings = {
+      style: prefs.timerStyle,
+      direction: prefs.timerDirection,
+      showDigital: prefs.timerShowDigital,
+      muted: prefs.timerMuted,
+    };
+    const startInstant = now();
+    activeTimer = startTimer(durationSeconds, startInstant);
+    closeClearConfirmDialog();
+    closeEventDetails();
+    updateTimerFace(startInstant);
+    setDisplayView("timer");
+    syncTimerBar(startInstant);
+  }
+
+  function openReplaceTimerConfirm(durationSeconds: number): void {
+    if (clearDialogHandle) return;
+    const backdrop = document.createElement("div");
+    backdrop.className = "timer-clear-backdrop";
+    backdrop.dataset["testid"] = "timer-clear-backdrop";
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) closeClearConfirmDialog();
+    });
+
+    const dialog = timerClearConfirmDialog({
+      title: "Replace Active Timer?",
+      description: "Start a new timer until this event ends? The current timer will be replaced.",
+      confirmLabel: "Replace Timer",
+      cancelLabel: "Keep Current",
+      onConfirm: () => startTimerForDuration(durationSeconds),
+      onCancel: closeClearConfirmDialog,
+    });
+    backdrop.append(dialog.element);
+    (displayRoot ?? document.body).append(backdrop);
+    clearDialogBackdrop = backdrop;
+    clearDialogHandle = dialog;
+  }
+
+  function openEventDetails(eventId: string): void {
+    const event = currentEvents.find((item) => item.id === eventId);
+    if (!event) return;
+    closePopover();
+    closeEventDetails();
+    detailsPreviousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const handle = eventDetailsCard({
+      event,
+      now: now(),
+      timeFormat,
+      isTopmost: () => clearDialogHandle === null,
+      onStartTimerUntilEnd: (remainingSec) => {
+        if (activeTimer && activeTimer.status !== "finished") {
+          openReplaceTimerConfirm(remainingSec);
+          return;
+        }
+        startTimerForDuration(remainingSec);
+      },
+      onClose: closeEventDetails,
+    });
+    (displayRoot ?? document.body).append(handle.element);
+    detailsHandle = handle;
+  }
+
+  function handleEventTargetActivation(event: Event): void {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const hit = target.closest("[data-event-id]");
+    const eventId = hit?.getAttribute("data-event-id");
+    if (!eventId) return;
+    openEventDetails(eventId);
+  }
+
+  function handleEventTargetKeyDown(event: KeyboardEvent): void {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const hit = target.closest("[data-event-id]");
+    const eventId = hit?.getAttribute("data-event-id");
+    if (!eventId) return;
+    event.preventDefault();
+    openEventDetails(eventId);
+  }
+
+  dial.addEventListener("click", handleEventTargetActivation);
+  dial.addEventListener("keydown", handleEventTargetKeyDown as EventListener);
+  panelHost?.addEventListener("click", handleEventTargetActivation);
+  panelHost?.addEventListener("keydown", handleEventTargetKeyDown as EventListener);
+
   function clearActiveTimer(): void {
     closeClearConfirmDialog();
     activeTimer = null;
@@ -926,6 +1036,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const backdrop = document.createElement("div");
     backdrop.className = "timer-clear-backdrop";
     backdrop.dataset["testid"] = "timer-clear-backdrop";
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) closeClearConfirmDialog();
+    });
 
     const dialog = timerClearConfirmDialog({
       onConfirm: clearActiveTimer,
@@ -962,6 +1075,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
 
   function openPopover(): void {
     if (popoverHandle) return;
+    closeEventDetails();
     const prefs = preferences.get();
     const popover = timerSetupPopover({
       initial: {
@@ -1030,6 +1144,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       updateTimerFace(at);
       syncTimerBar(at);
     }
+    detailsHandle?.update(at);
   }, TICK_INTERVAL_MS);
 
   const showingFixture = dial instanceof HTMLElement && dial.dataset["demo"] === "1";
@@ -1107,7 +1222,12 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
     pendingPreferenceTimers.clear();
     boardLayout.stop();
+    dial.removeEventListener("click", handleEventTargetActivation);
+    dial.removeEventListener("keydown", handleEventTargetKeyDown as EventListener);
+    panelHost?.removeEventListener("click", handleEventTargetActivation);
+    panelHost?.removeEventListener("keydown", handleEventTargetKeyDown as EventListener);
     closePopover();
+    closeEventDetails();
     closeClearConfirmDialog();
   }
 

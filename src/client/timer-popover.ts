@@ -30,6 +30,10 @@ export interface TimerSetupPopoverHandle {
 export interface TimerClearConfirmDialogParams {
   onConfirm(): void;
   onCancel(): void;
+  title?: string;
+  description?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
 }
 
 export interface TimerClearConfirmDialogHandle {
@@ -345,7 +349,11 @@ export function timerSetupPopover({
  */
 export function timerClearConfirmDialog({
   onConfirm,
-  onCancel
+  onCancel,
+  title = "Stop and Clear Timer?",
+  description = "The active countdown will be discarded.",
+  confirmLabel = "Clear Timer",
+  cancelLabel = "Keep Running"
 }: TimerClearConfirmDialogParams): TimerClearConfirmDialogHandle {
   clearDialogCounter += 1;
   const titleId = `timer-clear-dialog-title-${clearDialogCounter}`;
@@ -362,12 +370,12 @@ export function timerClearConfirmDialog({
   const heading = document.createElement("h2");
   heading.id = titleId;
   heading.className = "timer-clear-title";
-  heading.textContent = "Stop and Clear Timer?";
+  heading.textContent = title;
 
-  const description = document.createElement("p");
-  description.id = descId;
-  description.className = "timer-clear-description";
-  description.textContent = "The active countdown will be discarded.";
+  const descEl = document.createElement("p");
+  descEl.id = descId;
+  descEl.className = "timer-clear-description";
+  descEl.textContent = description;
 
   const actions = document.createElement("div");
   actions.className = "timer-clear-actions";
@@ -376,7 +384,7 @@ export function timerClearConfirmDialog({
   keepRunningButton.type = "button";
   keepRunningButton.className = "timer-clear-cancel";
   keepRunningButton.dataset["testid"] = "timer-clear-cancel";
-  keepRunningButton.textContent = "Keep Running";
+  keepRunningButton.textContent = cancelLabel;
   keepRunningButton.addEventListener("click", () => {
     onCancel();
   });
@@ -385,13 +393,13 @@ export function timerClearConfirmDialog({
   clearButton.type = "button";
   clearButton.className = "timer-clear-confirm";
   clearButton.dataset["testid"] = "timer-clear-confirm";
-  clearButton.textContent = "Clear Timer";
+  clearButton.textContent = confirmLabel;
   clearButton.addEventListener("click", () => {
     onConfirm();
   });
 
   actions.append(keepRunningButton, clearButton);
-  element.append(heading, description, actions);
+  element.append(heading, descEl, actions);
 
   const destroy = attachEscapeListener(onCancel);
   return { element, destroy };

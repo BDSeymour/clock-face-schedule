@@ -422,6 +422,11 @@ export interface EventArcParams {
    * floating label (#33) and is deliberately not drawn on the arc as well.
    */
   deepClusterEmoji?: boolean;
+  /**
+   * Opt-in interactive hit target for opening the classroom Event Details Card (#231).
+   * Defaults `false` so standalone renders stay read-only (`role="img"`, no tab stop).
+   */
+  interactive?: boolean;
 }
 
 export function eventArc({
@@ -437,6 +442,7 @@ export function eventArc({
   nowAngle,
   showDuration = true,
   deepClusterEmoji = false,
+  interactive = false,
 }: EventArcParams): SVGGElement {
   const { id, cleanTitle, color, eventEmoji, startAngle, endAngle } = event;
   const displayTitle = combineTitleWithEmoji(cleanTitle, eventEmoji);
@@ -464,7 +470,10 @@ export function eventArc({
 
   const group = svg("g", {
     "data-testid": `event-arc-group-${id}`,
-    role: "img",
+    "data-event-id": id,
+    class: interactive ? "event-interactive" : undefined,
+    role: interactive ? "button" : "img",
+    tabindex: interactive ? 0 : undefined,
     "aria-label": spokenDuration
       ? `Event: ${displayTitle}, ${spokenDuration}`
       : `Event: ${displayTitle}`,
