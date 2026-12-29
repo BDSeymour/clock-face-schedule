@@ -147,9 +147,7 @@ function activeTimerAriaLabel(
   state: Extract<TeacherBarTimerState, { active: true }>
 ): string {
   if (state.expired) {
-    return state.view === "timer"
-      ? "Timer finished — return to clock schedule"
-      : "Timer finished — show timer view";
+    return "Dismiss expired timer";
   }
   const suffix = state.paused
     ? `${state.remainingText} remaining, paused`
@@ -235,7 +233,18 @@ export function teacherBar({
       timerButton.style.removeProperty("--timer-accent-fg");
     }
 
-    const visualState = state.expired ? "expired" : state.paused ? "paused" : "running";
+    if (state.expired) {
+      timerButton.textContent = "Dismiss";
+      timerButton.dataset["timerState"] = "expired";
+      timerButton.dataset["timerView"] = state.view;
+      timerButton.removeAttribute("aria-pressed");
+      timerButton.setAttribute("aria-label", activeTimerAriaLabel(state));
+      timerButton.removeAttribute("aria-haspopup");
+      timerButton.removeAttribute("aria-expanded");
+      return;
+    }
+
+    const visualState = state.paused ? "paused" : "running";
     timerButton.textContent = `⏱ ${state.remainingText}`;
     timerButton.dataset["timerState"] = visualState;
     timerButton.dataset["timerView"] = state.view;
