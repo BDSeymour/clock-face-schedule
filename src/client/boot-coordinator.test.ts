@@ -26,6 +26,7 @@ import {
   chosenShowAgendaPanel,
   chosenTimeFormat,
   displayPreferences,
+  measureLabelMargin,
 } from "./boot-coordinator";
 
 interface DomFixtures {
@@ -525,10 +526,23 @@ describe("bootDisplay coordinator (#156)", () => {
     triggerResize();
     expect(fixtures.board.dataset["panelMode"]).toBe("narrow");
     expect(fixtures.panel.style.getPropertyValue("--panel-units")).toBe("183");
-    const narrowMarginWithoutStatus =
-      fixtures.dial.querySelector("svg")?.getAttribute("data-label-margin") ?? null;
+    const narrowMarginWithoutStatus = measureLabelMargin(
+      fixtures.dial,
+      fixtures.board,
+      fixtures.status,
+      183,
+      boardW
+    );
+    expect(narrowMarginWithoutStatus).not.toBeNull();
+    expect(narrowMarginWithoutStatus!).toBeGreaterThan(0);
+    const snapshotLabelRects = () =>
+      Array.from(fixtures.dial.querySelectorAll('[data-testid^="floating-label-"] rect')).map(
+        (rect) => `${rect.getAttribute("x")},${rect.getAttribute("width")}`
+      );
+    const narrowRectsWithoutStatus = snapshotLabelRects();
+    expect(narrowRectsWithoutStatus.length).toBeGreaterThan(0);
 
-    // Visible #status shrinks boardH/dialH by 32px while statusBottom stays 900 -> identical mode & margin.
+    // Visible #status shrinks boardH/dialH by 32px while statusBottom stays 900 -> identical mode, margin & card rects.
     boardH = 868;
     dialH = 868;
     statusVisible = true;
@@ -536,9 +550,10 @@ describe("bootDisplay coordinator (#156)", () => {
     fixtures.status.removeAttribute("hidden");
     triggerResize();
     expect(fixtures.board.dataset["panelMode"]).toBe("narrow");
-    expect(fixtures.dial.querySelector("svg")?.getAttribute("data-label-margin") ?? null).toBe(
-      narrowMarginWithoutStatus
-    );
+    expect(
+      measureLabelMargin(fixtures.dial, fixtures.board, fixtures.status, 183, boardW)
+    ).toBeCloseTo(narrowMarginWithoutStatus!, 6);
+    expect(snapshotLabelRects()).toEqual(narrowRectsWithoutStatus);
 
     // Portrait board -> bottom strip mode.
     boardW = 1080;
@@ -655,8 +670,8 @@ describe("bootDisplay coordinator (#156)", () => {
     expect(replacedUrls[1]).toBe("?demo=1&now=03:00&freeze=1&scale=1h&agendaMode=day");
     expect(savedWires).toEqual(["dialScale=1h"]);
 
-    // Timer flow: open popover, step duration down to 15s (minimum preset/step), start timer, switch
-    // to clock view, then advance ticks past 15s -> chime plays and view auto-returns to timer.
+    // Timer flow: open popover, step duration down to 60s (minimum 1m step), start timer, switch
+    // to clock view, then advance ticks past 60s -> chime plays and view auto-returns to timer.
     const timerBtn = fixtures.bar.querySelector(
       '[data-testid="timer-bar-button"]'
     ) as HTMLButtonElement;
@@ -732,6 +747,32 @@ describe("bootDisplay coordinator (#156)", () => {
     expect(fixtures.status.hasAttribute("hidden")).toBe(false);
     expect(fixtures.status.textContent).not.toContain(ABANDONED_WRITE_NOTICE);
     expect(fixtures.status.textContent).toContain("Clock frozen at");
+  });
+
+  it("clears in-flight preference deadline timers on stop() so disposed handles post no notices", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const fixtures = createDomFixtures({ demo: false });
+    const handle = bootDisplay({
+      mounts: fixtures,
+      clockPin: null,
+      panelPermitted: false,
+      callServer: <T>(): Promise<T> => new Promise<T>(() => undefined),
+      observeResize: () => () => undefined,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    expect(handle).not.toBeNull();
+
+    (
+      fixtures.bar.querySelector('input[name="dial-scale"][value="1h"]') as HTMLInputElement
+    ).click();
+    handle!.stop();
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(fixtures.status.textContent).not.toContain(ABANDONED_WRITE_NOTICE);
   });
 
   it("resolves URL/template overrides with templated data-* winning over query string and agendaMode fail-closed", () => {

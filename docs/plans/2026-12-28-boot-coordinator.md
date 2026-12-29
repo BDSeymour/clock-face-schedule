@@ -1,6 +1,6 @@
 # Extract Injectable Boot Coordinator from `src/client/main.ts`
 
-**Status:** in progress — tracked in #156
+**Status:** done — shipped in #258
 **Issue:** #156
 **Docs:** ADR 0006, ADR 0008, ADR 0009 in `docs/DESIGN.md`
 

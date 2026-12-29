@@ -15,7 +15,6 @@ import {
 } from "../shared/clock";
 import { PREFERENCES, decodePreferences, encodePreferences, resolveOverride } from "../shared/preferences";
 import {
-  type OverrideLayers,
   bootDisplay,
   callServer,
   chosenAgendaSide,
@@ -23,6 +22,7 @@ import {
   chosenShowAgendaPanel,
   chosenTimeFormat,
   measureLabelMargin,
+  readOverrideLayers,
   resolvePanelLayout,
 } from "./boot-coordinator";
 import { readClockPin } from "./clock-pin";
@@ -57,25 +57,6 @@ const now = createTimeSource(clockPin);
  * `doGet` templated, which is what the preference store starts from; nothing on the display writes
  * `showAgendaPanel`, so it cannot change under a running page.
  */
-function readOverrideLayers(
-  target: Element | null,
-  search = window.location.search
-): OverrideLayers {
-  const el = target instanceof HTMLElement ? target : null;
-  const query = new URLSearchParams(search);
-  return {
-    scale: [el?.dataset["scale"], query.get("scale")],
-    durations: [el?.dataset["durations"], query.get("durations")],
-    times: [el?.dataset["times"], query.get("times")],
-    timeFormat: [el?.dataset["timeFormat"], query.get("timeFormat")],
-    agendaSide: [el?.dataset["agendaSide"], query.get("agendaSide")],
-    agendaMode: [el?.dataset["agendaMode"], query.get("agendaMode")],
-    panel: [el?.dataset["panel"], query.get("panel")],
-    labels: [el?.dataset["labels"], query.get("labels")],
-    locus: [el?.dataset["locus"], query.get("locus")],
-  };
-}
-
 const pageOverrides = readOverrideLayers(mount);
 
 const panelPermitted = resolveOverride(

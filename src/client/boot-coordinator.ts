@@ -43,7 +43,7 @@ import {
   startTimer,
   tick,
 } from "../shared/clock";
-import { PREFERENCES, decodePreferences, resolveOverride } from "../shared/preferences";
+import { PREFERENCES, resolveOverride } from "../shared/preferences";
 import { readClockPin } from "./clock-pin";
 import { fixtureRefresher } from "./fixture-refresh";
 import {
@@ -109,6 +109,25 @@ export interface OverrideLayers {
   panel: [string | undefined, string | null];
   labels: [string | undefined, string | null];
   locus: [string | undefined, string | null];
+}
+
+export function readOverrideLayers(
+  target: Element | null,
+  search = window.location.search
+): OverrideLayers {
+  const el = target instanceof HTMLElement ? target : null;
+  const query = new URLSearchParams(search);
+  return {
+    scale: [el?.dataset["scale"], query.get("scale")],
+    durations: [el?.dataset["durations"], query.get("durations")],
+    times: [el?.dataset["times"], query.get("times")],
+    timeFormat: [el?.dataset["timeFormat"], query.get("timeFormat")],
+    agendaSide: [el?.dataset["agendaSide"], query.get("agendaSide")],
+    agendaMode: [el?.dataset["agendaMode"], query.get("agendaMode")],
+    panel: [el?.dataset["panel"], query.get("panel")],
+    labels: [el?.dataset["labels"], query.get("labels")],
+    locus: [el?.dataset["locus"], query.get("locus")],
+  };
 }
 
 export interface BootDependencies {
@@ -561,6 +580,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   let baseStatusText: string | null = null;
   let transientNotice: string | null = null;
   let transientNoticeTimer: number | null = null;
+  const pendingPreferenceTimers = new Set<number>();
   let tickIntervalId: number | null = null;
   let pollIntervalId: number | null = null;
 
@@ -579,6 +599,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   function showTransientStatusNotice(text: string): void {
+    if (disposed) return;
     if (transientNoticeTimer !== null) {
       clearTimeoutFn(transientNoticeTimer);
       transientNoticeTimer = null;
@@ -593,8 +614,15 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   const schedulePreferenceDeadline = (run: () => void, delayMs: number): (() => void) => {
-    const id = setTimeoutFn(run, delayMs);
-    return () => clearTimeoutFn(id);
+    const id = setTimeoutFn(() => {
+      pendingPreferenceTimers.delete(id);
+      if (!disposed) run();
+    }, delayMs);
+    pendingPreferenceTimers.add(id);
+    return () => {
+      pendingPreferenceTimers.delete(id);
+      clearTimeoutFn(id);
+    };
   };
 
   const preferences = displayPreferences(dial, {
@@ -603,49 +631,31 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     onWriteAbandoned: () => showTransientStatusNotice(ABANDONED_WRITE_NOTICE),
   });
 
-  const searchAtBoot = readSearch();
-  const overrides = deps.overrides;
-  let currentScale = overrides
-    ? resolveOverride(PREFERENCES.dialScale, overrides.scale, preferences.get().dialScale)
-    : chosenScale(dial, preferences, searchAtBoot);
-  const showDurations = overrides
-    ? resolveOverride(
-        PREFERENCES.showEventDurations,
-        overrides.durations,
-        preferences.get().showEventDurations
-      )
-    : chosenDurations(dial, preferences, searchAtBoot);
-  const showDigitalTimes = overrides
-    ? resolveOverride(
-        PREFERENCES.showDigitalTimes,
-        overrides.times,
-        preferences.get().showDigitalTimes
-      )
-    : chosenDigitalTimes(dial, preferences.get().showDigitalTimes, searchAtBoot);
-  const timeFormat = overrides
-    ? resolveOverride(PREFERENCES.timeFormat, overrides.timeFormat, preferences.get().timeFormat)
-    : chosenTimeFormat(dial, preferences.get().timeFormat, searchAtBoot);
+  const overrides = deps.overrides ?? readOverrideLayers(dial, readSearch());
+  const stored = preferences.get();
+  let currentScale = resolveOverride(PREFERENCES.dialScale, overrides.scale, stored.dialScale);
+  const showDurations = resolveOverride(
+    PREFERENCES.showEventDurations,
+    overrides.durations,
+    stored.showEventDurations
+  );
+  const showDigitalTimes = resolveOverride(
+    PREFERENCES.showDigitalTimes,
+    overrides.times,
+    stored.showDigitalTimes
+  );
+  const timeFormat = resolveOverride(PREFERENCES.timeFormat, overrides.timeFormat, stored.timeFormat);
   const panelPermitted =
     deps.panelPermitted ??
-    (overrides
-      ? resolveOverride(
-          PREFERENCES.showAgendaPanel,
-          overrides.panel,
-          decodePreferences(readPreferenceWire(dial)).showAgendaPanel
-        )
-      : chosenShowAgendaPanel(
-          dial,
-          decodePreferences(readPreferenceWire(dial)).showAgendaPanel,
-          searchAtBoot
-        ));
+    resolveOverride(PREFERENCES.showAgendaPanel, overrides.panel, stored.showAgendaPanel);
 
   notices = clockPin ? [describeClockPin(clockPin, new Date(), timeFormat)] : [];
-  const agendaSidePreference = overrides
-    ? resolveOverride(PREFERENCES.agendaSide, overrides.agendaSide, preferences.get().agendaSide)
-    : chosenAgendaSide(dial, preferences.get().agendaSide, searchAtBoot);
-  let currentAgendaMode: AgendaMode = overrides
-    ? parseAgendaMode(overrides.agendaMode)
-    : chosenAgendaMode(dial, searchAtBoot);
+  const agendaSidePreference = resolveOverride(
+    PREFERENCES.agendaSide,
+    overrides.agendaSide,
+    stored.agendaSide
+  );
+  let currentAgendaMode: AgendaMode = parseAgendaMode(overrides.agendaMode);
   let currentAgendaSide: ResolvedAgendaSide =
     agendaSidePreference === "left" ? "left" : "right";
   let currentEvents: ClockEventInput[] = [];
@@ -662,12 +672,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   const panelAnchors = (): ReadonlyMap<string, AgendaCardAnchor> | null =>
     panel && panelHost && !panelHost.hasAttribute("hidden") ? panel.cardAnchors() : null;
 
-  const labelPlacement: LabelPlacement = overrides
-    ? parseLabelPlacement(overrides.labels)
-    : chosenLabelPlacement(dial, searchAtBoot);
-  const labelLocus: LabelLocus = overrides
-    ? parseLabelLocus(overrides.locus, labelPlacement)
-    : chosenLabelLocus(dial, labelPlacement, searchAtBoot);
+  const labelPlacement: LabelPlacement = parseLabelPlacement(overrides.labels);
+  const labelLocus: LabelLocus = parseLabelLocus(overrides.locus, labelPlacement);
   const clock = analogClock({
     events: [],
     showSeconds: effectiveShowSeconds(preferences.get().showSeconds, undefined),
@@ -1096,6 +1102,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       clearTimeoutFn(transientNoticeTimer);
       transientNoticeTimer = null;
     }
+    for (const id of pendingPreferenceTimers) {
+      clearTimeoutFn(id);
+    }
+    pendingPreferenceTimers.clear();
     boardLayout.stop();
     closePopover();
     closeClearConfirmDialog();
