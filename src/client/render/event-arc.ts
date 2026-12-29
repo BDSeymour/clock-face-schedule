@@ -754,9 +754,8 @@ export function eventArc({
 
     const durFontSize = arcDurationFontSize(titleFontSize);
 
-    // #35 + #269: 1-line titles stack a 0.7× duration below using tight-centred asymmetric radii
-    // (+11.56u balanced clearance); wrapped 2-line titles share line 2 inline (" · <dur>") when
-    // circumference permits, avoiding an impossible 3rd curved line (-2.26u radial clearance).
+    // #35 + #269: 1-line titles stack a 0.7× duration below using tight-centred asymmetric radii;
+    // wrapped 2-line titles share line 2 inline when circumference permits (avoiding a 3rd curved path).
     const durationLine =
       showDuration && fit.lines.length === 1
         ? fitDurationLine({

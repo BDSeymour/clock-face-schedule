@@ -97,19 +97,10 @@ const RING_EQUALITY_TOLERANCE = 1e-6;
 /** Inline separator placed between line 2 of a wrapped arc title and its `0.7×` duration (#269). */
 export const ARC_DURATION_INLINE_SEPARATOR = ' · ';
 
-/**
- * Curved-fanning pad applied to proportional inline duration width checks (#269). Cap-tops at the
- * inner line radius (`r = 240.22u`) fan by `4.4%` (`(240.22 + 10.63) / 240.22 = 1.0443`), so `1.05`
- * protects against edge clipping without rejecting readable arcs like `🍽️ Lunch & Recess`.
- */
+/** Curved-fanning pad for proportional inline duration width checks (cap-tops fan ~4.4% at inner radius, #269). */
 export const ARC_DURATION_INLINE_FANNING_PAD = 1.05;
 
-/**
- * Shared alphabetic baseline shift (`dy = +(titleFontSize - durationFontSize) × 0.35`) for a
- * smaller inline duration `<tspan>` inside `<textPath dominant-baseline="central">` (#269).
- * Chromium centres each `<tspan>` independently on its own em-box; shifting down by `0.35 × Δfs`
- * locks both runs to one curved reading floor on both top and bottom dial halves.
- */
+/** Alphabetic baseline `dy` ratio (`+(titleFs - durFs) × 0.35`) aligning mixed-size `<tspan>` runs on `<textPath>` (#269). */
 export const ARC_DURATION_BASELINE_SHIFT_RATIO = 0.35;
 
 /** Secondary font size for an arc's duration (`0.7×` title font size, scaling with the dial, #269). */
@@ -119,21 +110,12 @@ export function arcDurationFontSize(titleFontSize: number): number {
 }
 
 export interface StackedDurationOffsets {
-  /** Radial displacement from `titleRadius` for the single title line. */
   readonly titleOffset: number;
-  /** Radial displacement from `titleRadius` for the smaller `0.7×` duration line. */
   readonly durationOffset: number;
-  /** Half the total ink height of the centred asymmetric stack (including the inter-line gap). */
   readonly stackHalfHeight: number;
 }
 
-/**
- * Tight-centred radial offsets for a 1-line title stacked with a smaller `0.7×` duration (#269).
- *
- * Keeps the exact `TITLE_LINE_GAP_RATIO` (`0.1 × titleFontSize`, `2.13u` on a lone arc) ink gap of
- * a 2-line title while centring the combined ink block inside the ring (`+11.56u` clearance on both
- * edges vs. symmetric `±lineOffset`'s `5.95u` gap and `+7.73u` title edge).
- */
+/** Tight-centred radial offsets for a 1-line title stacked with a `0.7×` duration, keeping `TITLE_LINE_GAP_RATIO` (#269). */
 export function stackedDurationOffsets(
   titleFontSize: number,
   durationFontSize: number
@@ -345,13 +327,12 @@ export function fitDurationLine(params: {
 }
 
 /**
- * The inline duration text appended to line 2 of a wrapped 2-line arc title (`" · <dur>"`), or
+ * Inline duration text appended to line 2 of a wrapped 2-line arc title (`" · <dur>"`), or
  * `undefined` when it does not fit (#269, supersedes #145).
  *
- * Uses the same lone-arc legibility floor (`bandThickness`) and 2-line radial clearance gate as
- * `fitDurationLine`, then measures `lineText` (`font-weight: 500`) plus `" · <dur>"` at `0.7×`
- * (`font-weight: 400`) against the inner line's arc circumference using `PROPORTIONAL_WIDTH_EM`
- * (`#230`) padded by `ARC_DURATION_INLINE_FANNING_PAD` (`1.05×`).
+ * Enforces the lone-arc `bandThickness` floor, the symmetric 2-line title stack's radial edge
+ * clearance, and `PROPORTIONAL_WIDTH_EM` (`#230`) × `ARC_DURATION_INLINE_FANNING_PAD` against the
+ * inner line's arc circumference.
  */
 export function fitInlineDuration(params: {
   durationMinutes: number;

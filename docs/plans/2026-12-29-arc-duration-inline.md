@@ -1,6 +1,6 @@
 # Plan: Smaller Arc Durations (`0.7×`) and Line-2 Inline Sharing
 
-**Status:** in progress — implementing #269
+**Status:** done — shipped in #287
 **Issue:** #269 (supersedes #145)
 **Docs:** docs/DESIGN.md (ADR 0013)
 

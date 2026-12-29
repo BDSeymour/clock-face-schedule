@@ -514,6 +514,8 @@ describe("eventArc", () => {
      * `MIN_ARC_DEGREES` flattens everything under fifteen minutes into the same 7.5°.
      */
     describe("duration line", () => {
+      const DIAL_INNER = 216.08;
+      const DIAL_OUTER = 292;
       const durationOf = (group: SVGGElement) =>
         group.querySelector('[data-testid="event-duration-e1"]');
 
@@ -596,8 +598,6 @@ describe("eventArc", () => {
       });
 
       it("shares line 2 inline with a middle dot and shared alphabetic dy when a 2-line title has room (#269)", () => {
-        const DIAL_INNER = 216.08;
-        const DIAL_OUTER = 292;
         const base = computeArcTitleLayout({
           title: "Burning Bright Lesson",
           arcSpan: 60,
@@ -630,8 +630,6 @@ describe("eventArc", () => {
       });
 
       it("omits inline duration on a 2-line title when line 2 is too long or showDuration is false (#269, #178)", () => {
-        const DIAL_INNER = 216.08;
-        const DIAL_OUTER = 292;
         const tightLayout = computeArcTitleLayout({
           title: "Reading Workshop Group",
           arcSpan: 45,
@@ -671,8 +669,8 @@ describe("eventArc", () => {
           }),
           cx: CX,
           cy: CY,
-          innerRadius: 216.08,
-          outerRadius: 292,
+          innerRadius: DIAL_INNER,
+          outerRadius: DIAL_OUTER,
           nowAngle: 20,
         });
 

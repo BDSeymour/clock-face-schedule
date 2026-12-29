@@ -443,10 +443,12 @@ describe('fitDurationLine', () => {
   // centre radius and not the tighter displaced radius. Budgeting at titleRadius would overrun.
   it("budgets against the displaced inner radius, not the title's own", () => {
     const durFontSize = arcDurationFontSize(loneArc.fontSize);
+    const { durationOffset } = stackedDurationOffsets(loneArc.fontSize, durFontSize);
     // 7 chars at 14.8803u needs 14.10° at titleRadius (254.04u) and 14.91° at durationInner (240.22u).
     const wide = { ...loneArc, durationMinutes: 145, arcSpan: 14.5 };
 
     expect(arcCharBudget(14.5, wide.titleRadius, durFontSize)).toBeGreaterThanOrEqual(7);
+    expect(arcCharBudget(14.5, wide.titleRadius - durationOffset, durFontSize)).toBeLessThan(7);
     expect(fitDurationLine(wide)).toBeUndefined();
   });
 
