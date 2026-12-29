@@ -835,10 +835,18 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const wire = queuedTimerPersistWire;
     queuedTimerPersistWire = null;
     timerPersistInFlight = true;
-    const req =
-      wire === ""
-        ? callServerFn<string>("clearActiveTimer")
-        : callServerFn<string>("saveActiveTimer", wire);
+    let req: Promise<string>;
+    try {
+      req =
+        wire === ""
+          ? callServerFn<string>("clearActiveTimer")
+          : callServerFn<string>("saveActiveTimer", wire);
+    } catch (error) {
+      console.warn(`active timer persistence failed — ${(error as Error).message}`);
+      timerPersistInFlight = false;
+      drainTimerPersistQueue();
+      return;
+    }
     req
       .catch((error: Error) => {
         console.warn(`active timer persistence failed — ${error.message}`);

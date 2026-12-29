@@ -1,6 +1,6 @@
 # Persist Active Timer Across Reloads in User Properties
 
-**Status:** in progress — PR pending for #276
+**Status:** done — shipped in #286
 **Issue:** #276
 **Docs:** ADR 0002, ADR 0003, ADR 0015, Platform constraints (`docs/DESIGN.md`)
 
