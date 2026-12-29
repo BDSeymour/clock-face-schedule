@@ -8,7 +8,7 @@
  */
 import { SWATCH_RESERVE } from './card-swatch';
 import { combineTitleWithEmoji, getDayStart, parseEventTitle, roundCoord } from './clock-utils';
-import { charBudget, normaliseText, packLines, textWidth } from './pack-lines';
+import { type TextWidthMeasurer, normaliseText, packLines, textWidth } from './pack-lines';
 import type { ClockEventInput } from './types';
 
 /** Slim pill height (in viewBox units) keeping the all-day top band compact (~32u with stroke). */
@@ -115,11 +115,14 @@ function buildPill(
   entry: AllDayEntry,
   box: { x: number; y: number; width: number; height: number },
   fontSize: number,
-  paddingX: number
+  paddingX: number,
+  measureWidth?: TextWidthMeasurer
 ): AllDayPill {
   const textAreaWidth = Math.max(0, box.width - SWATCH_RESERVE - paddingX * 2);
-  const budget = charBudget(textAreaWidth, fontSize);
-  const fit = packLines(normaliseText(entry.title), budget, 1);
+  const fit = packLines(normaliseText(entry.title), textAreaWidth, 1, {
+    fontSize,
+    measureWidth
+  });
 
   return {
     id: entry.id,
@@ -146,6 +149,7 @@ export function planAllDayBand(
     pillHeight?: number;
     gap?: number;
     padding?: { x: number; y: number };
+    measureWidth?: TextWidthMeasurer;
   }
 ): AllDayBandPlan {
   if (entries.length === 0) {
@@ -157,6 +161,7 @@ export function planAllDayBand(
   const pillHeight = options.pillHeight ?? ALL_DAY_PILL_HEIGHT;
   const gap = options.gap ?? ALL_DAY_PILL_GAP;
   const padding = options.padding ?? ALL_DAY_PILL_PADDING;
+  const measureWidth = options.measureWidth;
 
   const inset = stroke / 2;
   const usableWidth = Math.max(0, options.width - stroke);
@@ -177,7 +182,8 @@ export function planAllDayBand(
           entries[i],
           { x: inset + i * (pillWidth + gap), y, width: pillWidth, height: pillHeight },
           fontSize,
-          padding.x
+          padding.x,
+          measureWidth
         )
       );
     }
@@ -191,13 +197,19 @@ export function planAllDayBand(
 
   let overflowCount = entries.length - 1;
   let badgeText = `+${overflowCount} more`;
-  let badgeWidth = Math.min(usableWidth, textWidth(badgeText, fontSize) + padding.x * 2);
+  let badgeWidth = Math.min(
+    usableWidth,
+    textWidth(badgeText, fontSize, measureWidth) + padding.x * 2
+  );
   const firstPillWidth = Math.max(0, usableWidth - gap - badgeWidth);
 
   if (firstPillWidth <= 0) {
     overflowCount = entries.length;
     badgeText = `+${overflowCount} more`;
-    badgeWidth = Math.min(usableWidth, textWidth(badgeText, fontSize) + padding.x * 2);
+    badgeWidth = Math.min(
+      usableWidth,
+      textWidth(badgeText, fontSize, measureWidth) + padding.x * 2
+    );
   }
 
   const pills =
@@ -207,7 +219,8 @@ export function planAllDayBand(
             entries[0],
             { x: inset, y, width: firstPillWidth, height: pillHeight },
             fontSize,
-            padding.x
+            padding.x,
+            measureWidth
           )
         ]
       : [];

@@ -12,6 +12,7 @@
 import {
   type ClockBox,
   type Rect,
+  type TextWidthMeasurer,
   SWATCH_RESERVE,
   adjustCompositeForContrast,
   clampLabelPosition,
@@ -24,6 +25,7 @@ import {
   rectEdgeIntersection,
   roundCoord,
 } from "../../shared/clock";
+import { measureCardTextWidth } from "../text-measure";
 import { BAND_BACKGROUND } from "./event-arc";
 import {
   type EventCardLine,
@@ -152,6 +154,8 @@ export interface FloatingLabelParams {
    * would be about numbers the renderer never draws. The pass owns staying inside the clamp band.
    */
   verticalNudge?: number;
+  /** Optional text width measurer (#230); defaults to browser `measureCardTextWidth`. */
+  measureWidth?: TextWidthMeasurer;
 }
 
 /** Everything about where a card lands, without building any of it. */
@@ -198,6 +202,7 @@ export function floatingLabelGeometry({
   fontSize = DEFAULT_FONT_SIZE,
   duration,
   verticalNudge = 0,
+  measureWidth = measureCardTextWidth,
 }: FloatingLabelParams): FloatingLabelGeometry {
   // Where the label wants to be, before any clamping — and therefore how much width is available
   // there. Sizing the card to that room is what keeps the clamp from having to pull a too-wide
@@ -245,7 +250,8 @@ export function floatingLabelGeometry({
     { x: RECT_PADDING_X, y: RECT_PADDING_Y },
     (lineCount) => Math.max(0, Math.min(frameLimit, faceLimitFor(lineCount)) - SWATCH_RESERVE),
     duration,
-    durFontSize
+    durFontSize,
+    measureWidth
   );
   const cardWidth = width + SWATCH_RESERVE;
 

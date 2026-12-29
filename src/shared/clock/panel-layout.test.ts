@@ -733,11 +733,26 @@ describe('planAgendaCards', () => {
           duration: '12 hr 45'
         })
       ],
-      { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: true }
+      { width: 195, height: PANEL_HEIGHT, sharedTrailingLine: true }
     );
 
     expect(cards[0].lines).toEqual(['All Day Workshop', '11:30ᴬ–12:15ᴾ', '12 hr 45']);
     expect(cards[0].styledLines[2].fontSize).toBe(DURATION_MIN_FONT_SIZE);
+  });
+
+  it('keeps Tidy Up and Line Up and Reading and Snacks on single title lines in wide 252u mode (#230)', () => {
+    const { cards } = planAgendaCards(
+      [
+        makeEntry({ id: 'n', title: 'Tidy Up and Line Up', startMs: 0, endMs: 100 }),
+        makeEntry({ id: 'g', title: '🎂 Reading and Snacks', startMs: 200, endMs: 300 })
+      ],
+      { width: PANEL_WIDE_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: true }
+    );
+
+    expect(cards[0].lines[0]).toBe('Tidy Up and Line Up');
+    expect(cards[0].lines).toHaveLength(2);
+    expect(cards[1].lines[0]).toBe('🎂 Reading and Snacks');
+    expect(cards[1].lines).toHaveLength(2);
   });
 
   it('uses separate lines in narrow 183u mode with 14.8803u duration height, and frees line 4 when durations are off', () => {
@@ -928,9 +943,10 @@ describe('planAgendaCards', () => {
     expect(leftPlan.cards[2].width).toBeCloseTo(fullWidth - PANEL_SPINE_GUTTER, 4);
   });
 
-  it('keeps concurrent gutter monotonic without oscillating on 18-char wide-mode wrapping boundaries', () => {
+  it('keeps concurrent gutter monotonic without oscillating on wide-mode wrapping boundaries', () => {
     // Reproduces the LOGIC-1 2-cycle case: 6 one-line solo cards followed by an overlapping pair
-    // with an 18-char two-word title ("ABCDEFGHIJKLMNO PQ") that wraps to 2 lines once guttered.
+    // whose two-word title sits right in the 224.3u..232.3u proportional gutter boundary and wraps
+    // from 1 line to 2 lines once guttered.
     const inputs: AgendaEntry[] = [
       ...Array.from({ length: 6 }, (_unused, idx) =>
         makeEntry({
@@ -942,13 +958,13 @@ describe('planAgendaCards', () => {
       ),
       makeEntry({
         id: 'overlap-a',
-        title: 'ABCDEFGHIJKLMNO PQ',
+        title: 'ABCDEFGHJKLNOi PQ',
         startMs: 400_000,
         endMs: 500_000
       }),
       makeEntry({
         id: 'overlap-b',
-        title: 'ABCDEFGHIJKLMNO PQ',
+        title: 'ABCDEFGHJKLNOi PQ',
         startMs: 420_000,
         endMs: 520_000
       })

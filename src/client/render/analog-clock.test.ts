@@ -799,31 +799,19 @@ describe("analogClock", () => {
       });
 
       it("still drops a duration displacement cannot make room for", () => {
-        // The negative half, and the one that matters: `pile`'s later cards are displaced hard
-        // against the bottom of the clamp band, so a line there would push one out of the frame the
-        // page is sized for (#121). Clockwise order decides which of the three yields, matching the
-        // order a reader scans the dial.
-        //
-        // How many yield has moved twice, and both times because a card's *width* moved:
-        //
-        // - #118's swatch cost a character a line, so `PILE_TITLE` needed three lines at the
-        //   earliest card's angle instead of two and **two** of the three yielded where one had.
-        // - #183 clears a card against the height it draws rather than the tallest it may reach,
-        //   which hands these cards 160.7 units instead of 121.4. `PILE_TITLE` is back to two lines
-        //   — `Staff Debrief` / `and Planning`, where it was `Staff` / `Debrief and` / `Planning` —
-        //   so the card carrying a duration is 79.58 units tall again and **one** yields.
-        //
-        // The property is unchanged and is what the assertions below are: the last card in
-        // clockwise order still gives up its duration, and every yielding card keeps its whole
-        // title, which is what the pass exists to protect. Tested on the ring placement, where
-        // `pile` collides on base rects (`sides` separates all three without dropping a duration).
-        const { element } = build(pile, { labelPlacement: "ring" });
+        // On the ring placement, a 4-card pile near 6 o'clock saturates the bottom clamp band
+        // even under proportional card widths (#230): the last card in clockwise order yields its
+        // duration while keeping its whole title and zero overlaps.
+        const deepPile = [
+          ...pile,
+          input("fourth", 5.8, 6.2, { title: PILE_TITLE }),
+        ];
+        const { element } = build(deepPile, { labelPlacement: "ring" });
         const rects = cardRects(element);
 
         expect(labelLines(element, "early").slice(-1)).toEqual(["24 min"]);
-        expect(labelLines(element, "middle").slice(-1)).toEqual(["24 min"]);
-        expect(labelLines(element, "late").slice(-1)).not.toEqual(["24 min"]);
-        expect(labelLines(element, "late").join(" ")).toBe(PILE_TITLE);
+        expect(labelLines(element, "fourth").slice(-1)).not.toEqual(["24 min"]);
+        expect(labelLines(element, "fourth").join(" ")).toBe(PILE_TITLE);
         for (const rect of rects) {
           expect(rects.filter((other) => other !== rect && rectsOverlap(rect, other))).toEqual([]);
         }
@@ -1657,7 +1645,7 @@ describe("analogClock's label margin", () => {
     }
   });
 
-  it("reaches 21.9 units past the dial box unmargined and 39.2 with 16:9 granted on the ring", () => {
+  it("reaches 11.3 units past the dial box unmargined and 39.2 with 16:9 granted on the ring (#230)", () => {
     const tallest = (margin?: number | null) => {
       const { element } = build(SWEEP, {
         labelPlacement: "ring",
@@ -1672,7 +1660,7 @@ describe("analogClock's label margin", () => {
       return rects.reduce((most, card) => Math.max(most, -card.y, card.y + card.height - SIZE), 0);
     };
 
-    expect(tallest()).toBeCloseTo(21.9, 1);
+    expect(tallest()).toBeCloseTo(11.3, 1);
     expect(tallest(SIXTEEN_NINE)).toBeCloseTo(39.2, 1);
   });
 
@@ -2201,7 +2189,7 @@ describe("analogClock's side placement default (#138)", () => {
     };
 
     const rawFixed = measure(345.0, 452);
-    expect(rawFixed.maxWidth).toBeCloseTo(512.1, 1);
+    expect(rawFixed.maxWidth).toBeCloseTo(429.5, 1);
     expect(rawFixed.minDist).toBeLessThan(OUTER_RADIUS);
 
     const rawClear = measure(345.0, "clear");

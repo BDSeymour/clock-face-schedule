@@ -31,7 +31,6 @@ import {
 import { SWATCH_RESERVE } from './card-swatch';
 import { combineTitleWithEmoji, getDayStart, parseEventTitle, roundCoord } from './clock-utils';
 import { formatEventDuration } from './duration';
-import { visualWidth } from './emoji';
 import {
   type CardLine,
   type CardTextRun,
@@ -39,14 +38,19 @@ import {
   durationFontSize
 } from './fit-label';
 import { PANEL_RESERVE_UNITS } from './label-margin';
-import { CHAR_WIDTH_RATIO, charBudget, normaliseText, packLines, textWidth } from './pack-lines';
+import {
+  type TextWidthMeasurer,
+  WIDTH_EPSILON,
+  normaliseText,
+  packLines,
+  textWidth
+} from './pack-lines';
 import {
   SUPERSCRIPT_SCALE,
   type TimeFormat,
   type TimeSegment,
   formatClockTimeRangeSegments,
-  segmentsToPlainText,
-  timeSegmentsVisualWidth
+  segmentsToPlainText
 } from './time-format';
 import type { ClockEventInput } from './types';
 
@@ -537,6 +541,21 @@ function timeRunsForSegments(segments: readonly TimeSegment[], fontSize: number)
   );
 }
 
+function measureTimeSegmentsWidth(
+  segments: readonly TimeSegment[],
+  fontSize: number,
+  measureWidth?: TextWidthMeasurer
+): number {
+  const supSize = roundCoord(fontSize * SUPERSCRIPT_SCALE);
+  let total = 0;
+  for (const segment of segments) {
+    total += segment.superscript
+      ? textWidth(segment.text, supSize, measureWidth, 600)
+      : textWidth(segment.text, fontSize, measureWidth);
+  }
+  return total;
+}
+
 function layoutEntryLines(
   entry: AgendaEntry,
   cardWidth: number,
@@ -544,7 +563,8 @@ function layoutEntryLines(
   durFontSize: number,
   maxTitleLines: number,
   padding: { x: number; y: number },
-  sharedTrailingLine: boolean
+  sharedTrailingLine: boolean,
+  measureWidth?: TextWidthMeasurer
 ): {
   lines: string[];
   styledLines: CardLine[];
@@ -552,10 +572,11 @@ function layoutEntryLines(
   didOverflow: boolean;
 } {
   const textAreaWidth = Math.max(0, cardWidth - SWATCH_RESERVE - padding.x * 2);
-  const titleBudget = charBudget(textAreaWidth, fontSize);
-  const durBudget = charBudget(textAreaWidth, durFontSize);
 
-  const titleFit = packLines(normaliseText(entry.title), titleBudget, maxTitleLines);
+  const titleFit = packLines(normaliseText(entry.title), textAreaWidth, maxTitleLines, {
+    fontSize,
+    measureWidth
+  });
   const lines: string[] = [...titleFit.lines];
   const styledLines: CardLine[] = titleFit.lines.map((line) => ({
     runs: [{ text: line }],
@@ -564,16 +585,17 @@ function layoutEntryLines(
 
   const hasTime = entry.timeSegments.length > 0;
   const timeWidth = hasTime
-    ? timeSegmentsVisualWidth(entry.timeSegments) * fontSize * CHAR_WIDTH_RATIO
+    ? measureTimeSegmentsWidth(entry.timeSegments, fontSize, measureWidth)
     : 0;
-  const timeFits = hasTime && timeWidth <= textAreaWidth;
+  const timeFits = hasTime && timeWidth <= textAreaWidth + WIDTH_EPSILON;
   const dur = entry.duration && entry.duration.length > 0 ? entry.duration : undefined;
-  const durFitsAlone = dur !== undefined && visualWidth(dur) <= durBudget;
+  const durFitsAlone =
+    dur !== undefined && textWidth(dur, durFontSize, measureWidth) <= textAreaWidth + WIDTH_EPSILON;
   const inlineDuration = sharedTrailingLine && dur !== undefined ? ` ${dur}` : undefined;
   const sharedFits =
     timeFits &&
     inlineDuration !== undefined &&
-    timeWidth + textWidth(inlineDuration, durFontSize) <= textAreaWidth;
+    timeWidth + textWidth(inlineDuration, durFontSize, measureWidth) <= textAreaWidth + WIDTH_EPSILON;
 
   if (sharedFits && inlineDuration !== undefined) {
     lines.push(`${segmentsToPlainText(entry.timeSegments)}${inlineDuration}`);
@@ -596,7 +618,10 @@ function layoutEntryLines(
   }
 
   if (entry.subtitle && entry.subtitle.length > 0) {
-    const subFit = packLines(normaliseText(entry.subtitle), durBudget, 2);
+    const subFit = packLines(normaliseText(entry.subtitle), textAreaWidth, 2, {
+      fontSize: durFontSize,
+      measureWidth
+    });
     for (const subLine of subFit.lines) {
       lines.push(subLine);
       styledLines.push({ runs: [{ text: subLine }], fontSize: durFontSize });
@@ -654,6 +679,8 @@ export function planAgendaCards(
     agendaSide?: ResolvedAgendaSide;
     /** Gutter reserved on the clock-facing edge of concurrent cards (`size >= 2`). Defaults to `8u`. */
     spineGutter?: number;
+    /** Optional exact text measurer (#230); defaults to `proportionalTextWidth`. */
+    measureWidth?: TextWidthMeasurer;
   }
 ): AgendaCardPlan {
   const width = options.width ?? PANEL_WIDTH_UNITS;
@@ -665,6 +692,7 @@ export function planAgendaCards(
   const sharedTrailingLine = options.sharedTrailingLine ?? width >= PANEL_WIDE_WIDTH_UNITS;
   const agendaSide = options.agendaSide ?? 'right';
   const spineGutter = Math.max(0, options.spineGutter ?? PANEL_SPINE_GUTTER);
+  const measureWidth = options.measureWidth;
 
   const inset = stroke / 2;
   const fullCardWidth = Math.max(0, width - stroke);
@@ -690,7 +718,8 @@ export function planAgendaCards(
         durFontSize,
         maxTitleLines,
         padding,
-        sharedTrailingLine
+        sharedTrailingLine,
+        measureWidth
       );
 
       if (y + height + inset > options.height) break;
@@ -762,6 +791,7 @@ export function planBottomAllDayBand(
     pillHeight?: number;
     gap?: number;
     padding?: { x: number; y: number };
+    measureWidth?: TextWidthMeasurer;
   } = {}
 ): AllDayBandPlan {
   if (entries.length === 0) {
@@ -775,6 +805,7 @@ export function planBottomAllDayBand(
   const pillHeight = options.pillHeight ?? ALL_DAY_PILL_HEIGHT;
   const gap = options.gap ?? ALL_DAY_PILL_GAP;
   const padding = options.padding ?? ALL_DAY_PILL_PADDING;
+  const measureWidth = options.measureWidth;
 
   const usableWidth = Math.max(0, width - stroke);
   const usableHeight = Math.max(0, height - stroke);
@@ -792,7 +823,8 @@ export function planBottomAllDayBand(
       strokeWidth: stroke,
       pillHeight,
       gap,
-      padding
+      padding,
+      measureWidth
     });
     const offsetY = roundCoord((usableHeight - pillHeight) / 2);
     const pills = first.pills.map((pill) => ({ ...pill, y: roundCoord(pill.y + offsetY) }));
@@ -814,7 +846,8 @@ export function planBottomAllDayBand(
       strokeWidth: stroke,
       pillHeight,
       gap,
-      padding
+      padding,
+      measureWidth
     });
     const second = planAllDayBand([entries[1]], {
       width,
@@ -822,7 +855,8 @@ export function planBottomAllDayBand(
       strokeWidth: stroke,
       pillHeight,
       gap,
-      padding
+      padding,
+      measureWidth
     });
     const pills: AllDayPill[] = [
       ...first.pills.map((pill) => ({ ...pill, y: startY })),
@@ -842,11 +876,15 @@ export function planBottomAllDayBand(
     strokeWidth: stroke,
     pillHeight,
     gap,
-    padding
+    padding,
+    measureWidth
   });
   const overflowCount = entries.length - 1;
   const badgeText = `+${overflowCount} more`;
-  const badgeWidth = Math.min(usableWidth, textWidth(badgeText, fontSize) + padding.x * 2);
+  const badgeWidth = Math.min(
+    usableWidth,
+    textWidth(badgeText, fontSize, measureWidth) + padding.x * 2
+  );
   const overflowBadge: AllDayOverflowBadge = {
     text: badgeText,
     x: roundCoord(inset),
@@ -879,6 +917,7 @@ export function planBottomStripCards(
     padding?: { x: number; y: number };
     strokeWidth?: number;
     startX?: number;
+    measureWidth?: TextWidthMeasurer;
   }
 ): AgendaCardPlan {
   if (entries.length === 0) return { cards: [], dropped: 0 };
@@ -889,6 +928,7 @@ export function planBottomStripCards(
   const maxTitleLines = options.maxTitleLines ?? PANEL_CARD_MAX_TITLE_LINES;
   const padding = options.padding ?? PANEL_CARD_PADDING;
   const stroke = Math.max(0, options.strokeWidth ?? PANEL_CARD_STROKE);
+  const measureWidth = options.measureWidth;
 
   const inset = stroke / 2;
   const startX = Math.max(inset, options.startX ?? inset);
@@ -937,7 +977,8 @@ export function planBottomStripCards(
       durFontSize,
       maxTitleLines,
       padding,
-      true
+      true,
+      measureWidth
     );
     if (naturalHeight > usableHeight + 1e-6) continue;
 

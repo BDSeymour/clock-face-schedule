@@ -9,6 +9,7 @@ import {
   durationFontSize,
   readableTextColor,
   roundCoord,
+  textWidth,
 } from "../../shared/clock";
 import { ARC_FILL_OPACITY, BAND_BACKGROUND, arcFillColor, arcOutlineColor } from "./event-arc";
 import {
@@ -77,10 +78,13 @@ describe("floatingLabel", () => {
     const rect = part(group, "rect");
 
     it("sizes itself from the text length", () => {
-      // 25 chars × 14px × 0.6 + 6px padding either side, plus the swatch's own room (#118).
+      // Proportional width of "Parent Teacher Conference" at 14px + 6px padding either side + swatch (#118, #230).
       const [width, height] = numbers(rect, "width", "height");
 
-      expect(width).toBeCloseTo(25 * 14 * 0.6 + 12 + SWATCH_RESERVE, 4);
+      expect(width).toBeCloseTo(
+        textWidth("Parent Teacher Conference", 14) + 12 + SWATCH_RESERVE,
+        4
+      );
       expect(height).toBeCloseTo(14 * 1.4 + 6, 4);
     });
 
@@ -306,8 +310,9 @@ describe("floatingLabel", () => {
 
     it("leaves a label inside the box alone", () => {
       const group = render({ anchorAngle: 90 });
+      const [y, height] = numbers(part(group, "rect"), "y", "height");
 
-      expect(numbers(line(group), "y")[0]).toBeCloseTo(CY, 4);
+      expect(y + height / 2).toBeCloseTo(CY, 4);
     });
   });
 
@@ -475,22 +480,22 @@ describe("floatingLabel against the dial's real geometry", () => {
 
     const coverage = (inner: number) => (OUTER - inner) / (OUTER - BAND_INNER);
 
-    it.each([90, 270])("covers 59.5% of the band at %i degrees, inherited", (angle) => {
+    it.each([90, 270])("covers 61.0% of the band at %i degrees, inherited (#230)", (angle) => {
       const inner = innerEdge(angle);
 
-      expect(inner).toBeCloseTo(246.79, 2);
-      expect(coverage(inner)).toBeCloseTo(0.595, 3);
+      expect(inner).toBeCloseTo(245.65, 2);
+      expect(coverage(inner)).toBeCloseTo(0.61, 3);
     });
 
     it.each([90, 270])(
-      "covers the whole of it at %i degrees once a 16:9 board's margin is granted",
+      "covers the whole of it at %i degrees once a 16:9 board's margin is granted (#230)",
       (angle) => {
         // Sized by `faceClearanceLimit` rather than by the frame at this margin — and then by the
         // widest line the text actually needs, which is why the edge stops short of the face.
         const inner = innerEdge(angle, 234.5 + 8);
 
-        expect(inner).toBeCloseTo(215.26, 2);
-        expect(coverage(inner)).toBeCloseTo(1.011, 3);
+        expect(inner).toBeCloseTo(207.81, 2);
+        expect(coverage(inner)).toBeCloseTo(1.109, 3);
       }
     );
 
@@ -500,12 +505,8 @@ describe("floatingLabel against the dial's real geometry", () => {
       }
     });
 
-    /**
-     * `>= FACE` is satisfiable with nothing to spare; #176's flush-left swatch recovers 3 units
-     * (half of the 6u overhead reduction) over #118's 7.86, leaving **10.86** units of clearance.
-     */
-    it.each([90, 270])("keeps 10.86 units between the card and the face at %i degrees", (angle) => {
-      expect(innerEdge(angle, 234.5 + 8) - FACE).toBeCloseTo(10.86, 2);
+    it.each([90, 270])("keeps positive clearance between the card and the face at %i degrees (#230)", (angle) => {
+      expect(innerEdge(angle, 234.5 + 8) - FACE).toBeCloseTo(3.41, 2);
     });
   });
 
@@ -672,9 +673,9 @@ describe("floatingLabel against the dial's real geometry", () => {
        * three-line width of 184.7 holds whole, with two lines of clearance unspent.
        */
       it("keeps a long first word whole by clearing against a height between the two", () => {
-        const { lines, limits } = geometry(45, NON_MONOTONE, "1 hr 10");
+        const { lines, limits } = geometry(45, "Telecommunications Activities", "1 hr 10");
 
-        expect(lines).toEqual(["Extracurricular", "Activities", "1 hr 10"]);
+        expect(lines).toEqual(["Telecommunications", "Activities", "1 hr 10"]);
         expect(limits.clearedLines).toBe(3);
       });
 
@@ -682,7 +683,7 @@ describe("floatingLabel against the dial's real geometry", () => {
       // tighter and no height below the bound is admissible, so the card keeps three lines of
       // clearance and draws two. The cut is real and it belongs to the margin (#177 / #138).
       it("keeps its clearance where no smaller height admits the card", () => {
-        const { lines, limits } = geometry(60, NON_MONOTONE, "1 hr 10");
+        const { lines, limits } = geometry(60, "Telecommunications Activities", "1 hr 10");
 
         expect(lines[lines.length - 1]).toBe("1 hr 10");
         expect(lines[0]).toMatch(/(\.\.\.|…)$/);
@@ -694,9 +695,10 @@ describe("floatingLabel against the dial's real geometry", () => {
       // lines is cleared against all four and gains nothing. Without it the tests above could pass
       // by never clearing against the duration at all.
       it("still clears against every line a card that fills them does draw", () => {
-        const { lines, limits } = geometry(60, "Morning Notes and Daily Plans", "1 hr 10");
+        const { lines, limits } = geometry(60, "Morning Notes and Daily Schedule Plans", "1 hr 10");
 
-        expect(lines).toEqual(["Morning Notes", "and Daily", "Plans", "1 hr 10"]);
+        expect(lines).toHaveLength(4);
+        expect(lines[3]).toBe("1 hr 10");
         expect(limits.clearedLines).toBe(4);
         expect(limits.face).toBeCloseTo(157.9, 1);
       });

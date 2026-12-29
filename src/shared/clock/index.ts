@@ -182,11 +182,15 @@ export {
 } from './panel-layout';
 export {
   CHAR_WIDTH_RATIO,
+  PROPORTIONAL_WIDTH_EM,
   charBudget,
   normaliseText,
   packLines,
+  proportionalTextWidth,
   textWidth,
-  type FitTextResult
+  type FitTextResult,
+  type PackLinesOptions,
+  type TextWidthMeasurer
 } from './pack-lines';
 export { EDGE_EPSILON, rectEdgeIntersection, rectsOverlap, type Rect } from './rect-edge';
 export {
