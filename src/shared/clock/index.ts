@@ -98,6 +98,11 @@ export {
   relativeLuminance,
   textFlipCoverage
 } from './contrast';
+export {
+  ARC_BAND_RATIO,
+  DIAL_VIEWBOX_SIZE,
+  EDGE_MARGIN
+} from './dial-geometry';
 export { formatEventDuration } from './duration';
 // `emoji.ts` is deliberately absent. Its consumers — `clock-utils`, `pack-lines`, `fit-label` —
 // are all inside this directory and import it directly, and re-exporting the pattern here put a
