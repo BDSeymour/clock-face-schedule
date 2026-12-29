@@ -1,11 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const STABLE_SEMVER = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-
-function compareSemver(a, b) {
-  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-}
+const SEMVER_OR_ALPHA = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-alpha\.([1-9]\d*))?$/;
 
 /**
  * Compute the next incrementing alpha pre-release tag from existing git tags:
@@ -16,35 +12,36 @@ function compareSemver(a, b) {
  * With no stable semver tags at all, starts at `"v0.0.1-alpha.1"`.
  */
 export function nextAlphaTag(tags) {
-  const cleaned = [];
-  let highestStable = [0, 0, 0];
+  let highestStable = [0n, 0n, 0n];
+  const maxAlphaByTarget = new Map();
 
   for (const raw of tags) {
-    const tag = raw.trim();
-    if (!tag) continue;
-    cleaned.push(tag);
+    const match = SEMVER_OR_ALPHA.exec(raw.trim());
+    if (!match) continue;
 
-    const stable = STABLE_SEMVER.exec(tag);
-    if (!stable) continue;
-
-    const parsed = [Number(stable[1]), Number(stable[2]), Number(stable[3])];
-    if (compareSemver(parsed, highestStable) > 0) {
-      highestStable = parsed;
+    if (match[4] === undefined) {
+      const parsed = [BigInt(match[1]), BigInt(match[2]), BigInt(match[3])];
+      if (
+        parsed[0] > highestStable[0] ||
+        (parsed[0] === highestStable[0] && parsed[1] > highestStable[1]) ||
+        (parsed[0] === highestStable[0] &&
+          parsed[1] === highestStable[1] &&
+          parsed[2] > highestStable[2])
+      ) {
+        highestStable = parsed;
+      }
+    } else {
+      const key = `${match[1]}.${match[2]}.${match[3]}`;
+      const alpha = BigInt(match[4]);
+      if (alpha > (maxAlphaByTarget.get(key) ?? 0n)) {
+        maxAlphaByTarget.set(key, alpha);
+      }
     }
   }
 
-  const target = `${highestStable[0]}.${highestStable[1]}.${highestStable[2] + 1}`;
-  const alphaPattern = new RegExp(`^v${target.replace(/\./g, "\\.")}-alpha\\.([1-9]\\d*)$`);
-
-  let highestAlpha = 0;
-  for (const tag of cleaned) {
-    const match = alphaPattern.exec(tag);
-    if (!match) continue;
-    const n = Number(match[1]);
-    if (n > highestAlpha) highestAlpha = n;
-  }
-
-  return `v${target}-alpha.${highestAlpha + 1}`;
+  const target = `${highestStable[0]}.${highestStable[1]}.${highestStable[2] + 1n}`;
+  const highestAlpha = maxAlphaByTarget.get(target) ?? 0n;
+  return `v${target}-alpha.${highestAlpha + 1n}`;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

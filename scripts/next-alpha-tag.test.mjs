@@ -49,4 +49,13 @@ describe("nextAlphaTag", () => {
   it("trims whitespace and skips blank lines", () => {
     expect(nextAlphaTag(["", "  v10.0.0  ", "\r", " v10.0.1-alpha.1\r"])).toBe("v10.0.1-alpha.2");
   });
+
+  it("handles arbitrarily large numeric components without floating-point precision loss", () => {
+    expect(
+      nextAlphaTag([
+        "v1000000000000000000000.0.0",
+        "v1000000000000000000000.0.1-alpha.9007199254740993",
+      ]),
+    ).toBe("v1000000000000000000000.0.1-alpha.9007199254740994");
+  });
 });

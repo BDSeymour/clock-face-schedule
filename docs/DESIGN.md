@@ -667,10 +667,11 @@ move what production is pinned to. It also keeps `SCRIPT_ID` and the manifest si
   still reach production; once `main` began publishing alpha pre-releases automatically, flipping to
   `[released]` gave pre-release vs. production its real boundary.)
 - **Alpha pre-release publication runs in a separate `prerelease` job (`needs: deploy`).** The
-  `deploy` job computes the next `vX.Y.Z-alpha.N` tag (with `fetch-tags: true` and `git fetch
-  --tags` so shallow clones never collide) so the Apps Script deployment description records it, but
-  only publishes the GitHub Pre-release after `staging` is confirmed live. Separating the job keeps
-  `deploy` at `contents: read` (isolating `CLASPRC_JSON` from `contents: write`), while
+  `deploy` job computes the next `vX.Y.Z-alpha.N` tag (fetching remote tags with `git fetch --tags`
+  only on `push` so shallow clones never collide) so the Apps Script deployment description records
+  it, but only publishes the GitHub Pre-release after `staging` is confirmed live. Separating the
+  job — with a top-level `permissions: {}` default and no `environment: staging` on `prerelease` —
+  keeps `deploy` at `contents: read` (isolating `CLASPRC_JSON` from `contents: write`), while
   workflow-level `concurrency` serialises both jobs under `deploy-staging` so consecutive merges see
   the tag just created.
 - **A release deploys its tag, not the event's commit.** The checkout names

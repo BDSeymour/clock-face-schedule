@@ -135,31 +135,37 @@ describe("the deploy workflow's safety rails", () => {
    * fires for pre-releases. `published` would silently send pre-releases to production.
    */
   it("treats only a full (non-prerelease) release as the production trigger", () => {
-    expect(executable).toMatch(/release:\s*\n\s*types: \[released\]/);
-    expect(executable).not.toMatch(/types: \[[^\]]*\b(published|prereleased)\b/);
+    expect(executable).toMatch(/\n  release:\n    types: \[released\]\n/);
   });
 
   /**
-   * `actions/checkout` defaults to a shallow clone with `fetch-tags: false`, which omits older
-   * stable `vX.Y.Z` tags and prior `-alpha.N` tags. Without fetching tags, `next-alpha-tag.mjs`
-   * would reset to `v0.0.1-alpha.1` and collide on every push.
+   * `actions/checkout` defaults to a shallow clone without tags, which omits older stable `vX.Y.Z`
+   * tags and prior `-alpha.N` tags. `Compute alpha tag` must fetch tags before calling
+   * `next-alpha-tag.mjs`, and validate the computed tag before `clasp push` mutates staging.
    */
-  it("fetches tags before computing the next alpha pre-release tag", () => {
-    expect(executable).toMatch(/fetch-tags: true/);
+  it("fetches tags and validates the computed alpha tag before pushing", () => {
     const fetched = executable.indexOf("git fetch --tags");
     const computed = executable.indexOf("node scripts/next-alpha-tag.mjs");
+    const pushed = executable.indexOf("npx clasp push");
 
     expect(fetched).toBeGreaterThan(-1);
     expect(computed).toBeGreaterThan(fetched);
+    expect(pushed).toBeGreaterThan(computed);
+    expect(executable.slice(computed, pushed)).toMatch(/\[\[ ! "\$tag" =~ \^v/);
   });
 
   /**
    * An alpha tag and GitHub Pre-release must only be published after `staging` passes the quality
    * gate and confirms the slot moved, targeting the exact pushed commit as a pre-release — never
-   * stealing Latest and never tagging a broken build. Keeping `prerelease` in its own job also
-   * isolates `contents: write` from `deploy` (which holds `CLASPRC_JSON`).
+   * stealing Latest and never tagging a broken build. Keeping `prerelease` in its own job with a
+   * top-level `permissions: {}` default isolates `contents: write` from `deploy` (which holds
+   * `CLASPRC_JSON`), while validating cross-job outputs and passing `-- "$ALPHA_TAG"` closes
+   * output-spoofing and CLI flag-injection across that trust boundary.
    */
   it("publishes an alpha pre-release only after staging deploys, with least-privilege permissions", () => {
+    expect(executable).toMatch(/\npermissions: \{\}\n/);
+    expect(executable).toMatch(/\nconcurrency:\n  group: deploy-\$\{\{/);
+
     const split = executable.split(/\n  prerelease:\n/);
     expect(split).toHaveLength(2);
     const [deployJob, prereleaseJob] = split;
@@ -171,9 +177,11 @@ describe("the deploy workflow's safety rails", () => {
     expect(prereleaseJob).toMatch(/if: github\.event_name == 'push'/);
     expect(prereleaseJob).toMatch(/contents: write/);
     expect(prereleaseJob).not.toMatch(/secrets\.|CLASPRC_JSON/);
-    expect(prereleaseJob).toMatch(/gh release create "\$ALPHA_TAG"/);
-    expect(prereleaseJob).toMatch(/--target "\$GITHUB_SHA"/);
-    expect(prereleaseJob).toMatch(/--prerelease\b/);
+    expect(prereleaseJob).toMatch(/\[\[ ! "\$ALPHA_TAG" =~ \^v/);
+    expect(prereleaseJob).toMatch(/\[\[ ! "\$VERSION" =~ \^\[0-9\]\+\$/);
+    expect(prereleaseJob).toMatch(/\[\[ ! "\$WEBAPP_URL" =~ \^https:\/\/script/);
+    expect(prereleaseJob).toMatch(/gh release view[\s\S]*-- "\$ALPHA_TAG"/);
+    expect(prereleaseJob).toMatch(/gh release create[\s\S]*--target "\$GITHUB_SHA"[\s\S]*--prerelease\b[\s\S]*-- "\$ALPHA_TAG"/);
   });
 
   /**

@@ -8,10 +8,8 @@ name: Deploy
 on:
   push:
     branches: [main]
-  # `released` rather than `published` or `prereleased`: only full (non-prerelease / Latest)
-  # releases deploy to production. Pre-releases — including the alpha pre-releases published
-  # automatically on every merge to `main` — stop at `staging`. Promoting a pre-release to Latest
-  # in GitHub Releases also fires `released` and deploys that tag to production.
+  # Only full (non-prerelease / Latest) releases — or pre-releases promoted to Latest — deploy to
+  # production; alpha pre-releases stop at `staging`. See ADR 0010.
   release:
     types: [released]
   workflow_dispatch:
@@ -21,6 +19,8 @@ on:
         type: choice
         options: [staging, production]
         default: staging
+
+permissions: {}
 
 # Deploys queue; they are never cancelled. `clasp redeploy` creates an immutable version and *then*
 # repoints the slot at it, so a run killed between those two calls leaves the slot on its old
@@ -76,9 +76,6 @@ jobs:
           # what gets deployed is the commit the release points at and nothing else. Empty on the
           # other two triggers, which checkout treats as "the ref that triggered me" as usual.
           ref: ${{ github.event.release.tag_name }}
-          # Fetch all remote tags so `scripts/next-alpha-tag.mjs` sees the latest stable `vX.Y.Z`
-          # tag and every prior `-alpha.N` tag even on a shallow clone.
-          fetch-tags: true
 
       - uses: actions/setup-node@v7
         with:
@@ -167,10 +164,8 @@ jobs:
             }
           '
 
-      # Compute the next incrementing alpha pre-release tag from the highest stable `vX.Y.Z` tag
-      # (e.g. v10.0.0 -> v10.0.1-alpha.1) before redeploying so the Apps Script deployment
-      # description records the exact tag. The GitHub pre-release itself is published only after
-      # staging is confirmed live, in the follow-up `prerelease` job.
+      # Fetch remote tags only on `push` (narrowing the race window and skipping tag fetch on
+      # releases/dispatches) and validate the computed tag before `clasp push` mutates staging.
       - name: Compute alpha tag
         id: alpha
         if: github.event_name == 'push'
@@ -178,6 +173,10 @@ jobs:
         run: |
           git fetch --tags --quiet
           tag="$(node scripts/next-alpha-tag.mjs)"
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-alpha\.[1-9][0-9]*$ ]]; then
+            echo "Invalid alpha tag computed: '$tag'" >&2
+            exit 1
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Next alpha tag: $tag"
 
@@ -215,6 +214,7 @@ jobs:
           version="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.RUNNER_TEMP + "/redeploy.json", "utf8")).versionNumber ?? ""')"
           url="https://script.google.com/macros/s/$DEPLOYMENT_ID/exec"
 
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "webapp-url=$url" >> "$GITHUB_OUTPUT"
 
@@ -225,10 +225,9 @@ jobs:
         shell: bash
         env:
           DEPLOYMENT_ID: ${{ vars.CLASP_DEPLOYMENT_ID }}
+          REF: ${{ steps.redeploy.outputs.ref }}
           VERSION: ${{ steps.redeploy.outputs.version }}
           WEBAPP_URL: ${{ steps.redeploy.outputs.webapp-url }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          ALPHA_TAG: ${{ steps.alpha.outputs.tag }}
         run: |
           npx clasp deployments --json > "$RUNNER_TEMP/deployments.json"
           node -e '
@@ -245,14 +244,13 @@ jobs:
             }
             console.log(`Confirmed: ${id} is on version ${slot.versionNumber} — "${slot.description}"`);
           '
-          ref="${RELEASE_TAG:-${ALPHA_TAG:-$GITHUB_REF_NAME}}"
           {
             echo "### Deployed to \`$SLOT\`"
             echo
             echo "| | |"
             echo "| --- | --- |"
             echo "| Version | $VERSION |"
-            echo "| Ref | \`$ref\` |"
+            echo "| Ref | \`$REF\` |"
             echo "| Commit | \`$(git rev-parse --short HEAD)\` |"
             echo "| Web app | $WEBAPP_URL |"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -263,11 +261,10 @@ jobs:
         if: always()
         run: rm -f .clasprc.json
 
-  # Publish the alpha tag and GitHub Pre-release only after `staging` has passed the quality gate
-  # and confirmed the slot moved. Keeping this in its own job lets `deploy` stay at `contents: read`
-  # and isolates `CLASPRC_JSON` from `contents: write`. Workflow-level concurrency holds the
-  # `deploy-staging` lock across both jobs, so the next push to `main` sees this tag before
-  # computing its own.
+  # Publish the alpha tag and GitHub Pre-release only after `staging` is confirmed live. Intentionally
+  # separate from `deploy` (and without `environment: staging`) so `CLASPRC_JSON` stays at
+  # `contents: read` and `contents: write` stays isolated from environment secrets and review gates.
+  # Workflow-level concurrency holds `deploy-staging` across both jobs.
   prerelease:
     name: publish alpha pre-release
     needs: deploy
@@ -285,18 +282,37 @@ jobs:
           VERSION: ${{ needs.deploy.outputs.version }}
           WEBAPP_URL: ${{ needs.deploy.outputs.webapp-url }}
         run: |
-          if [[ -z "$ALPHA_TAG" ]]; then
-            echo "Missing alpha-tag output from deploy job" >&2
+          if [[ ! "$ALPHA_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-alpha\.[1-9][0-9]*$ ]]; then
+            echo "Invalid alpha-tag output from deploy job: '$ALPHA_TAG'" >&2
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+$ ]]; then
+            echo "Invalid version output from deploy job: '$VERSION'" >&2
+            exit 1
+          fi
+          if [[ ! "$WEBAPP_URL" =~ ^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec$ ]]; then
+            echo "Invalid webapp-url output from deploy job: '$WEBAPP_URL'" >&2
             exit 1
           fi
 
-          url="$(gh release create "$ALPHA_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --prerelease \
-            --title "$ALPHA_TAG" \
-            --notes "Deployed to staging (Apps Script version $VERSION): $WEBAPP_URL" \
-            --generate-notes)"
+          if existing="$(gh release view --repo "$GITHUB_REPOSITORY" --json targetCommitish,url -- "$ALPHA_TAG" 2>/dev/null)"; then
+            target="$(node -p 'JSON.parse(process.argv[1]).targetCommitish ?? ""' "$existing")"
+            url="$(node -p 'JSON.parse(process.argv[1]).url ?? ""' "$existing")"
+            if [[ "$target" != "$GITHUB_SHA" ]]; then
+              echo "Release $ALPHA_TAG already exists for commit '$target', expected '$GITHUB_SHA'" >&2
+              exit 1
+            fi
+            echo "Pre-release $ALPHA_TAG already exists for $GITHUB_SHA: $url"
+          else
+            url="$(gh release create \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "$ALPHA_TAG" \
+              --notes "Deployed to staging (Apps Script version $VERSION): $WEBAPP_URL" \
+              --generate-notes \
+              -- "$ALPHA_TAG")"
+          fi
 
           {
             echo "### Published pre-release \`$ALPHA_TAG\`"
