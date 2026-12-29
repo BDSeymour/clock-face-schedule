@@ -12,6 +12,7 @@ import {
   labelLineOffsetsForSizes
 } from './fit-label';
 import { roundCoord } from './clock-utils';
+import { textWidth } from './pack-lines';
 import { PANEL_CARD_FONT_SIZE } from './panel-layout';
 
 const FONT = 17.52;
@@ -45,7 +46,7 @@ describe('fitLabelToWidth', () => {
     // A generous budget must not produce a card wide enough to reach the dial (#21).
     const result = fit('Lunch', 400);
 
-    expect(result.width).toBeCloseTo(5 * CHAR + PADDING.x * 2, 4);
+    expect(result.width).toBeCloseTo(textWidth('Lunch', FONT) + PADDING.x * 2, 4);
   });
 
   it.each([1, 2, 3, 4])('grows the card one line at a time — %i lines', (maxLines) => {
@@ -96,7 +97,7 @@ describe('fitLabelToWidth', () => {
     it('widens the card when the trailing line is the widest line', () => {
       const result = fitLabelToWidth('Yoga', 400, FONT, 3, PADDING, '20 min');
 
-      expect(result.width).toBeCloseTo(6 * CHAR + PADDING.x * 2, 4);
+      expect(result.width).toBeCloseTo(textWidth('20 min', FONT) + PADDING.x * 2, 4);
     });
 
     // Widening past maxWidth is #21's defect — the clamp's only remaining move is to pull the card
@@ -205,12 +206,12 @@ describe('fitLabelToClearedWidth', () => {
    * clearance unspent. Three is admissible and keeps both words whole.
    */
   it('finds an admissible height that jumping to the drawn line count skips', () => {
-    const byLines: Record<number, number> = { 1: 267.6, 2: 227.4, 3: 184.7, 4: 151.2 };
+    const byLines: Record<number, number> = { 1: 240, 2: 200, 3: 155, 4: 125 };
     const widthFor = (lineCount: number): number => byLines[lineCount];
 
     // The non-monotonicity itself, so this test states its own premise rather than assuming it.
-    expect(fitLabelToWidth(EXTRACURRICULAR, 151.2, FONT, 3, PADDING, '1 hr 10').lines).toHaveLength(2);
-    expect(fitLabelToWidth(EXTRACURRICULAR, 184.7, FONT, 3, PADDING, '1 hr 10').lines).toHaveLength(3);
+    expect(fitLabelToWidth(EXTRACURRICULAR, 125, FONT, 3, PADDING, '1 hr 10').lines).toHaveLength(2);
+    expect(fitLabelToWidth(EXTRACURRICULAR, 155, FONT, 3, PADDING, '1 hr 10').lines).toHaveLength(3);
 
     const result = cleared(EXTRACURRICULAR, widthFor, '1 hr 10');
 
@@ -235,14 +236,38 @@ describe('fitLabelToClearedWidth', () => {
   // budget it never spends. Four lines leaves 130 units, eleven characters; two leaves 180, which
   // holds the title whole.
   it('does not wrap a title into room a fourth line was holding but never used', () => {
-    const limit = shrinking(25, 205);
+    const limit = shrinking(25, 190);
 
     expect(cleared('Spelling Test', limit.widthFor, '1 hr').lines).toEqual(['Spelling Test', '1 hr']);
-    expect(fitLabelToWidth('Spelling Test', 130, FONT, 3, PADDING, '1 hr').lines).toEqual([
+    expect(fitLabelToWidth('Spelling Test', 115, FONT, 3, PADDING, '1 hr').lines).toEqual([
       'Spelling',
       'Test',
       '1 hr'
     ]);
+  });
+
+  it('threads custom measureWidth through fitLabelToWidth and fitLabelToClearedWidth (#230)', () => {
+    const wide = (s: string, fs: number) => s.length * fs * 0.9;
+    const narrow = (s: string, fs: number) => s.length * fs * 0.3;
+
+    const wideLayout = fitLabelToWidth('Spelling Test', 140, FONT, 3, PADDING, undefined, undefined, wide);
+    const narrowLayout = fitLabelToWidth('Spelling Test', 140, FONT, 3, PADDING, undefined, undefined, narrow);
+    expect(wideLayout.lines).toHaveLength(2);
+    expect(narrowLayout.lines).toEqual(['Spelling Test']);
+    expect(narrowLayout.width).toBeCloseTo(narrow('Spelling Test', FONT) + PADDING.x * 2, 4);
+
+    const clearedNarrow = fitLabelToClearedWidth(
+      'Spelling Test',
+      FONT,
+      3,
+      PADDING,
+      () => 140,
+      '1 hr',
+      undefined,
+      narrow
+    );
+    expect(clearedNarrow.lines).toEqual(['Spelling Test', '1 hr']);
+    expect(clearedNarrow.clearedLines).toBe(2);
   });
 
   it('leaves a card that genuinely fills its lines cleared against all of them', () => {

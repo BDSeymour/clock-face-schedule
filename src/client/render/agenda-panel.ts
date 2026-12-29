@@ -25,6 +25,7 @@ import {
   type PanelMode,
   type Rect,
   type ResolvedAgendaSide,
+  type TextWidthMeasurer,
   type TimeFormat,
   ALL_DAY_FONT_SIZE,
   DURATION_MIN_FONT_SIZE,
@@ -48,6 +49,7 @@ import {
 } from "../../shared/clock";
 import { prefersReducedMotion } from "../scale-swap";
 import { svg } from "../svg";
+import { measureCardTextWidth } from "../text-measure";
 import { DIAL_VIEWBOX_SIZE } from "./analog-clock";
 import {
   CARD_FONT_STACK,
@@ -91,6 +93,8 @@ export interface AgendaPanelParams {
   agendaSide?: ResolvedAgendaSide;
   /** Display mode (`"scrolling"` upcoming + gap card, or `"day"` whole local day with elapsed dimmed) (#41). */
   agendaMode?: AgendaMode;
+  /** Optional text width measurer (#230); defaults to browser `measureCardTextWidth`. */
+  measureWidth?: TextWidthMeasurer;
 }
 
 export interface AgendaCardAnchor extends Rect {
@@ -202,6 +206,7 @@ export function agendaPanel({
   bottomWidth,
   agendaSide = "right",
   agendaMode = "scrolling",
+  measureWidth = measureCardTextWidth,
 }: AgendaPanelParams): AgendaPanelHandle {
   let currentMode: PanelMode = mode;
   let currentAgendaSide: ResolvedAgendaSide = agendaSide;
@@ -250,12 +255,14 @@ export function agendaPanel({
             height: currentHeight,
             fontSize: ALL_DAY_FONT_SIZE,
             strokeWidth: allDayStroke,
+            measureWidth,
           })
         : { pills: [], overflowCount: 0, overflowBadge: null, bandHeight: 0 }
       : planAllDayBand(allDayEntries(currentEvents, currentTime), {
           width: currentWidth,
           fontSize: ALL_DAY_FONT_SIZE,
           strokeWidth: allDayStroke,
+          measureWidth,
         });
     const topOffset =
       !isBottom && band.bandHeight > 0 ? roundCoord(band.bandHeight + PANEL_CARD_GAP) : 0;
@@ -284,6 +291,7 @@ export function agendaPanel({
           padding: { x: RECT_PADDING_X, y: RECT_PADDING_Y },
           strokeWidth: cardStroke,
           startX: bottomStartX,
+          measureWidth,
         })
       : planAgendaCards(entries, {
           width: currentWidth,
@@ -293,6 +301,7 @@ export function agendaPanel({
           strokeWidth: cardStroke,
           sharedTrailingLine: currentMode === "wide",
           agendaSide: currentAgendaSide,
+          measureWidth,
         });
     const shiftedCards =
       topOffset > 0
