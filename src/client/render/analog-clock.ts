@@ -37,6 +37,7 @@ import { clockFace } from "./clock-face";
 import { MAX_ON_ARC_TITLE_DEPTH, arcEdgeStrokeWidth, eventArc } from "./event-arc";
 import { cardStrokeWidth } from "./event-card";
 import {
+  type FloatingLabelGeometry,
   type FloatingLabelParams,
   CONNECTOR_OPACITY,
   connectorColor,
@@ -628,7 +629,25 @@ export function analogClock({
       titleOnly: FloatingLabelParams[];
       accepted: boolean[];
       nudges: number[];
+      geometries: FloatingLabelGeometry[];
     }
+
+    const geometryCache = new Map<string, FloatingLabelGeometry>();
+    const geometryFor = (
+      origIndex: number,
+      params: FloatingLabelParams,
+      cardAngle: number | undefined
+    ): FloatingLabelGeometry => {
+      const hasDuration = params.duration !== undefined;
+      const key = `${origIndex}|${hasDuration ? 1 : 0}|${cardAngle ?? "anchor"}`;
+      const cached = geometryCache.get(key);
+      if (cached) return cached;
+      const computed = floatingLabelGeometry(
+        cardAngle === undefined ? params : { ...params, cardAngle }
+      );
+      geometryCache.set(key, computed);
+      return computed;
+    };
 
     const verticalBand = labelVerticalBand(clockBox);
     const { leaders, keptIndices, layout } = planAgendaLeaders<KeptLabelLayout>({
@@ -643,14 +662,14 @@ export function analogClock({
 
         if (labelPlacement === "sides" && placedParams.length > 0) {
           const cardAngles = sideCardAngles(
-            placedParams.map((params) => ({
-              anchorAngle: params.anchorAngle,
-              anchorRadius: params.anchorRadius,
-              cardHeight: floatingLabelGeometry({
-                ...params,
-                cardAngle: sectorTarget(params.anchorAngle, params.anchorRadius, locus),
-              }).rect.height,
-            })),
+            placedParams.map((params, position) => {
+              const targetAngle = sectorTarget(params.anchorAngle, params.anchorRadius, locus);
+              return {
+                anchorAngle: params.anchorAngle,
+                anchorRadius: params.anchorRadius,
+                cardHeight: geometryFor(indices[position], params, targetAngle).rect.height,
+              };
+            }),
             locus
           );
           placedParams.forEach((params, position) => {
@@ -662,9 +681,13 @@ export function analogClock({
           ...params,
           duration: undefined,
         }));
-        const baseGeoms = titleOnly.map((params) => floatingLabelGeometry(params));
-        const grownGeoms = placedParams.map((params) =>
-          params.duration === undefined ? null : floatingLabelGeometry(params)
+        const baseGeoms = titleOnly.map((params, position) =>
+          geometryFor(indices[position], params, params.cardAngle)
+        );
+        const grownGeoms = placedParams.map((params, position) =>
+          params.duration === undefined
+            ? null
+            : geometryFor(indices[position], params, params.cardAngle)
         );
 
         const { accepted, nudges } = planOptionalLines(
@@ -676,17 +699,18 @@ export function analogClock({
           verticalBand
         );
 
-        const rects = placedParams.map((_params, position) => {
-          const rect = accepted[position]
-            ? (grownGeoms[position] ?? baseGeoms[position]).rect
-            : baseGeoms[position].rect;
+        const geometries = placedParams.map((_params, position) =>
+          accepted[position] ? (grownGeoms[position] ?? baseGeoms[position]) : baseGeoms[position]
+        );
+
+        const rects = geometries.map((geom, position) => {
           const dy = nudges[position];
-          return dy === 0 ? rect : { ...rect, y: rect.y + dy };
+          return dy === 0 ? geom.rect : { ...geom.rect, y: geom.rect.y + dy };
         });
 
         return {
           rects,
-          layout: { placedParams, titleOnly, accepted, nudges },
+          layout: { placedParams, titleOnly, accepted, nudges, geometries },
         };
       },
     });
@@ -712,7 +736,10 @@ export function analogClock({
           ? layout.placedParams[position]
           : layout.titleOnly[position];
         const dy = layout.nudges[position];
-        return floatingLabel(dy === 0 ? chosen : { ...chosen, verticalNudge: dy });
+        return floatingLabel(
+          dy === 0 ? chosen : { ...chosen, verticalNudge: dy },
+          layout.geometries[position]
+        );
       })
     );
 

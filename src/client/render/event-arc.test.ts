@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import styles from "../../../static/Styles.html?raw";
 import {
   DIAL_SCALES,
   FEATHER_DEGREES,
@@ -19,12 +20,28 @@ import { ARC_BAND_RATIO, RING_GAP_MIN, RING_GAP_RATIO } from "./analog-clock";
 import {
   ARC_FILL_OPACITY,
   BAND_BACKGROUND,
+  BAND_FOREGROUND,
   MAX_ON_ARC_TITLE_DEPTH,
   arcEdgeStrokeWidth,
   arcFillColor,
   arcOutlineColor,
   eventArc,
 } from "./event-arc";
+
+function extractRootTokens(css: string): Record<string, string> {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rootBlock = /:root\s*\{([^}]*)\}/.exec(stripped)?.[1] ?? "";
+  const tokens: Record<string, string> = {};
+  for (const declaration of rootBlock.split(";")) {
+    const match = /^\s*(--[a-z0-9-]+)\s*:\s*([^;\s]+)\s*$/i.exec(declaration);
+    if (match) {
+      tokens[match[1].toLowerCase()] = match[2].toLowerCase();
+    }
+  }
+  return tokens;
+}
+
+const ROOT_TOKENS = extractRootTokens(styles);
 
 const CX = 300;
 const CY = 300;
@@ -156,7 +173,7 @@ describe("eventArc", () => {
           .getAttribute("fill")!;
         const painted = compositeOver(BAND_BACKGROUND, fill, 0.85)!;
 
-        expect(contrastRatio("#16181d", painted)).toBeGreaterThan(2.5);
+        expect(contrastRatio(ROOT_TOKENS["--card"], painted)).toBeGreaterThan(2.5);
       });
 
       it("leaves the elapsed outline reading the authored colour, not the floored one", () => {
@@ -998,13 +1015,17 @@ describe("eventArc once the event has ended", () => {
     expect(outline?.getAttribute("stroke")).not.toBe(color);
   });
 
-  it("measures against the ground the band has, not the one the face has (#74)", () => {
+  it("measures against the ground the band has, not the one the face has (#74, #225)", () => {
     // The premise, not the assertion, was what was wrong before: this spec kept its own copy of
-    // `#16181d` and asserted the outline cleared 4.5:1 against it — true, and against a ground the
-    // band never sits on. Pinning the constant is what stops that drifting back; the geometric half
-    // of the claim — that no arc is drawn inside the face circle — is asserted in analog-clock.test.
-    expect(BAND_BACKGROUND).toBe("#0c0e12");
-    expect(BAND_BACKGROUND).not.toBe("#16181d");
+    // `--card` and asserted the outline cleared 4.5:1 against it — true, and against a ground the
+    // band never sits on. Reading `:root` directly from `Styles.html` ensures `BAND_BACKGROUND`
+    // and `BAND_FOREGROUND` cannot drift from the CSS custom properties they mirror.
+    expect(ROOT_TOKENS["--page"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(ROOT_TOKENS["--card"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(ROOT_TOKENS["--card-foreground"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(BAND_BACKGROUND).toBe(ROOT_TOKENS["--page"]);
+    expect(BAND_BACKGROUND).not.toBe(ROOT_TOKENS["--card"]);
+    expect(BAND_FOREGROUND).toBe(ROOT_TOKENS["--card-foreground"]);
   });
 
   it("leaves a colour that already clears the floor on the band exactly as authored", () => {
@@ -1774,8 +1795,10 @@ describe("eventArc while the event is draining", () => {
         // And the claim in that sentence, measured rather than asserted — on `arcFillColor`, so
         // the ground measured here is the ground the renderer actually paints.
         const fill = compositeOver(BAND_BACKGROUND, arcFillColor(color), 0.85)!;
-        expect(contrastRatio("#f2f4f8", fill)).toBeCloseTo(onFill, 1);
-        expect(contrastRatio("#f2f4f8", fill)!).toBeGreaterThan(contrastRatio("#000000", fill)!);
+        expect(contrastRatio(BAND_FOREGROUND, fill)).toBeCloseTo(onFill, 1);
+        expect(contrastRatio(BAND_FOREGROUND, fill)!).toBeGreaterThan(
+          contrastRatio("#000000", fill)!
+        );
       }
     );
 

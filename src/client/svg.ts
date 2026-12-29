@@ -13,22 +13,123 @@
 
 export const SVG_NS = "http://www.w3.org/2000/svg";
 
-export type SvgAttributes = Record<string, string | number | undefined>;
+const CAMEL_CASE_SVG_ATTRIBUTES = [
+  "viewBox",
+  "stdDeviation",
+  "maskUnits",
+  "gradientUnits",
+  "startOffset",
+  "preserveAspectRatio",
+  "gradientTransform",
+  "patternUnits",
+  "patternContentUnits",
+  "patternTransform",
+  "clipPathUnits",
+  "maskContentUnits",
+  "textLength",
+  "lengthAdjust",
+  "spreadMethod",
+  "filterUnits",
+  "primitiveUnits",
+  "markerUnits",
+  "markerWidth",
+  "markerHeight",
+  "refX",
+  "refY",
+  "baseFrequency",
+  "numOctaves",
+  "stitchTiles",
+  "surfaceScale",
+  "specularConstant",
+  "specularExponent",
+  "diffuseConstant",
+  "kernelMatrix",
+  "kernelUnitLength",
+  "targetX",
+  "targetY",
+  "edgeMode",
+  "tableValues",
+  "xChannelSelector",
+  "yChannelSelector",
+  "limitingConeAngle",
+  "pointsAtX",
+  "pointsAtY",
+  "pointsAtZ",
+  "attributeName",
+  "attributeType",
+  "calcMode",
+  "keyTimes",
+  "keySplines",
+  "repeatCount",
+  "repeatDur",
+  "zoomAndPan",
+  "systemLanguage",
+  "requiredExtensions",
+  "requiredFeatures",
+  "externalResourcesRequired",
+] as const;
+
+export type ValidCamelCaseSvgAttribute = (typeof CAMEL_CASE_SVG_ATTRIBUTES)[number];
+
+export const VALID_CAMEL_CASE_SVG_ATTRIBUTES: ReadonlySet<string> = new Set(
+  CAMEL_CASE_SVG_ATTRIBUTES
+);
+
+export type SvgAttributeValue = string | number | undefined;
+
+export type SvgAttributes<
+  T extends Record<string, SvgAttributeValue> = Record<string, SvgAttributeValue>,
+> = {
+  [K in keyof T]: string extends K
+    ? SvgAttributeValue
+    : K extends ValidCamelCaseSvgAttribute
+      ? SvgAttributeValue
+      : K extends string
+        ? K extends Lowercase<K>
+          ? SvgAttributeValue
+          : never
+        : never;
+};
 
 export type SvgChild = Node | string;
+
+const JSX_ATTRIBUTE_SUGGESTIONS: Record<string, string> = {
+  className: "class",
+  htmlFor: "for",
+  tabIndex: "tabindex",
+};
+
+function suggestSvgAttributeName(name: string): string {
+  return (
+    JSX_ATTRIBUTE_SUGGESTIONS[name] ??
+    name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()
+  );
+}
 
 /**
  * Build an SVG element. `undefined` attribute values are skipped, so optional attributes can be
  * passed inline without a conditional spread. String children become text nodes.
+ *
+ * Rejects non-allowlisted attribute keys containing uppercase letters at both compile time and
+ * runtime so JSX camelCase spellings (`strokeWidth`, `textAnchor`) fail loudly instead of
+ * silently setting ignored attributes.
  */
-export function svg<K extends keyof SVGElementTagNameMap>(
+export function svg<
+  K extends keyof SVGElementTagNameMap,
+  T extends Record<string, SvgAttributeValue> = Record<string, SvgAttributeValue>,
+>(
   tag: K,
-  attributes: SvgAttributes = {},
+  attributes: T & SvgAttributes<T> = {} as T & SvgAttributes<T>,
   children: SvgChild[] = []
 ): SVGElementTagNameMap[K] {
   const element = document.createElementNS(SVG_NS, tag);
 
   for (const [name, value] of Object.entries(attributes)) {
+    if (/[A-Z]/.test(name) && !VALID_CAMEL_CASE_SVG_ATTRIBUTES.has(name)) {
+      throw new Error(
+        `Invalid SVG attribute "${name}" on <${tag}>: use real SVG attribute "${suggestSvgAttributeName(name)}" instead of JSX camelCase.`
+      );
+    }
     if (value === undefined) continue;
     element.setAttribute(name, String(value));
   }
