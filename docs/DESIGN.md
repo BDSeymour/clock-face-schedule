@@ -115,6 +115,18 @@ browser.
 - Geometry changes need only a client rebuild.
 - The server's testable surface shrinks to a pure mapper (`CalendarApp.CalendarEvent` → the
   wire shape), which is the only part worth unit-testing there.
+- **Node-testable geometry without DOM text measurement (#230).** Curved arc titles and band
+  radial clearance rely on static character-count budgets (`CHAR_WIDTH_RATIO = 0.6`) and a single
+  ink-height ratio (`INK_HEIGHT_RATIO = 1.2` em, bound by colour-emoji fallback glyphs). Card and
+  floating-label line packing (`pack-lines.ts`, `fit-label.ts`, `panel-layout.ts`, `all-day.ts`)
+  accepts an optional `TextWidthMeasurer` callback: the browser passes a cached Canvas 2D measurer
+  (`src/client/text-measure.ts`), while `src/shared/` falls back to a deterministic 5-bucket
+  proportional width table (`PROPORTIONAL_WIDTH_EM`) so the full geometry layer still runs under
+  Node with no DOM.
+- **Enforced by two tsconfigs.** `tsconfig.server.json` omits the DOM lib so
+  `src/shared/` cannot import `src/client/`. Because `src/server/map-event.ts` imports through the
+  `src/shared/clock` barrel, nothing in `src/shared/` may carry an unelidable top-level side
+  effect — see **Platform constraints**.
 
 ## ADR 0004 — Vanilla SVG DOM builders, no UI framework
 
@@ -144,29 +156,37 @@ runtime.
 - Loses JSX's readability for nested markup. Mitigated by a small `svg(tag, attrs, children)`
   helper so builders read close to the TSX they replace.
 
-## ADR 0005 — Browser-local time is authoritative for the 12-hour period
+## ADR 0005 — Browser-local time is authoritative for the rolling window
 
-**Status:** accepted
+**Status:** accepted (amended when #25 replaced the fixed 12-hour period with a rolling window)
 
 **Context.** An Apps Script project has a `timeZone` in its manifest, and server code runs in
-it. The browser runs in the device's zone. `getPeriodStart()` picks midnight or noon from
-`Date.prototype.getHours()`, so if the two disagree the arcs and the hands are drawn against
-different periods — the failure is silent and looks like a data bug.
+it. The browser runs in the device's zone. Both the 12-hour rolling window
+(`ROLLING_WINDOW_LOOKBEHIND_HOURS = 3`, `ROLLING_WINDOW_LOOKAHEAD_HOURS = 8`, 330° total) and the
+1-hour rolling window (ADR 0011) anchor against browser-local time; if server and client disagree on
+the local zone, arcs and hands are drawn against different windows and the failure looks like a data
+bug.
 
 **Decision.** The server emits **ISO-8601 timestamps with explicit UTC offsets** and never
-sends a bare date-time. The client parses them and does all period maths in browser-local
+sends a bare date-time. The client parses them and does all window and angle maths in browser-local
 time. The manifest `timeZone` is set to the household zone for tidiness but is not relied on
 for correctness.
 
 **Consequences.**
 - Follows from ADR 0003 at no extra cost, and is the reason ADR 0003 is worth the discipline.
+- **The dial origin and the rolling window are distinct and usually disagree.** `dialOrigin`
+  (`src/shared/clock/scale.ts`) anchors `0°` at the top of the containing period or hour, whereas
+  `dialWindow` computes the visible rolling interval around `now`. That split predates the 1-hour
+  scale and belongs to browser-local timekeeping.
+- **One clock read per load, required rather than defaulted (#152).** `src/client/main.ts` /
+  `boot-coordinator.ts` hoists a single `loadedAt = now()` per boot and passes it through
+  non-optional parameters so the demo fixture anchor and the first rendered frame agree on the same
+  instant.
 - All-day events have no offset by nature (`CalendarApp` reports them as midnight-to-midnight
-  in the calendar's zone). They are excluded from the dial anyway — `filterEventsForPeriod`
-  drops them — and belong in a separate aside. Their wire format needs its own decision when
-  that aside is built.
-- DST transition days contain a 23- or 25-hour civil day. One of that day's two periods is not
-  12 hours long, so arcs on it are proportionally skewed. NDWC has the same behaviour. Noted,
-  not fixed.
+  in the calendar's zone). They are excluded from the dial's arcs (`filterEventsForPeriod` drops
+  them) and rendered in the agenda's dedicated all-day band (`src/shared/clock/all-day.ts`).
+- DST transition days contain a 23- or 25-hour civil day, so rolling spans across a transition
+  inherit standard local clock arithmetic. Noted, not special-cased.
 - The client reads "now" through a single time source (`src/shared/clock/time-source.ts`), which
   `?now=` / `?freeze=1` displace for visual review (#72). That sits **inside** this decision rather
   than beside it: the pin is browser-side, `doGet` passes the parameter through as authored and
@@ -187,6 +207,10 @@ second open tab does not multiply calendar reads.
 
 **Consequences.**
 - ~288 calendar reads per day. Comfortably inside quota.
+- **The whole calendar day is fetched in one request.** `getFetchWindow` (`src/shared/clock/clock-utils.ts`)
+  unions the civil day with the rolling window so `getEvents` returns one array shared by both the
+  dial and the agenda panel; a second server call for the panel would double `google.script.run`
+  latency for no benefit.
 - Up to 5 minutes of staleness after an event is edited elsewhere. Acceptable for a wall
   display; a manual refresh affordance is cheap to add if it grates.
 - ~~Failure states need designing~~ — **shipped, in `src/client/schedule-status.ts`, and with a
@@ -623,6 +647,34 @@ less.
 **Revisit when** the pilot board is up (#10) and the panel has been looked at from the back of the
 room, or if a target display falls outside 16:9–16:10.
 
+**Invariants and shipped refinements governing the divided display** (#138, #169, #171, #174, #176, #208):
+
+- **Truncation beats occlusion.** When two visual failures are in tension, a clipped or truncated
+  card loses to a covered arc — a floating card is the sole copy of a title that did not fit its
+  arc, whereas a covered arc keeps its colour, angular position, and agenda row.
+- **Width and vertical separability peak in opposite quadrants.** On a circular locus, a card at 12
+  or 6 o'clock gets 700.8 units (65 chars/line) and cannot separate vertically from a neighbour at
+  all (`dy/dθ = 0`); at 3 or 9 o'clock it gets 105.1 units (8 chars/line) and separates fastest
+  (5.20 u/deg). Usable card width is a property of angular position, not title length.
+- **Each half of the divided display is readable on its own** (wording provisional for owner review).
+  A viewer reading only the dial or only the agenda panel should not need to cross-reference the
+  other half — with one explicit exception: an agenda card standing in for an overflowing arc whose
+  floating label was promoted into the agenda receives a leader line
+  (`src/shared/clock/agenda-leaders.ts`). Agenda cards display clock times by default unless the
+  viewer explicitly turns `showDigitalTimes` off (#241).
+- **The panel's vertical axis is order, not time.** Card height comes from title wrapping and
+  trailing metadata lines alone; duration-proportional heights are rejected because they re-import
+  the sliver failure that short arcs already exhibit on the dial.
+- **One card renderer, two layouts, and swatch as identity channel.** Floating labels and agenda
+  cards share `eventCardNodes` (`src/client/render/event-card.ts`). Every card carries a flush-left
+  vivid colour swatch (`src/shared/clock/card-swatch.ts`) because a 20% wash and border measure
+  ~1.00:1 against the card ground for the light half of the palette, making the swatch the card's
+  sole reliable colour-identity channel.
+- **Adaptive board modes and side placement.** The shipped panel adapts across three modes in
+  `src/shared/clock/panel-layout.ts` — narrow `183u` (16:10), wide `252u` (16:9 when per-side
+  margin clears `145u`), and a `124u`-tall bottom horizontal strip on narrow/portrait boards (#171)
+  — and places the side column on whichever side has more upcoming arcs (`src/shared/clock/agenda-side.ts`).
+
 ## ADR 0010 — Staging tracks `main`, production is promoted by hand
 
 **Status:** accepted
@@ -721,6 +773,149 @@ move what production is pinned to. It also keeps `SCRIPT_ID` and the manifest si
 
 ---
 
+## ADR 0011 — The 1-hour scale is a second mode, not a second band
+
+**Status:** accepted (#86, #205)
+
+**Context.** Every dial decision is judged against five product constraints:
+1. **Position means clock time** — arcs sit at the angular positions of the hands that measure them.
+2. **Legible at classroom distance** — read across a room on a wall display, not at desk range.
+3. **Not colour alone** — position, shape, swatch, and text carry meaning alongside hue.
+4. **No second glance** — if a prettier layout takes a second glance to decode, it loses.
+5. **Minimal chrome** — interactive controls stay in the top bar (ADR 0008) or opt-in overlays so
+   the passive wall display stays uncluttered.
+
+Short classroom transitions (5–20 minutes) compress into narrow slivers on a 12-hour dial. Adding a
+second concentric time band would break constraint 1 (two different time scales on one face) and
+cost band radius from every 12-hour arc.
+
+**Decision.** Ship the **1-hour scale as a second dial mode** (`ONE_HOUR_SCALE` in
+`src/shared/clock/scale.ts`), toggled from the top bar or `?scale=1h`:
+- One revolution equals **60 minutes at 6°/minute**.
+- Its rolling window runs **5 minutes behind and 50 minutes ahead** — 55 minutes = **330°**,
+  leaving the same 30° gap as the 12-hour dial's 3h-behind / 8h-ahead window (`TWELVE_HOUR_SCALE`).
+  Centred (`30 + 30`) and hour-aligned windows were rejected because matching 330° preserves the
+  same gap, seam, and track geometry across both modes.
+- **Both numeral rings stay drawn** (`src/client/render/clock-face.ts`); switching modes moves
+  visual emphasis rather than hiding the other reference ring.
+- **The hour hand shortens as well as greys** (`ONE_HOUR_HOUR_HAND_RADIUS = 0.43` in
+  `clock-face.ts`): greying alone leaves the hand pointing past the inner hour numerals at nothing.
+
+**Consequences.**
+- Any scale-independent angular constant (`FEATHER_DEGREES`, `MIN_ARC_DEGREES`) must be checked on
+  **both** scales before shipping: 7.5° is 15 minutes on 12h and 75 seconds on 1h.
+- The demo fixture (`src/client/sample-events.ts`) stays unified across both scales (#212) so every
+  visual review covers both modes against known states.
+
+---
+
+## ADR 0012 — Window-edge feathering and live event drain masks
+
+**Status:** accepted (#22, #71, #76, #206)
+
+**Context.** On a rolling 330° dial, events cross the window boundaries and `now` passes continuously
+through in-progress events. Hard cuts at a window edge look identical to an event that actually
+starts or ends there, and binary elapsed/live states make a 55-minute-old 1-hour event look
+identical to one that has not started.
+
+**Decision.** Apply SVG gradient masks for both window-edge clamping (`src/shared/clock/feather.ts`)
+and live event draining (`src/shared/clock/drain.ts`, `src/client/render/event-arc.ts`):
+- **Window-edge feathering:** an arc clamped by a window boundary fades to transparent over
+  `FEATHER_DEGREES = 10°`, capped at `FEATHER_MAX_SPAN_RATIO = 0.35` per end so a short arc held
+  open by `MIN_ARC_DEGREES` stays visible. Feathering supplements `MIN_ARC_DEGREES` rather than
+  replacing it.
+- **Live event drain** reuses `FEATHER_DEGREES` and `FEATHER_MAX_SPAN_RATIO` and encodes **three
+  non-obvious decisions** that look like off-by-one bugs if "tidied":
+  1. **Solid occlusion wedges alongside the gradient ramps.** A mask gradient alone only softens an
+     edge and left **65–83% of the spent side untouched** (#71). Each boundary pairs its gradient
+     ramp with a solid `#000000` `OccludedSpan` wedge padded past the boundary.
+  2. **Both ramps straddle `now` rather than starting at it.** Anchored at `now`, 50% fill landed
+     5.0° past `now` and full fill 10° past it — 10 and 20 minutes late on the 12-hour dial.
+     Centring each ramp on `now` places the 50% crossover exactly on `now`, and each solid
+     occlusion stops at **its ramp's opaque end**, not at `now` (`HALF_RAMP = 2.625°` pinned in
+     `src/client/render/event-arc.test.ts`).
+  3. **A title crossing the seam draws once per side and splits where the two text colours cross.**
+     `textFlipCoverage` (`src/shared/clock/contrast.ts`) picks the crossover point that maximises
+     minimum contrast across the ramp (**4.37:1** max-min vs 2.35:1 unsplit).
+
+**Consequences.**
+- `computeDrainFraction` computes progress from **true** window-clamped angles and maps that
+  fraction onto drawn arc masks, so `MIN_ARC_DEGREES` widening never distorts where `now` sits.
+- Any in-progress event triggers the 1 Hz dial rebuild (`hasEventInProgress` in
+  `src/shared/clock/clock-utils.ts`) so the drain animates continuously with the second hand.
+
+---
+
+## ADR 0013 — Pedagogical text toggles and contrast floors
+
+**Status:** accepted (#27, #178, #191, #207, #241)
+
+**Context.** Classroom displays serve mixed audiences: younger learners benefit from seeing digital
+clock times and durations alongside the analog dial, while teachers running clock-reading lessons
+need to hide digital times or durations independently without losing the schedule. Separately,
+contrast thresholds were previously maintained as four scattered constants across arc, connector,
+and contrast modules without a single governing rule.
+
+**Decision.**
+- **Board-wide pedagogical toggles (`src/shared/preferences.ts`):**
+  - `showEventDurations` (default `true`, overridable via `?durations=0|1`): one board-wide boolean
+    promising that **every card states its length and every titled arc states its length** (with
+    "every named event states its length" as the destination). Text was chosen over tick-counting
+    so lengths remain readable at a glance. The agenda panel is an additional surface and never a
+    link the promise depends on, keeping `showAgendaPanel` independent. Arc `aria-label` spoken
+    durations remain **unconditional** so assistive tech is never degraded by a visual toggle.
+  - `showDigitalTimes` (default `true`, overridable via `?times=0|1`): independently toggles
+    digital clock-time ranges on agenda cards without hiding durations, swatches, or the analog
+    dial.
+- **Explicit contrast floors by element class:**
+  - **Graphical objects — 3:1 floor** measured on the **composited** colour over its actual ground
+    at the element's own alpha: live arc fills (`FILL_MIN_CONTRAST = 3` at
+    `ARC_FILL_OPACITY = 0.85` over `BAND_BACKGROUND = "#0c0e12"`) and floating-label connectors
+    (`CONNECTOR_MIN_CONTRAST = 3` at `CONNECTOR_OPACITY = 0.6`).
+  - **Text and elapsed arc outlines — 4.5:1 floor** (`DEFAULT_MIN_CONTRAST = 4.5` in
+    `src/shared/clock/contrast.ts`, `OUTLINE_MIN_CONTRAST = 4.5` in `event-arc.ts`).
+  - **Live vs elapsed is carried by shape, not colour:** elapsed arcs set `ELAPSED_FILL_OPACITY = 0`
+    (hollow outline vs filled band) so colour-vision differences never conflate spent and upcoming
+    events.
+
+**Consequences.**
+- Any theme or palette change must compute composited contrast against the real ground (never
+  against `--card` when the element paints over `--page` / `BAND_BACKGROUND`).
+
+---
+
+## ADR 0014 — Countdown timer and Event Details Card
+
+**Status:** accepted (#42–#48, #208, #231)
+
+**Context.** Teachers run short lesson countdowns on the same classroom wall display that shows the
+day's schedule, and occasionally need to read a truncated event title or launch a countdown for the
+currently running calendar block without leaving the display.
+
+**Decision.**
+- **Seam-anchored one-minute bands and solid pie mode (`src/shared/clock/timer.ts`):** every
+  equal-area concentric timer band anchors its seam to the start instant's second-of-minute so
+  each band represents **exactly 60 seconds** while the draining edge stays aligned with the second
+  hand. Viewers may toggle between equal-area bands and a solid pie (`timerStyle: 'bands' | 'pie'`)
+  and between `empties` and `fills` directions (`timerDirection`).
+- **Distinct completion semantics:** `TimerCompletionReason` separates `'expired'` from `'stopped'`
+  so expiry cues (`shouldPlayCompletionCue`) fire only when a countdown reaches zero naturally. The
+  expired visual state uses calm sky-blue (`TIMER_BLUE = "#38bdf8"` in
+  `src/client/render/timer-face.ts`) rather than red to avoid unnecessary classroom urgency cues.
+- **Integrated surface and mis-tap guards:** an active timer replaces the clock face while leaving
+  the agenda panel in place, controlled via a persistent Skylight-style top-bar toggle pill
+  (`src/client/teacher-bar.ts`) showing live remaining time. Clearing or replacing an active timer
+  requires inline confirmation (`#47`) to guard against accidental taps.
+- **Opt-in Event Details Card (`src/client/event-details-card.ts`, #231):** tapping an event arc or
+  agenda card opens a modal showing the full untruncated title, time range, and duration — plus a
+  `"Start Timer Until Event Ends"` shortcut whenever `now` falls inside that event's window.
+
+**Consequences.**
+- Single active timer only (no concurrent multi-timer stack); starting a timer from an event card
+  reuses the same `#47` replace confirmation if a timer is already running.
+
+---
+
 ## Platform constraints
 
 Hard limits of the Apps Script + `HtmlService` runtime. These are not preferences to revisit —
@@ -728,6 +923,20 @@ they are the shape of the platform, and several ADRs above exist only to work ar
 
 **No ES modules server-side.** `.gs` files share a single global scope with no `import` or
 `export`, and entry points must be reachable as top-level functions. → ADR 0002.
+
+**No unelidable top-level side effects in `src/shared/` (#207, #193).** `src/server/map-event.ts`
+imports `relativeLuminance` through the `src/shared/clock` barrel, putting that barrel inside
+`build/Code.gs`'s import graph. Bare numeric literals and pure functions tree-shake cleanly, but
+module-scope expressions esbuild cannot prove side-effect-free do not — measured twice: **+549
+bytes** for a barrel-exported emoji `new RegExp(...)` and **+322 bytes** for `PANEL_CARD_FONT_SIZE`
+computed via `roundCoord(...)` at module scope (#194). `emoji.ts` is deliberately excluded from the
+barrel with lazily cached regexes, and `PANEL_CARD_FONT_SIZE` stays a literal so dial geometry and
+emoji tables stay out of `Code.gs`.
+
+**Preferences wire format is `key=value;`, never JSON (#208).** Stored preferences are templated
+into `Index.html` via `<?= ?>` (`src/shared/preferences.ts`). Encoding as semicolon-delimited
+`key=value` pairs containing no HTML-special characters guarantees safe round-tripping without
+escaping hazards; tests assert this invariant over the whole registry rather than a fixed list.
 
 **Client JavaScript cannot be served as a file.** It has to be inlined from an `.html` file via
 `HtmlService` templating; there is no path on an origin we control that serves a `.js` file.
@@ -834,6 +1043,14 @@ concerns cleanly.
 Neither is a design flaw in the inherited algorithm; both were consequences of pointing it at a
 denser input than it was built for, and both have since been answered.
 
+Two geometric invariants keep the ring and angle layer sound:
+- **Angles are never reduced modulo 360 inside geometry calculations (#208).** `normaliseAngle`
+  exists solely for directional questions (such as quadrant selection); `assignRings` rebases
+  intervals onto the rolling window start so events crossing 12 o'clock never invert interval order.
+- **On-arc titles stop at two-deep stacks (`MAX_ON_ARC_TITLE_DEPTH = 2` in `event-arc.ts`).**
+  Stacks three or more rings deep omit unreadable arc titles and route labels through floating
+  cards or agenda leaders, while keeping event emojis sized to the ring for legibility.
+
 ---
 
 ## Inherited work
@@ -860,6 +1077,20 @@ The rendering layer does not lift. NDWC's four components — `clock-face.tsx` (
 `event-arc.tsx` (218), `floating-label.tsx` (175), `analog-clock.tsx` (259) — are rewritten as
 SVG DOM builders per ADR 0004. Their SVG *structure* carries over closely; only the way the
 elements get created changes.
+
+---
+
+## Testing conventions
+
+- **Guard regexes must throw on zero matches (#208).** Specs that extract invariants from source or
+  docs (for example `sourceSays` in `src/client/main-load-order.test.ts` and `readmeSays` in
+  `src/client/clock-pin.test.ts` and `src/client/render/analog-clock.test.ts`) throw immediately
+  when a pattern matches nothing instead of asserting vacuously.
+- **Parsed-figure counts require a non-zero floor.** Any test iterating over extracted tables or
+  figure rows asserts a minimum match count so deleting a row cannot pass silently.
+- **Render before trusting visual changes.** Unit and jsdom suites verify geometry and attributes,
+  not legibility; rendered changes require pinned Chromium checks of `build/preview.html`
+  (see `AGENTS.md`).
 
 ---
 
