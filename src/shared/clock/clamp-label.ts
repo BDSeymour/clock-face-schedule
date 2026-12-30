@@ -11,6 +11,14 @@
 
 const OVERFLOW_RATIO = 0.1;
 
+/**
+ * Horizontal breathing room reserved between a floating label card's painted outer edge (including
+ * half its stroke width) and the clock-facing edge of a visible side agenda panel (#294).
+ *
+ * At `1920×1080` (`1.3896 px/u`), `14 u` is `19.45 px`; at `1920×1200` (`1.5440 px/u`), `21.62 px`.
+ */
+export const PANEL_LABEL_GUTTER_UNITS = 14;
+
 export interface ClockBox {
   /** SVG y of the top edge of the dial, including the arc band. */
   top: number;
@@ -38,6 +46,14 @@ export interface ClockBox {
    * behaviour rather than a degraded one.
    */
   labelAllowance?: number;
+  /**
+   * Per-side horizontal allowances measured from `left` and `right` (#294). When provided, each
+   * overrides `labelAllowance` on its own side (still floored against the inherited
+   * `width * OVERFLOW_RATIO`) so a visible side agenda panel can reserve a panel-facing gutter
+   * without shrinking the outer viewport margin.
+   */
+  leftLabelAllowance?: number;
+  rightLabelAllowance?: number;
 }
 
 function clamp(value: number, lower: number, upper: number): number {
@@ -54,8 +70,9 @@ function clamp(value: number, lower: number, upper: number): number {
  * page already pays for either way: `--label-frame: 7.3vmin` is 51.29 units on every viewport,
  * against the 50.4 past the viewBox this allowance permits.
  */
-function horizontalAllowance(clockBox: ClockBox): number {
-  return Math.max(clockBox.width * OVERFLOW_RATIO, clockBox.labelAllowance ?? 0);
+export function horizontalAllowance(clockBox: ClockBox, side: 'left' | 'right'): number {
+  const override = side === 'left' ? clockBox.leftLabelAllowance : clockBox.rightLabelAllowance;
+  return Math.max(clockBox.width * OVERFLOW_RATIO, override ?? clockBox.labelAllowance ?? 0);
 }
 
 /**
@@ -90,9 +107,8 @@ export function clampLabelPosition(
     clockBox.bottom + verticalAllowance
   );
 
-  const allowance = horizontalAllowance(clockBox);
-  const leftLimit = clockBox.left - allowance + halfWidth;
-  const rightLimit = clockBox.right + allowance - halfWidth;
+  const leftLimit = clockBox.left - horizontalAllowance(clockBox, 'left') + halfWidth;
+  const rightLimit = clockBox.right + horizontalAllowance(clockBox, 'right') - halfWidth;
 
   // A card wider than the whole allowance band cannot satisfy both edges. Centring it spills
   // evenly on both sides, which reads far better than pinning it hard against one.
@@ -118,10 +134,9 @@ export function clampLabelPosition(
  * binding constraint instead and the width saturates at 155.2, so no board gets more than thirteen.
  */
 export function labelWidthLimit(x: number, clockBox: ClockBox): number {
-  const allowance = horizontalAllowance(clockBox);
   const room = Math.min(
-    x - (clockBox.left - allowance),
-    clockBox.right + allowance - x
+    x - (clockBox.left - horizontalAllowance(clockBox, 'left')),
+    clockBox.right + horizontalAllowance(clockBox, 'right') - x
   );
   return Math.max(0, room * 2);
 }

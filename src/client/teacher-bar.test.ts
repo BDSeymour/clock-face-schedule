@@ -102,7 +102,7 @@ describe("the scale switch", () => {
     expect(group.getAttribute("role")).toBe("radiogroup");
     expect(group.getAttribute("aria-label")).toBe("Dial scale");
     expect(agendaGroup.getAttribute("role")).toBe("radiogroup");
-    expect(agendaGroup.getAttribute("aria-label")).toBe("Agenda mode");
+    expect(agendaGroup.getAttribute("aria-label")).toBe("Schedule scope");
     expect(bar.element.getAttribute("aria-label")).toBe("Display controls");
     expect(bar.element.getAttribute("role")).toBe("toolbar");
     expect(bar.element.tagName).toBe("DIV");
