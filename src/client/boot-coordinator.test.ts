@@ -15,6 +15,7 @@ import {
   EXPIRY_CHIME_REPEAT_MS,
   FETCH_MARGIN_HOURS,
   POLL_INTERVAL_MS,
+  PREVIEW_IDLE_TIMEOUT_MS,
   TICK_INTERVAL_MS,
   bootDisplay,
   chosenAgendaMode,
@@ -1604,5 +1605,288 @@ describe("bootDisplay coordinator (#156)", () => {
     menuBtn.click();
     expect(drawer.hasAttribute("hidden")).toBe(false);
     expect(fixtures.display.querySelector('[data-testid="timer-clear-dialog"]')).toBeNull();
+  });
+
+  it("mounts preview controls in liveSlot, keeps activeTimer & schedule-status on real wall clock, guards stale fetches, reformats pill on timeFormat toggle, and auto-returns after 15m idle (#277)", async () => {
+    const fixtures = createDomFixtures({ demo: false });
+    const timers = createManualTimers();
+    let realNow = new Date(2026, 11, 28, 9, 0, 0, 0);
+    const savedCalls: string[] = [];
+
+    interface PendingFetch {
+      args: unknown[];
+      resolve: (events: ClockEventInput[]) => void;
+    }
+    const pendingFetches: PendingFetch[] = [];
+
+    const liveEvent: ClockEventInput = {
+      id: "live-1",
+      title: "Live Morning Reading",
+      startDate: new Date(2026, 11, 28, 9, 0, 0, 0).toISOString(),
+      endDate: new Date(2026, 11, 28, 10, 0, 0, 0).toISOString(),
+      isAllDay: false,
+      fallbackColor: "#3b82f6",
+    };
+    const previewEvent: ClockEventInput = {
+      id: "preview-1",
+      title: "Preview Afternoon Art",
+      startDate: new Date(2027, 0, 4, 14, 0, 0, 0).toISOString(),
+      endDate: new Date(2027, 0, 4, 15, 0, 0, 0).toISOString(),
+      isAllDay: false,
+      fallbackColor: "#eab308",
+    };
+
+    const handle = bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(realNow.getTime()),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: <T>(name: string, ...args: unknown[]): Promise<T> => {
+        if (name === "savePreferences") {
+          savedCalls.push(String(args[0] ?? ""));
+          return Promise.resolve("" as unknown as T);
+        }
+        if (name === "getEvents") {
+          return new Promise<T>((resolve) => {
+            pendingFetches.push({
+              args,
+              resolve: (events) => resolve(events as unknown as T),
+            });
+          });
+        }
+        return Promise.resolve("" as unknown as T);
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+
+    // Resolve initial live fetch.
+    expect(pendingFetches).toHaveLength(1);
+    pendingFetches[0].resolve([liveEvent]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fixtures.status.hasAttribute("hidden")).toBe(true);
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-live-1"]')).not.toBeNull();
+
+    // Start a 5-minute active timer at realNow (09:00:00).
+    const timerBtn = fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    timerBtn.click();
+    (fixtures.display.querySelector('[data-preset-minutes="5"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    expect(timerBtn.dataset["timerState"]).toBe("running");
+
+    // Open menu -> live section is visible above Display preferences with preview controls.
+    const menuBtn = fixtures.bar.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement;
+    menuBtn.click();
+    const liveSection = fixtures.display.querySelector(
+      '[data-testid="side-drawer-live-section"]'
+    ) as HTMLElement;
+    expect(liveSection.hasAttribute("hidden")).toBe(false);
+    const input = fixtures.display.querySelector(
+      '[data-testid="preview-datetime-input"]'
+    ) as HTMLInputElement;
+    expect(input.value).toBe("2026-12-28T09:00");
+
+    // Enter UI preview mode for a future date (2027-01-04 14:15).
+    const savesBeforePreview = savedCalls.length;
+    input.value = "2027-01-04T14:15";
+    (fixtures.display.querySelector('[data-testid="preview-apply-button"]') as HTMLButtonElement).click();
+
+    // Drawer closed, preview mode active, fuchsia styling + exit button + top-bar pill shown, #status stays hidden (0 px cost).
+    const drawer = fixtures.display.querySelector('[data-testid="side-drawer-backdrop"]') as HTMLElement;
+    expect(drawer.hasAttribute("hidden")).toBe(true);
+    expect(savedCalls).toHaveLength(savesBeforePreview);
+    expect(fixtures.status.hasAttribute("hidden")).toBe(true);
+    expect(
+      fixtures.dial.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
+    ).toBe("true");
+    expect(fixtures.dial.querySelector('[data-testid="clock-preview-exit"]')).not.toBeNull();
+    const pill = fixtures.bar.querySelector('[data-testid="preview-bar-pill"]') as HTMLButtonElement;
+    expect(pill.hasAttribute("hidden")).toBe(false);
+    expect(pill.querySelector(".preview-bar-pill-label")?.textContent).toContain("2:15 PM");
+
+    // Active timer is completely undisturbed by jumping preview forward a week.
+    expect(timerBtn.dataset["timerState"]).toBe("running");
+    expect(timerBtn.textContent).toContain("5:00");
+    realNow = new Date(realNow.getTime() + 10_000);
+    timers.fireInterval(TICK_INTERVAL_MS);
+    expect(timerBtn.textContent).toContain("4:50");
+    expect(timerBtn.dataset["timerState"]).toBe("running");
+
+    // Resolve preview fetch (gen 2) and simulate stale earlier fetch returning late (gen 1 ignored!).
+    expect(pendingFetches).toHaveLength(2);
+    pendingFetches[1].resolve([previewEvent]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-preview-1"]')).not.toBeNull();
+
+    // Trigger another preview change (gen 3), then a poll (gen 4), and resolve gen 3 AFTER gen 4.
+    menuBtn.click();
+    input.value = "2027-01-04T14:30";
+    (fixtures.display.querySelector('[data-testid="preview-apply-button"]') as HTMLButtonElement).click();
+    expect(pendingFetches).toHaveLength(3);
+    timers.fireInterval(POLL_INTERVAL_MS);
+    expect(pendingFetches).toHaveLength(4);
+    pendingFetches[3].resolve([previewEvent]);
+    await Promise.resolve();
+    await Promise.resolve();
+    // Stale gen 3 resolves with liveEvent — must be ignored!
+    pendingFetches[2].resolve([liveEvent]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-preview-1"]')).not.toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-live-1"]')).toBeNull();
+
+    // Verify schedule-status freshness used realNow (2026-12-28 09:00:10), NOT preview date (2027-01-04).
+    timers.fireInterval(POLL_INTERVAL_MS);
+    expect(pendingFetches).toHaveLength(5);
+    pendingFetches[4].resolve([previewEvent]);
+    await Promise.resolve();
+    await Promise.resolve();
+    // Next fetch fails -> status becomes stale showing realNow time (09:00), NOT 14:30.
+    menuBtn.click();
+    (drawer.querySelector('[data-testid="pref-time-format-24h"]') as HTMLInputElement).click();
+    expect(pill.querySelector(".preview-bar-pill-label")?.textContent).toContain("14:30");
+    // Fail a refresh and check status timestamp.
+    const failingBootTimers = createManualTimers();
+    const failFixtures = createDomFixtures({ demo: false });
+    let failCall = 0;
+    const failHandle = bootWithCleanup(activeHandles, {
+      mounts: failFixtures,
+      now: () => new Date(2026, 11, 28, 9, 5, 0, 0),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>(name: string): Promise<T> => {
+        if (name === "getEvents") {
+          failCall += 1;
+          if (failCall >= 3) throw new Error("offline");
+          return [] as unknown as T;
+        }
+        return "" as unknown as T;
+      },
+      setInterval: failingBootTimers.setInterval,
+      clearInterval: failingBootTimers.clearInterval,
+      setTimeout: failingBootTimers.setTimeout,
+      clearTimeout: failingBootTimers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    (failFixtures.bar.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement).click();
+    const failInput = failFixtures.display.querySelector(
+      '[data-testid="preview-datetime-input"]'
+    ) as HTMLInputElement;
+    failInput.value = "2027-05-01T18:45";
+    (
+      failFixtures.display.querySelector('[data-testid="preview-apply-button"]') as HTMLButtonElement
+    ).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    (failFixtures.bar.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement).click();
+    (
+      failFixtures.display.querySelector('[data-testid="pref-time-format-24h"]') as HTMLInputElement
+    ).click();
+    failingBootTimers.fireInterval(POLL_INTERVAL_MS);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(failFixtures.status.textContent).toBe("Schedule last updated 09:05");
+    failHandle.stop();
+
+    // 15-minute idle auto-return timer fires and exits preview mode cleanly.
+    const activeIdleTimers = timers.timeouts.filter(
+      (t) => !t.cleared && t.ms === PREVIEW_IDLE_TIMEOUT_MS
+    );
+    expect(activeIdleTimers).toHaveLength(1);
+    activeIdleTimers[0].cleared = true;
+    activeIdleTimers[0].fn();
+    expect(
+      fixtures.dial.querySelector('[data-testid="clock-face"]')?.hasAttribute("data-preview-mode")
+    ).toBe(false);
+    expect(fixtures.dial.querySelector('[data-testid="clock-preview-exit"]')).toBeNull();
+    expect(pill.hasAttribute("hidden")).toBe(true);
+
+    // Re-enter preview and confirm stop() clears the idle timer.
+    menuBtn.click();
+    input.value = "2027-01-04T15:00";
+    (fixtures.display.querySelector('[data-testid="preview-apply-button"]') as HTMLButtonElement).click();
+    const beforeStop = timers.timeouts.filter(
+      (t) => !t.cleared && t.ms === PREVIEW_IDLE_TIMEOUT_MS
+    );
+    expect(beforeStop).toHaveLength(1);
+    handle.stop();
+    expect(beforeStop[0].cleared).toBe(true);
+  });
+
+  it("activates UI preview styling only when ?previewUi=1 accompanies a clock pin, leaving plain ?now= pins unstyled (#277)", () => {
+    const plainFixtures = createDomFixtures({ demo: true });
+    const plainTimers = createManualTimers();
+    const pin = parseClockPin("04:15", "1", new Date(2026, 11, 28, 12, 0, 0, 0));
+    bootWithCleanup(activeHandles, {
+      mounts: plainFixtures,
+      clockPin: pin,
+      panelPermitted: true,
+      callServer: async <T>() => "" as unknown as T,
+      setInterval: plainTimers.setInterval,
+      clearInterval: plainTimers.clearInterval,
+      setTimeout: plainTimers.setTimeout,
+      clearTimeout: plainTimers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1&now=04:15&freeze=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    expect(
+      plainFixtures.dial
+        .querySelector('[data-testid="clock-face"]')
+        ?.hasAttribute("data-preview-mode")
+    ).toBe(false);
+    expect(plainFixtures.bar.querySelector('[data-testid="preview-bar-pill"]')).toBeNull();
+
+    const uiFixtures = createDomFixtures({ demo: true });
+    const uiTimers = createManualTimers();
+    bootWithCleanup(activeHandles, {
+      mounts: uiFixtures,
+      clockPin: pin,
+      panelPermitted: true,
+      callServer: async <T>() => "" as unknown as T,
+      setInterval: uiTimers.setInterval,
+      clearInterval: uiTimers.clearInterval,
+      setTimeout: uiTimers.setTimeout,
+      clearTimeout: uiTimers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1&now=04:15&freeze=1&previewUi=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    expect(
+      uiFixtures.dial.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
+    ).toBe("true");
+    expect(uiFixtures.dial.querySelector('[data-testid="clock-preview-exit"]')).not.toBeNull();
+    expect(
+      (uiFixtures.bar.querySelector('[data-testid="preview-bar-pill"]') as HTMLElement).hasAttribute(
+        "hidden"
+      )
+    ).toBe(false);
+    // Exiting via clock face ⏩ button returns cleanly to unstyled theme.
+    uiFixtures.dial
+      .querySelector('[data-testid="clock-preview-exit"]')
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(
+      uiFixtures.dial.querySelector('[data-testid="clock-face"]')?.hasAttribute("data-preview-mode")
+    ).toBe(false);
+    expect(
+      (uiFixtures.bar.querySelector('[data-testid="preview-bar-pill"]') as HTMLElement).hasAttribute(
+        "hidden"
+      )
+    ).toBe(true);
   });
 });

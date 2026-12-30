@@ -63,6 +63,11 @@ import {
   readDeploymentPreferenceWire,
   readPreferenceWire,
 } from "./preferences";
+import {
+  type PreviewControlsHandle,
+  formatPreviewPillLabel,
+  previewControls,
+} from "./preview-controls";
 import { type AgendaCardAnchor, type AgendaPanelHandle, agendaPanel } from "./render/agenda-panel";
 import {
   type AnalogClockHandle,
@@ -102,6 +107,7 @@ import {
 export const TICK_INTERVAL_MS = 1_000;
 export const POLL_INTERVAL_MS = 5 * 60 * 1_000;
 export const EXPIRY_CHIME_REPEAT_MS = 2_800;
+export const PREVIEW_IDLE_TIMEOUT_MS = 15 * 60 * 1_000;
 export const ABANDONED_WRITE_NOTICE_MS = 8_000;
 export const ABANDONED_WRITE_NOTICE =
   "Couldn't save setting — display will keep using it until reload";
@@ -651,7 +657,19 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     deps.clockPin !== undefined
       ? deps.clockPin
       : readClockPin(dial instanceof HTMLElement ? dial : null, readSearch(), new Date());
-  const now: TimeSource = deps.now ?? createTimeSource(clockPin);
+  const realNow: TimeSource = deps.now ?? createTimeSource(clockPin);
+
+  const initialPreviewUi =
+    clockPin !== null && new URLSearchParams(readSearch()).get("previewUi") === "1";
+  let previewDate: Date | null =
+    initialPreviewUi && clockPin !== null ? new Date(clockPin.origin.getTime()) : null;
+  let previewIdleTimerId: number | null = null;
+  let fetchGeneration = 0;
+
+  // Swappable display clock (#277): schedule/dial/agenda read `displayNow()`, while active timers
+  // and fetch-freshness timestamps strictly read `realNow()`.
+  const displayNow: TimeSource = () =>
+    previewDate !== null ? new Date(previewDate.getTime()) : realNow();
 
   let disposed = false;
   let notices: string[] = [];
@@ -745,7 +763,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   let currentEvents: ClockEventInput[] = [];
 
   // One read for the whole load so dial, panel, and demo fixture anchor agree on the instant (#152).
-  const loadedAt = now();
+  const loadedAt = displayNow();
   let lastTickAt = loadedAt;
   let lastAgendaMinute = Math.floor(loadedAt.getTime() / 60_000);
   let lastAgendaNamesKey = "";
@@ -863,6 +881,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
 
   let barHandle: TeacherBarHandle | null = null;
   let drawerHandle: SideDrawerHandle | null = null;
+  let previewControlsHandle: PreviewControlsHandle | null = null;
   let activeTimer: TimerState | null = null;
   let activeTimerSettings: ActiveTimerSettings = {
     style: preferences.get().timerStyle,
@@ -1023,7 +1042,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const step = (): void => {
       timerAnimFrameId = null;
       if (!shouldAnimateTimer()) return;
-      advanceActiveTimer(now());
+      advanceActiveTimer(realNow());
       if (shouldAnimateTimer()) {
         timerAnimFrameId = requestAnimationFrameFn(step);
       }
@@ -1143,7 +1162,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         ...snapshot,
         onPause: () => {
           if (!activeTimer) return;
-          const instant = now();
+          const instant = realNow();
           activeTimer = pauseTimer(activeTimer, instant);
           persistTimerState(activeTimer);
           stopTimerAnimation();
@@ -1153,7 +1172,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         onResume: () => {
           if (!activeTimer) return;
           clearResumeAudioUnlock();
-          const instant = now();
+          const instant = realNow();
           activeTimer = resumeTimer(activeTimer, instant);
           persistTimerState(activeTimer);
           updateTimerFace(instant);
@@ -1165,7 +1184,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
           clearResumeAudioUnlock();
           stopExpiryChimeRepeat();
           unlockTimerAudio(activeTimerSettings.muted);
-          const instant = now();
+          const instant = realNow();
           activeTimer = restartTimer(activeTimer, instant);
           persistTimerState(activeTimer);
           updateTimerFace(instant);
@@ -1245,7 +1264,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       ...settings,
       resolvedAccent: settings.accentColor ? resolveTimerAccent(settings.accentColor) : undefined,
     };
-    const startInstant = now();
+    const startInstant = realNow();
     activeTimer = startTimer(durationSeconds, startInstant);
     persistTimerState(activeTimer);
     closePopover(false);
@@ -1311,10 +1330,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
           });
           return;
         }
-        const freshRemaining = computeEventRemainingSeconds(event, now());
+        const freshRemaining = computeEventRemainingSeconds(event, displayNow());
         if (freshRemaining <= 0) {
           closeClearConfirmDialog();
-          detailsHandle?.update(now());
+          detailsHandle?.update(displayNow());
           return;
         }
         startTimerForDuration(freshRemaining, eventColor);
@@ -1401,7 +1420,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
 
     const handle = eventDetailsCard({
       event,
-      now: now(),
+      now: displayNow(),
       timeFormat: currentTimeFormat,
       isTopmost: () => clearDialogHandle === null && popoverHandle === null,
       onStartTimerUntilEnd: (remainingSec) => {
@@ -1536,36 +1555,42 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
     const nextView: TeacherBarTimerView = currentView === "timer" ? "clock" : "timer";
     setDisplayView(nextView);
-    syncTimerBar(now());
+    syncTimerBar(realNow());
   }
 
   // Panel ticks before the dial so floating-label suppression sees current card anchors (#172).
+  // Display surfaces follow `displayNow()`, while active timers always tick against `realNow()`.
   tickIntervalId = setIntervalFn(() => {
-    const at = now();
-    lastTickAt = at;
-    panel?.setTime(at);
-    const minuteNow = Math.floor(at.getTime() / 60_000);
+    const displayAt = displayNow();
+    lastTickAt = displayAt;
+    panel?.setTime(displayAt);
+    const minuteNow = Math.floor(displayAt.getTime() / 60_000);
     const namesNow = panel ? panelNamedKey(panel.namedIds()) : "";
     if (minuteNow !== lastAgendaMinute || namesNow !== lastAgendaNamesKey) {
       lastAgendaMinute = minuteNow;
       lastAgendaNamesKey = namesNow;
-      updateAgendaSide(at);
+      updateAgendaSide(displayAt);
     }
-    clock.setTime(at);
+    clock.setTime(displayAt);
     if (activeTimer) {
-      advanceActiveTimer(at);
+      advanceActiveTimer(realNow());
     }
-    detailsHandle?.update(at);
+    detailsHandle?.update(displayAt);
   }, TICK_INTERVAL_MS);
 
   let refreshFixture: (() => void) | null = null;
 
   function seatFixture(forScale: DialScaleId): void {
+    const previewPin: ClockPin | null =
+      previewDate !== null
+        ? { origin: new Date(previewDate.getTime()), frozen: true, displaced: true }
+        : clockPin;
+    const anchorAt = previewDate !== null ? new Date(previewDate.getTime()) : loadedAt;
     refreshFixture = fixtureRefresher({
       scale: forScale,
-      pin: clockPin,
-      loadedAt,
-      now,
+      pin: previewPin,
+      loadedAt: anchorAt,
+      now: displayNow,
       setEvents: (events) => applyEvents(events, lastTickAt),
     });
     refreshFixture();
@@ -1637,6 +1662,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       currentTimeFormat = patch.timeFormat;
       panel?.setTimeFormat(currentTimeFormat);
       refreshTimeFormatNotices();
+      if (previewDate !== null) {
+        barHandle?.setPreviewLabel(formatPreviewPillLabel(previewDate, currentTimeFormat));
+      }
     }
 
     if (patch.showDigitalTimes !== undefined) {
@@ -1721,6 +1749,70 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     drawerHandle?.setValues(drawerPreferenceSnapshot());
   }
 
+  let triggerPreviewScheduleRefresh = (): void => {
+    if (showingFixture) seatFixture(currentScale);
+  };
+
+  function clearPreviewIdleTimer(): void {
+    if (previewIdleTimerId !== null) {
+      clearTimeoutFn(previewIdleTimerId);
+      previewIdleTimerId = null;
+    }
+  }
+
+  function armPreviewIdleTimer(): void {
+    clearPreviewIdleTimer();
+    if (disposed || previewDate === null) return;
+    previewIdleTimerId = setTimeoutFn(() => {
+      previewIdleTimerId = null;
+      if (!disposed && previewDate !== null) {
+        exitPreviewMode();
+      }
+    }, PREVIEW_IDLE_TIMEOUT_MS);
+  }
+
+  function syncPreviewSurfaces(displayAt: Date): void {
+    lastTickAt = displayAt;
+    lastAgendaMinute = Math.floor(displayAt.getTime() / 60_000);
+    clock.setTime(displayAt);
+    panel?.setTime(displayAt);
+    updateAgendaSide(displayAt);
+    detailsHandle?.update(displayAt);
+  }
+
+  function enterPreviewMode(
+    nextDate: Date,
+    options: { closeDrawer?: boolean } = {}
+  ): void {
+    if (disposed) return;
+    previewDate = new Date(nextDate.getTime());
+    const displayAt = displayNow();
+    if (currentView !== "clock") {
+      setDisplayView("clock");
+    }
+    clock.setPreviewMode(true, exitPreviewMode);
+    syncPreviewSurfaces(displayAt);
+    barHandle?.setPreviewLabel(formatPreviewPillLabel(displayAt, currentTimeFormat));
+    previewControlsHandle?.setPreviewDate(displayAt);
+    armPreviewIdleTimer();
+    if (options.closeDrawer) {
+      drawerHandle?.close({ restoreFocus: false });
+    }
+    triggerPreviewScheduleRefresh();
+  }
+
+  function exitPreviewMode(): void {
+    if (disposed || previewDate === null) return;
+    previewDate = null;
+    clearPreviewIdleTimer();
+    const displayAt = displayNow();
+    clock.setPreviewMode(false);
+    syncPreviewSurfaces(displayAt);
+    barHandle?.setPreviewLabel(null);
+    previewControlsHandle?.setPreviewDate(null);
+    triggerPreviewScheduleRefresh();
+  }
+
   function handleMenuBarClick(): void {
     if (!drawerHandle) return;
     if (drawerHandle.isOpen()) {
@@ -1730,6 +1822,11 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     closePopover(false);
     closeEventDetails();
     closeClearConfirmDialog();
+    if (previewDate === null) {
+      previewControlsHandle?.prefill(displayNow());
+    } else {
+      armPreviewIdleTimer();
+    }
     barHandle?.setMenuOpen(true);
     drawerHandle.open();
   }
@@ -1745,6 +1842,16 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         return trigger instanceof HTMLElement ? trigger : null;
       },
     });
+    previewControlsHandle = previewControls({
+      initialDate: previewDate,
+      onApply: (nextDate) => enterPreviewMode(nextDate, { closeDrawer: true }),
+      onExit: exitPreviewMode,
+      onInteract: () => {
+        if (previewDate !== null) armPreviewIdleTimer();
+      },
+    });
+    drawerHandle.liveSlot.append(previewControlsHandle.element);
+    drawerHandle.setHasLiveContent(true);
     (displayRoot ?? document.body).append(drawerHandle.element);
 
     barHandle = teacherBar({
@@ -1754,8 +1861,16 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       onAgendaModeChange: changeAgendaMode,
       onTimerClick: handleTimerBarClick,
       onMenuClick: handleMenuBarClick,
+      onExitPreview: exitPreviewMode,
     });
     barHost.append(barHandle.element);
+  }
+
+  if (previewDate !== null) {
+    clock.setPreviewMode(true, exitPreviewMode);
+    barHandle?.setPreviewLabel(formatPreviewPillLabel(previewDate, currentTimeFormat));
+    previewControlsHandle?.setPreviewDate(previewDate);
+    armPreviewIdleTimer();
   }
 
   // Restore any persisted active timer on live loads (#276); expired records are silently dismissed.
@@ -1786,6 +1901,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     if (disposed) return;
     disposed = true;
     clearResumeAudioUnlock();
+    clearPreviewIdleTimer();
     queuedTimerPersistWire = null;
     stopExpiryChimeRepeat();
     stopTimerAnimation();
@@ -1816,6 +1932,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     closePopover();
     closeEventDetails();
     closeClearConfirmDialog();
+    if (previewControlsHandle) {
+      previewControlsHandle.destroy();
+      previewControlsHandle = null;
+    }
     if (drawerHandle) {
       drawerHandle.destroy();
       drawerHandle = null;
@@ -1836,7 +1956,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   function fetchWindow(): Promise<ClockEventInput[]> {
-    const { windowStart, windowEnd } = getFetchWindow(now(), FETCH_MARGIN_HOURS);
+    const { windowStart, windowEnd } = getFetchWindow(displayNow(), FETCH_MARGIN_HOURS);
 
     return callServerFn<ClockEventInput[]>(
       "getEvents",
@@ -1846,22 +1966,27 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   async function refresh(): Promise<void> {
+    const generation = ++fetchGeneration;
     try {
       const events = await fetchWindow();
-      if (disposed) return;
-      const at = now();
-      lastTickAt = at;
-      lastAgendaMinute = Math.floor(at.getTime() / 60_000);
-      status = nextStatus(status, { ok: true, at });
+      if (disposed || generation !== fetchGeneration) return;
+      const displayAt = displayNow();
+      lastTickAt = displayAt;
+      lastAgendaMinute = Math.floor(displayAt.getTime() / 60_000);
+      status = nextStatus(status, { ok: true, at: realNow() });
       showStatus();
-      applyEvents(events, at);
+      applyEvents(events, displayAt);
     } catch (error) {
-      if (disposed) return;
+      if (disposed || generation !== fetchGeneration) return;
       // Deliberately does not touch the dial: whatever it is showing stays up, marked old.
       status = nextStatus(status, { ok: false, reason: (error as Error).message });
       showStatus();
     }
   }
+
+  triggerPreviewScheduleRefresh = () => {
+    void refresh();
+  };
 
   showStatus();
   void refresh();

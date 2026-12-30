@@ -2570,3 +2570,48 @@ describe("floatingLabelGeometry deduplication (#224)", () => {
     }
   });
 });
+
+describe("analogClock setPreviewMode (#277)", () => {
+  it("rebuilds the face in place with F4 styling and exit button, preserving scale, second hand, time, and events", () => {
+    const onExitPreview = vi.fn();
+    const clock = build([input("a", 2, 4)], { scale: "1h", showSeconds: true });
+
+    expect(clock.element.querySelector('[data-testid="clock-preview-exit"]')).toBeNull();
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.hasAttribute("data-preview-mode")
+    ).toBe(false);
+
+    clock.setPreviewMode(true, onExitPreview);
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
+    ).toBe("true");
+    expect(clock.element.querySelector('[data-testid="hour-number-inner-12"]')).not.toBeNull();
+    expect(clock.element.querySelector('[data-testid="second-hand"]')).not.toBeNull();
+    expect(arcs(clock.element)).toHaveLength(1);
+    const exitBtn = clock.element.querySelector('[data-testid="clock-preview-exit"]');
+    expect(exitBtn).not.toBeNull();
+    exitBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onExitPreview).toHaveBeenCalledTimes(1);
+
+    // Scale and second-hand toggles preserve preview mode and exit button.
+    clock.setScale("12h");
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
+    ).toBe("true");
+    expect(clock.element.querySelector('[data-testid="clock-preview-exit"]')).not.toBeNull();
+
+    clock.setShowSeconds(false);
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
+    ).toBe("true");
+    expect(clock.element.querySelector('[data-testid="second-hand"]')).toBeNull();
+    expect(clock.element.querySelector('[data-testid="clock-preview-exit"]')).not.toBeNull();
+
+    // Exiting preview restores unstyled dark theme and removes the exit button.
+    clock.setPreviewMode(false);
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.hasAttribute("data-preview-mode")
+    ).toBe(false);
+    expect(clock.element.querySelector('[data-testid="clock-preview-exit"]')).toBeNull();
+  });
+});

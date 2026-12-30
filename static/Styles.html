@@ -25,6 +25,11 @@
      * event-arc.ts, where contrast.ts measures elapsed outlines against it.
      */
     --page: #0c0e12;
+    /* Bright Fuchsia F4 preview mode tokens (#277), measured against --card / --page. */
+    --preview-fg: #f0abfc; /* 10.09:1 on --card — outer numerals, active hand, markers, dot, exit icon */
+    --preview-muted: #c76cd8; /* 5.55:1 on --card — quiet hand, 1h inner numerals, AM/PM */
+    --preview-border: #d946ef; /* 5.14:1 on --card / 5.59:1 on --page — face outline, minute ticks */
+    --preview-pill-bg: #2f1438; /* 9.34:1 with --preview-fg */
 
     /*
      * How long the dial takes to fade out and the incoming scale to fade in, and how long the
@@ -194,6 +199,80 @@
   .menu-bar-button:focus-visible {
     outline: 3px solid var(--destructive);
     outline-offset: 2px;
+  }
+
+  .bar-controls[data-preview-active="true"] .menu-bar-button {
+    margin-right: 0;
+  }
+
+  .preview-bar-pill {
+    margin-right: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 2.75rem;
+    padding: 0 0.45rem 0 0.9rem;
+    border-radius: 999px;
+    background: var(--preview-pill-bg);
+    border: 1px solid var(--preview-border);
+    color: var(--preview-fg);
+    font-size: clamp(0.88rem, 1.75vmin, 1.15rem);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .preview-bar-pill[hidden] {
+    display: none;
+  }
+
+  .preview-bar-pill-icon {
+    flex: 0 0 auto;
+    display: block;
+  }
+
+  .preview-bar-pill-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.7rem;
+    border-radius: 999px;
+    background: var(--preview-fg);
+    color: var(--page);
+    font-size: 0.85em;
+    font-weight: 700;
+  }
+
+  .preview-bar-pill:hover {
+    background: #3d1949;
+  }
+
+  .preview-bar-pill:focus-visible {
+    outline: 3px solid var(--destructive);
+    outline-offset: 2px;
+  }
+
+  /* Clock-face return-to-live button shown only in UI preview mode (#277). */
+  .clock-preview-exit {
+    cursor: pointer;
+    outline: none;
+  }
+
+  .clock-preview-exit-hover {
+    opacity: 0;
+    transition: opacity 140ms ease;
+  }
+
+  .clock-preview-exit:hover .clock-preview-exit-hover,
+  .clock-preview-exit:focus-visible .clock-preview-exit-hover {
+    opacity: 0.16;
+  }
+
+  .clock-preview-exit:focus-visible .clock-preview-exit-hover {
+    opacity: 0.22;
+    stroke: var(--preview-fg);
+    stroke-width: 2;
   }
 
   /*
@@ -931,6 +1010,82 @@
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
+  }
+
+  .preview-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding: 0.8rem;
+    border-radius: 0.85rem;
+    background: var(--page);
+    border: 1px solid rgba(217, 70, 239, 0.45);
+  }
+
+  .preview-controls[data-preview-active="true"] {
+    background: var(--preview-pill-bg);
+    border-color: var(--preview-border);
+  }
+
+  .preview-controls-label {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--card-foreground);
+  }
+
+  .preview-datetime-input {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.7rem;
+    border-radius: 0.6rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+    color-scheme: dark;
+    font-family: inherit;
+    font-size: 0.95rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .preview-datetime-input:focus-visible,
+  .preview-apply-button:focus-visible,
+  .preview-exit-button:focus-visible {
+    outline: 3px solid var(--destructive);
+    outline-offset: 2px;
+  }
+
+  .preview-controls-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .preview-apply-button,
+  .preview-exit-button {
+    min-height: 2.6rem;
+    padding: 0 0.7rem;
+    border-radius: 999px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .preview-apply-button {
+    border: 1px solid var(--preview-fg);
+    background: var(--preview-fg);
+    color: var(--page);
+  }
+
+  .preview-exit-button {
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+  }
+
+  .preview-exit-button:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
   }
 
   .side-drawer-row {
