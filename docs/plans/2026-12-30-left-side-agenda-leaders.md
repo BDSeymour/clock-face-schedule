@@ -1,6 +1,6 @@
 # Left-Side Agenda Leader Suppression (#267)
 
-**Status:** in progress — implementing #267
+**Status:** done — shipped in #296
 **Issue:** #267
 **Docs:** docs/DESIGN.md, docs/REJECTED.md, docs/plans/artifacts/decision-6-left-agenda-leaders.html
 

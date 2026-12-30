@@ -366,7 +366,7 @@ export function analogClock({
   function effectivePanelEdgeX(): number | null {
     // Option O3 (#267, docs/REJECTED.md): keep left-side agenda top-to-bottom and suppress
     // cross-panel leaders on the left so overflowing arcs use floating labels cleanly.
-    if (currentAgendaSide === "left") return null;
+    if (currentAgendaSide !== "right") return null;
     if (currentPanelEdgeX === null) return null;
     if (typeof currentPanelEdgeX === "number") {
       return Number.isFinite(currentPanelEdgeX) ? currentPanelEdgeX : null;
@@ -640,14 +640,8 @@ export function analogClock({
       if (edgeX === null || !anchors) return null;
       const card = anchors.get(id);
       if (!card) return null;
-      const offsetX =
-        currentAgendaSide === "right"
-          ? card.x
-          : card.panelWidth !== undefined
-            ? card.panelWidth - (card.x + card.width)
-            : card.x;
       return {
-        x: currentAgendaSide === "right" ? edgeX + offsetX : edgeX - offsetX,
+        x: edgeX + card.x,
         y: card.y + card.height / 2,
       };
     };
