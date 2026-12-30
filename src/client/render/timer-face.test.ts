@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { pauseTimer, startTimer, tick } from "../../shared/clock";
-import { timerFace } from "./timer-face";
+import { contrastRatio, pauseTimer, startTimer, tick } from "../../shared/clock";
+import { resolveTimerAccent, timerFace } from "./timer-face";
 
 function callbacks() {
   return {
@@ -217,5 +217,188 @@ describe("timerFace", () => {
     expect(html).not.toContain("fillRule");
     expect(html).not.toContain("textAnchor");
     expect(html).not.toContain("dominantBaseline");
+  });
+
+  it("derives contrast-safe timer accents (>= 4.5:1) for every palette color and applies them to bands, pie, and expired ring (#274)", () => {
+    const palette = [
+      "#EF4444", // red
+      "#F97316", // orange
+      "#EAB308", // yellow
+      "#22C55E", // green
+      "#3B82F6", // blue
+      "#A855F7", // purple
+      "#1F2937", // black
+      "#F3F4F6", // white
+      "#92400E", // brown
+    ];
+
+    for (const raw of palette) {
+      const resolved = resolveTimerAccent(raw);
+      expect(contrastRatio(resolved.accent, "#16181d")).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(resolved.accent, "#0c0e12")).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(resolved.foreground, resolved.accent)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    const t0 = new Date("2026-08-17T10:00:00.000Z");
+    const state = startTimer(120, t0);
+    const yellow = resolveTimerAccent("#EAB308");
+
+    const bandsHandle = timerFace({
+      state,
+      now: t0,
+      style: "bands",
+      direction: "empties",
+      showDigital: true,
+      accentColor: "#EAB308",
+      ...callbacks(),
+    });
+    expect(
+      bandsHandle.element.querySelector('[data-testid="timer-band-fill-0"]')?.getAttribute("fill")
+    ).toBe(yellow.accent);
+    expect(bandsHandle.element.style.getPropertyValue("--timer-accent")).toBe(yellow.accent);
+    expect(bandsHandle.element.style.getPropertyValue("--timer-accent-fg")).toBe(yellow.foreground);
+
+    const expired = tick(state, new Date("2026-08-17T10:02:00.000Z"));
+    bandsHandle.update({
+      state: expired,
+      now: new Date("2026-08-17T10:02:00.000Z"),
+      style: "pie",
+      direction: "empties",
+      showDigital: true,
+      accentColor: "#1F2937",
+    });
+    const darkResolved = resolveTimerAccent("#1F2937");
+    expect(
+      bandsHandle.element.querySelector('[data-testid="timer-expired-ring"]')?.getAttribute("stroke")
+    ).toBe(darkResolved.accent);
+    expect(darkResolved.accent).not.toBe("#1F2937");
+  });
+
+  it("empties clockwise ([90°, 360°] at 25% elapsed) and fills clockwise ([0°, 90°]) in both bands and pie (#270)", () => {
+    const t0 = new Date("2026-08-17T10:00:00.000Z");
+    const t25 = new Date("2026-08-17T10:00:15.000Z"); // 25% elapsed of 60s -> 75% remaining (270° filled)
+    const state = startTimer(60, t0);
+
+    // Bands Empties: starts at 90° (3 o'clock: x = 300 + 240 = 540, y = 300), sweeps 270° (largeArc=1) to 360° (300, 60).
+    const bandsEmpty = timerFace({
+      state,
+      now: t25,
+      style: "bands",
+      direction: "empties",
+      showDigital: true,
+      ...callbacks(),
+    });
+    const bandEmptyD = bandsEmpty.element
+      .querySelector('[data-testid="timer-band-fill-0"]')
+      ?.getAttribute("d") ?? "";
+    expect(bandEmptyD).toMatch(/^M 540 300 A 240 240 0 1 1 300 60 /);
+
+    // Bands Fills: starts at 0° (12 o'clock: 300, 60), sweeps 90° (largeArc=0) to 90° (540, 300).
+    const bandsFill = timerFace({
+      state,
+      now: t25,
+      style: "bands",
+      direction: "fills",
+      showDigital: true,
+      ...callbacks(),
+    });
+    const bandFillD = bandsFill.element
+      .querySelector('[data-testid="timer-band-fill-0"]')
+      ?.getAttribute("d") ?? "";
+    expect(bandFillD).toMatch(/^M 300 60 A 240 240 0 0 1 540 300 /);
+
+    // Pie Empties: M 300 300 L 540 300 A 240 240 0 1 1 300 60 Z.
+    const pieEmpty = timerFace({
+      state,
+      now: t25,
+      style: "pie",
+      direction: "empties",
+      showDigital: true,
+      ...callbacks(),
+    });
+    const pieEmptyD = pieEmpty.element
+      .querySelector('[data-testid="timer-pie-sector"]')
+      ?.getAttribute("d") ?? "";
+    expect(pieEmptyD).toBe("M 300 300 L 540 300 A 240 240 0 1 1 300 60 Z");
+
+    // Pie Fills: M 300 300 L 300 60 A 240 240 0 0 1 540 300 Z.
+    const pieFill = timerFace({
+      state,
+      now: t25,
+      style: "pie",
+      direction: "fills",
+      showDigital: true,
+      ...callbacks(),
+    });
+    const pieFillD = pieFill.element
+      .querySelector('[data-testid="timer-pie-sector"]')
+      ?.getAttribute("d") ?? "";
+    expect(pieFillD).toBe("M 300 300 L 300 60 A 240 240 0 0 1 540 300 Z");
+  });
+
+  it("subdivides sub-minute and remainder timers cleanly and adapts pie ticks (Option C + P2, #272)", () => {
+    const t0 = new Date("2026-08-17T10:00:00.000Z");
+
+    // 26s sub-minute bands: 1 full annulus ring at t=0, caption "26 sec".
+    const subBands = timerFace({
+      state: startTimer(26, t0),
+      now: t0,
+      style: "bands",
+      direction: "empties",
+      showDigital: true,
+      ...callbacks(),
+    });
+    expect(subBands.element.querySelectorAll('[data-testid^="timer-band-track-"]')).toHaveLength(1);
+    expect(
+      subBands.element.querySelector('[data-testid="timer-band-fill-0"]')?.getAttribute("fill-rule")
+    ).toBe("evenodd");
+    expect(subBands.element.querySelector('[data-testid="timer-band-scale"]')?.textContent).toBe("26 sec");
+
+    // 26s sub-minute pie: 26 ticks (1 per second), 0° quarter emphasized.
+    const subPie = timerFace({
+      state: startTimer(26, t0),
+      now: t0,
+      style: "pie",
+      direction: "empties",
+      showDigital: true,
+      ...callbacks(),
+    });
+    expect(subPie.element.querySelectorAll("line")).toHaveLength(26);
+    expect(subPie.element.querySelector('[data-testid="timer-outer-tick-0"]')).not.toBeNull();
+
+    // 12m (720s) bands: 3 full rings [300, 300, 120] and caption "5 min inner bands · outer 2 min".
+    const twelveMinBands = timerFace({
+      state: startTimer(720, t0),
+      now: t0,
+      style: "bands",
+      direction: "empties",
+      showDigital: true,
+      ...callbacks(),
+    });
+    expect(twelveMinBands.element.querySelectorAll('[data-testid^="timer-band-track-"]')).toHaveLength(3);
+    for (let i = 0; i < 3; i += 1) {
+      expect(
+        twelveMinBands.element
+          .querySelector(`[data-testid="timer-band-fill-${i}"]`)
+          ?.getAttribute("fill-rule")
+      ).toBe("evenodd");
+    }
+    expect(
+      twelveMinBands.element.querySelector('[data-testid="timer-band-scale"]')?.textContent
+    ).toBe("5 min inner bands · outer 2 min");
+
+    // > 60s pie: exactly 12 clean ticks (4 quarters + 8 majors).
+    const longPie = timerFace({
+      state: startTimer(300, t0),
+      now: t0,
+      style: "pie",
+      direction: "empties",
+      showDigital: true,
+      ...callbacks(),
+    });
+    expect(longPie.element.querySelectorAll("line")).toHaveLength(12);
+    for (const angle of [0, 90, 180, 270]) {
+      expect(longPie.element.querySelector(`[data-testid="timer-outer-tick-${angle}"]`)).not.toBeNull();
+    }
   });
 });

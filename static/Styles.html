@@ -25,6 +25,11 @@
      * event-arc.ts, where contrast.ts measures elapsed outlines against it.
      */
     --page: #0c0e12;
+    /* Bright Fuchsia F4 preview mode tokens (#277), measured against --card / --page. */
+    --preview-fg: #f0abfc; /* 10.09:1 on --card — outer numerals, active hand, markers, dot, exit icon */
+    --preview-muted: #c76cd8; /* 5.55:1 on --card — quiet hand, 1h inner numerals, AM/PM */
+    --preview-border: #d946ef; /* 5.14:1 on --card / 5.59:1 on --page — face outline, minute ticks */
+    --preview-pill-bg: #2f1438; /* 9.34:1 with --preview-fg */
 
     /*
      * How long the dial takes to fade out and the incoming scale to fade in, and how long the
@@ -128,12 +133,11 @@
     align-items: center;
     justify-items: center;
     /*
-     * No padding on top, because the bar is there instead. A nav bar belongs flush against the
-     * upper edge — that is ADR 0008's reach affordance — and the bar's own bottom margin below
-     * re-states the frame between it and the dial. Charging the frame twice would cost the dial
-     * 51.3 units for nothing.
+     * No top or bottom padding here (#268 S1): the teacher bar sits flush at the upper edge,
+     * #dial and #timer-view own vertical --label-frame padding so floating labels at 12 and 6
+     * o'clock never clip, and #panel claims the full height below #bar down to #status.
      */
-    padding: 0 var(--label-frame) var(--label-frame);
+    padding: 0 var(--label-frame) 0;
   }
 
   /*
@@ -154,18 +158,117 @@
     display: flex;
     align-items: center;
     /*
-     * The same frame the page leaves at its edges, charged to the bar for the reason `#status`'s
-     * margin is charged to the notice: the dial is flush against this row, and a card at twelve
-     * o'clock reaches as far past the viewBox as one at six.
+     * Vertical frame moved onto #dial / #timer-view (#268 S1) so #panel runs flush below #bar.
      */
-    margin-bottom: var(--label-frame);
+    margin-bottom: 0;
   }
 
   .bar-controls {
-    margin-left: auto;
+    width: 100%;
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 1rem;
+  }
+
+  .menu-bar-button {
+    margin-right: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    min-width: 48px;
+    min-height: 48px;
+    padding: 0;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--card-foreground);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .menu-bar-button[aria-expanded="true"] {
+    border-color: #38bdf8;
+    color: #38bdf8;
+  }
+
+  .menu-bar-button:focus-visible {
+    outline: 3px solid var(--destructive);
+    outline-offset: 2px;
+  }
+
+  .bar-controls[data-preview-active="true"] .menu-bar-button {
+    margin-right: 0;
+  }
+
+  .preview-bar-pill {
+    margin-right: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 2.75rem;
+    padding: 0 0.45rem 0 0.9rem;
+    border-radius: 999px;
+    background: var(--preview-pill-bg);
+    border: 1px solid var(--preview-border);
+    color: var(--preview-fg);
+    font-size: clamp(0.88rem, 1.75vmin, 1.15rem);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .preview-bar-pill[hidden] {
+    display: none;
+  }
+
+  .preview-bar-pill-icon {
+    flex: 0 0 auto;
+    display: block;
+  }
+
+  .preview-bar-pill-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.7rem;
+    border-radius: 999px;
+    background: var(--preview-fg);
+    color: var(--page);
+    font-size: 0.85em;
+    font-weight: 700;
+  }
+
+  .preview-bar-pill:hover {
+    background: #3d1949;
+  }
+
+  .preview-bar-pill:focus-visible {
+    outline: 3px solid var(--destructive);
+    outline-offset: 2px;
+  }
+
+  /* Clock-face return-to-live button shown only in UI preview mode (#277). */
+  .clock-preview-exit {
+    cursor: pointer;
+    outline: none;
+  }
+
+  .clock-preview-exit-hover {
+    opacity: 0;
+    transition: opacity 140ms ease;
+  }
+
+  .clock-preview-exit:hover .clock-preview-exit-hover {
+    opacity: 0.16;
+  }
+
+  .clock-preview-exit:focus-visible .clock-preview-exit-hover {
+    opacity: 0.22;
+    stroke: var(--preview-fg);
+    stroke-width: 2;
   }
 
   /*
@@ -348,6 +451,7 @@
     flex: 1 1 0;
     min-width: 0;
     height: 100%;
+    padding: var(--label-frame) 0;
     /*
      * The scale swap, which is a redraw rather than a transition: the two dials share no element —
      * different numerals, different hand lengths, a different arc set on a different window — so
@@ -377,6 +481,7 @@
     flex: 1 1 0;
     min-width: 0;
     height: 100%;
+    padding: var(--label-frame) 0;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -389,20 +494,24 @@
 
   /*
    * The panel's column, adaptive between narrow 183u (16:10) and wide 252u (16:9) against the
-   * dial's 600 (#39, #174 × #169).
+   * dial's 600 (#39, #174 × #169, #268 S1).
    *
-   * `--panel-units` is written by `trackBoardLayout` alongside `panel.setMode(...)` and defaults
-   * to `183` (`PANEL_NARROW_WIDTH_UNITS` / `PANEL_RESERVE_UNITS`). `agenda-panel.test.ts` reads
-   * this declaration back so CSS, SVG viewBox, and `labelMarginUnits` cannot drift apart.
+   * Width is decoupled from #panel's full height (713.5u below #bar) so 1 panel unit === 1 dial
+   * unit exactly: `trackBoardLayout` writes `--panel-width-px` from the dial square, and the CSS
+   * calc fallback keeps the same formula before script runs.
    *
-   * `height: 100%` as well as the container's `stretch`, so the cross size is definite from a
-   * percentage of a definite box rather than only from stretching. That is what `aspect-ratio` needs
-   * in order to give a definite width.
+   * `--panel-units` defaults to `183` (`PANEL_NARROW_WIDTH_UNITS` / `PANEL_RESERVE_UNITS`).
    */
   #panel {
     flex: 0 0 auto;
     height: 100%;
-    aspect-ratio: var(--panel-units, 183) / 600;
+    width: var(
+      --panel-width-px,
+      calc((100vh - var(--bar-height) - 2 * var(--label-frame)) * var(--panel-units, 183) / 600)
+    );
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   #board[data-panel-mode="bottom"] #dial {
@@ -410,6 +519,7 @@
     min-height: 0;
     width: 100%;
     height: auto;
+    padding: var(--label-frame) 0 0;
   }
 
   #board[data-panel-mode="bottom"] #timer-view {
@@ -417,12 +527,13 @@
     min-height: 0;
     width: 100%;
     height: auto;
+    padding: var(--label-frame) 0 0;
   }
 
   #board[data-panel-mode="bottom"] #panel {
     width: 100%;
     height: clamp(80px, 11.5vmin, 116px);
-    aspect-ratio: auto;
+    flex-direction: row;
     margin-top: var(--label-frame);
   }
 
@@ -430,10 +541,191 @@
     display: none;
   }
 
-  #panel svg {
-    display: block;
+  .agenda-panel-root {
     width: 100%;
     height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  .agenda-allday-sticky {
+    flex: 0 0 auto;
+    background: var(--page);
+    padding-bottom: 4px;
+    border-bottom: 1px solid rgba(107, 114, 128, 0.28);
+    margin-bottom: 4px;
+    z-index: 2;
+  }
+
+  .agenda-allday-sticky[hidden] {
+    display: none;
+  }
+
+  .agenda-allday-sticky svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .agenda-scrollport-wrap {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .agenda-scrollport {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(154, 163, 178, 0.45) transparent;
+  }
+
+  .agenda-scrollport svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .agenda-scroll-fade {
+    position: absolute;
+    pointer-events: none;
+    z-index: 3;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  .agenda-scroll-fade--top {
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 22px;
+    background: linear-gradient(to bottom, var(--page) 10%, transparent);
+  }
+
+  .agenda-scroll-fade--bottom {
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 22px;
+    background: linear-gradient(to top, var(--page) 10%, transparent);
+  }
+
+  .agenda-scroll-fade--left,
+  .agenda-scroll-fade--right {
+    display: none;
+  }
+
+  .agenda-scroll-fade[data-visible="true"] {
+    opacity: 1;
+  }
+
+  .agenda-jump-now {
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 4;
+    border: none;
+    border-radius: 999px;
+    background: #38bdf8;
+    color: var(--page);
+    font-size: 0.85rem;
+    font-weight: 700;
+    padding: 0.45rem 0.95rem;
+    min-height: 2.75rem;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.65);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .agenda-jump-now:focus-visible {
+    outline: 3px solid var(--destructive);
+    outline-offset: 2px;
+  }
+
+  .agenda-jump-now[hidden] {
+    display: none;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-panel-root {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-allday-sticky {
+    padding-bottom: 0;
+    padding-right: 4px;
+    border-bottom: none;
+    border-right: 1px solid rgba(107, 114, 128, 0.28);
+    margin-bottom: 0;
+    margin-right: 4px;
+    height: 100%;
+    display: flex;
+    align-items: center;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-allday-sticky[hidden] {
+    display: none;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-allday-sticky svg {
+    height: 100%;
+    width: auto;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scrollport-wrap {
+    flex-direction: row;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scrollport {
+    overflow-x: auto;
+    overflow-y: hidden;
+    touch-action: pan-x;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scrollport svg {
+    height: 100%;
+    width: auto;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scroll-fade--top,
+  #board[data-panel-mode="bottom"] .agenda-scroll-fade--bottom {
+    display: none;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scroll-fade--left {
+    display: block;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 24px;
+    background: linear-gradient(to right, var(--page) 10%, transparent);
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scroll-fade--right {
+    display: block;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 24px;
+    background: linear-gradient(to left, var(--page) 10%, transparent);
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-jump-now {
+    top: 50%;
+    left: 6px;
+    transform: translateY(-50%);
   }
 
   .agenda-card-group {
@@ -458,12 +750,12 @@
 
   #status {
     /*
-     * The same frame the page leaves at its edges, for the same reason: the dial is flush against
-     * this row, and a card at six o'clock reaches as far past the viewBox as one at twelve. The
-     * grid's `gap` cannot do this job — it is charged between tracks whether or not the second holds
-     * anything, so a hidden notice would still cost the dial 51.3 units it does not need to give.
+     * Vertical frame moved onto #dial / #timer-view (#268 S1), so #panel stops cleanly above
+     * #status and notice/demo mode keeps compact vertical padding rather than double-charging
+     * --label-frame.
      */
-    margin: var(--label-frame) 0 0;
+    margin: 0;
+    padding: 0.3rem 0 0.45rem;
     text-align: center;
     /* Read from a distance, but never competing with the dial. */
     font-size: clamp(1rem, 2.2vmin, 1.5rem);
@@ -483,8 +775,16 @@
     #dial,
     .segmented-switch-thumb,
     .segmented-option-text,
-    .agenda-card-group {
+    .agenda-card-group,
+    .agenda-scroll-fade,
+    .drawer-switch-track,
+    .drawer-switch-thumb,
+    .clock-preview-exit-hover {
       transition: none;
+    }
+
+    .side-drawer-backdrop[data-open="true"] .side-drawer {
+      animation: none;
     }
 
     .timer-expired-ring {
@@ -515,15 +815,15 @@
   .timer-bar-button[data-timer-state="idle"][aria-expanded="true"],
   .timer-bar-button[data-timer-state="running"],
   .timer-bar-button[data-timer-state="paused"] {
-    border-color: #38bdf8;
-    color: #7dd3fc;
+    border-color: var(--timer-accent, #38bdf8);
+    color: var(--timer-accent-light, var(--timer-accent, #7dd3fc));
   }
 
   .timer-bar-button[data-timer-view="timer"],
   .timer-bar-button[data-timer-state="expired"] {
-    background: #38bdf8;
-    border-color: #38bdf8;
-    color: var(--page);
+    background: var(--timer-accent, #38bdf8);
+    border-color: var(--timer-accent, #38bdf8);
+    color: var(--timer-accent-fg, var(--page));
   }
 
   .timer-bar-button:focus-visible,
@@ -553,6 +853,15 @@
     display: flex;
     flex-direction: column;
     gap: 1rem;
+  }
+
+  .timer-popover[data-popover-context="event-details"] {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    transform: translate(-50%, -50%);
+    z-index: 48;
   }
 
   .timer-popover-presets {
@@ -759,21 +1068,21 @@
   }
 
   .timer-control-primary {
-    background: #38bdf8;
-    border-color: #38bdf8;
-    color: var(--page);
+    background: var(--timer-accent, #38bdf8);
+    border-color: var(--timer-accent, #38bdf8);
+    color: var(--timer-accent-fg, var(--page));
     font-weight: 700;
   }
 
   @keyframes timer-expired-pulse {
     0%,
     100% {
-      stroke: #38bdf8;
+      stroke: var(--timer-accent, #38bdf8);
       stroke-opacity: 1;
       stroke-width: 6;
     }
     50% {
-      stroke: #7dd3fc;
+      stroke: var(--timer-accent-light, #7dd3fc);
       stroke-opacity: 0.5;
       stroke-width: 9;
     }
@@ -781,6 +1090,401 @@
 
   .timer-expired-ring {
     animation: timer-expired-pulse 1.8s ease-in-out infinite;
+  }
+
+  /* ----- Left-anchored slide-over navigation drawer (#275) ----- */
+
+  .side-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(12, 14, 18, 0.35);
+    display: flex;
+    align-items: stretch;
+    justify-content: flex-start;
+  }
+
+  .side-drawer-backdrop[hidden] {
+    display: none;
+  }
+
+  @keyframes side-drawer-slide-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+
+  .side-drawer {
+    width: min(340px, 88vw);
+    max-width: 100%;
+    height: 100%;
+    background: var(--card);
+    border-right: 1px solid var(--border);
+    box-shadow: 18px 0 48px rgba(0, 0, 0, 0.52);
+    display: flex;
+    flex-direction: column;
+    color: var(--card-foreground);
+  }
+
+  .side-drawer-backdrop[data-open="true"] .side-drawer {
+    animation: side-drawer-slide-in 180ms ease-out;
+  }
+
+  .side-drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid rgba(107, 114, 128, 0.35);
+    flex: 0 0 auto;
+  }
+
+  .side-drawer-title {
+    margin: 0;
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: var(--card-foreground);
+  }
+
+  .side-drawer-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--page);
+    color: var(--card-foreground);
+    cursor: pointer;
+  }
+
+  .side-drawer-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 1rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .side-drawer-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .side-drawer-section[hidden] {
+    display: none;
+  }
+
+  .side-drawer-section-title {
+    margin: 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+
+  .side-drawer-live-slot {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .preview-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding: 0.8rem;
+    border-radius: 0.85rem;
+    background: var(--page);
+    border: 1px solid rgba(217, 70, 239, 0.45);
+  }
+
+  .preview-controls[data-preview-active="true"] {
+    background: var(--preview-pill-bg);
+    border-color: var(--preview-border);
+  }
+
+  .preview-controls-label {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--card-foreground);
+  }
+
+  .preview-datetime-input {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.7rem;
+    border-radius: 0.6rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+    color-scheme: dark;
+    font-family: inherit;
+    font-size: 0.95rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .preview-datetime-input:focus-visible,
+  .preview-apply-button:focus-visible,
+  .preview-exit-button:focus-visible {
+    outline: 3px solid var(--destructive);
+    outline-offset: 2px;
+  }
+
+  .preview-controls-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .preview-apply-button,
+  .preview-exit-button {
+    min-height: 2.6rem;
+    padding: 0 0.7rem;
+    border-radius: 999px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .preview-apply-button {
+    border: 1px solid var(--preview-fg);
+    background: var(--preview-fg);
+    color: var(--page);
+  }
+
+  .preview-exit-button {
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+  }
+
+  .preview-exit-button:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .side-drawer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    min-height: 2.75rem;
+  }
+
+  .side-drawer-row--stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.45rem;
+  }
+
+  .side-drawer-row--disabled {
+    opacity: 0.45;
+  }
+
+  .side-drawer-row-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+
+  .side-drawer-row-label {
+    font-size: 0.98rem;
+    font-weight: 600;
+    color: var(--card-foreground);
+    cursor: pointer;
+  }
+
+  .side-drawer-row--disabled .side-drawer-row-label {
+    cursor: not-allowed;
+  }
+
+  .side-drawer-row-subtitle {
+    font-size: 0.8rem;
+    color: var(--muted-foreground);
+    line-height: 1.25;
+  }
+
+  .drawer-switch {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 52px;
+    min-height: 44px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .drawer-switch:disabled {
+    cursor: not-allowed;
+  }
+
+  .drawer-switch-track {
+    position: relative;
+    width: 50px;
+    height: 28px;
+    border-radius: 999px;
+    background: var(--page);
+    border: 1px solid var(--border);
+    transition: background 140ms ease, border-color 140ms ease;
+  }
+
+  .drawer-switch-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--card-foreground);
+    transition: transform 140ms ease, background 140ms ease;
+  }
+
+  .drawer-switch[aria-checked="true"] .drawer-switch-track {
+    background: #38bdf8;
+    border-color: #38bdf8;
+  }
+
+  .drawer-switch[aria-checked="true"] .drawer-switch-thumb {
+    transform: translateX(22px);
+    background: var(--page);
+  }
+
+  .drawer-segmented {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.2rem;
+    background: var(--page);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+  }
+
+  .drawer-segmented-option {
+    position: relative;
+    display: grid;
+  }
+
+  .drawer-segmented-option input {
+    position: absolute;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .drawer-segmented-text {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.35rem;
+    padding: 0 0.65rem;
+    border-radius: 999px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+
+  .drawer-segmented-option input:checked + .drawer-segmented-text {
+    background: #38bdf8;
+    color: var(--page);
+  }
+
+  .drawer-segmented-option input:disabled + .drawer-segmented-text {
+    cursor: not-allowed;
+  }
+
+  .drawer-segmented-option input:focus-visible + .drawer-segmented-text,
+  .drawer-switch:focus-visible,
+  .side-drawer-close:focus-visible,
+  .side-drawer-reset-button:focus-visible,
+  .side-drawer-reset-confirm:focus-visible,
+  .side-drawer-reset-cancel:focus-visible {
+    outline: 3px solid var(--destructive);
+    outline-offset: 2px;
+  }
+
+  .side-drawer-footer {
+    flex: 0 0 auto;
+    padding: 1rem 1.25rem;
+    border-top: 1px solid rgba(107, 114, 128, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .side-drawer-reset-button {
+    width: 100%;
+    min-height: 2.75rem;
+    border-radius: 999px;
+    border: 1px solid rgba(239, 68, 68, 0.55);
+    background: transparent;
+    color: #fca5a5;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .side-drawer-reset-confirm-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .side-drawer-reset-confirm-row[hidden],
+  .side-drawer-reset-button[hidden] {
+    display: none;
+  }
+
+  .side-drawer-reset-prompt {
+    margin: 0;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: #fca5a5;
+    text-align: center;
+  }
+
+  .side-drawer-reset-actions {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.55rem;
+  }
+
+  .side-drawer-reset-confirm,
+  .side-drawer-reset-cancel {
+    min-height: 2.55rem;
+    border-radius: 999px;
+    font-size: 0.92rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .side-drawer-reset-confirm {
+    border: 1px solid rgba(239, 68, 68, 0.75);
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+  }
+
+  .side-drawer-reset-cancel {
+    border: 1px solid var(--border);
+    background: var(--page);
+    color: var(--card-foreground);
   }
 
   /* ----- Event Details Card modal (#231) ----- */
@@ -876,7 +1580,8 @@
   }
 
   .event-details-close:focus-visible,
-  .event-details-start-timer:focus-visible {
+  .event-details-start-timer:focus-visible,
+  .event-details-timer-options:focus-visible {
     outline: 3px solid var(--destructive);
     outline-offset: 2px;
   }
@@ -937,13 +1642,23 @@
     display: none;
   }
 
-  .event-details-start-timer {
+  .event-details-timer-split {
     width: 100%;
-    min-height: 3.1rem;
-    padding: 0.65rem 1.2rem;
+    display: flex;
+    align-items: stretch;
     border-radius: 0.75rem;
     border: 1px solid #38bdf8;
     background: #38bdf8;
+    overflow: hidden;
+  }
+
+  .event-details-start-timer {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 3.1rem;
+    padding: 0.65rem 1rem 0.65rem 1.2rem;
+    border: none;
+    background: transparent;
     color: var(--page);
     font-size: 1.05rem;
     font-weight: 700;
@@ -952,6 +1667,23 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
+  }
+
+  .event-details-timer-options {
+    flex: 0 0 auto;
+    min-width: 3rem;
+    min-height: 3.1rem;
+    padding: 0 0.75rem;
+    border: none;
+    border-left: 1px solid rgba(12, 14, 18, 0.28);
+    background: transparent;
+    color: var(--page);
+    font-size: 1.15rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .event-details-timer-countdown {

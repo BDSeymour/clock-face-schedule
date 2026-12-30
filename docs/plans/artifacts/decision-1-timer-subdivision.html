@@ -1,0 +1,939 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Decision #1 (#272) — Arbitrary-Duration Timer Face Subdivision</title>
+  <style>
+    :root {
+      --page: #0c0e12;
+      --card: #16181d;
+      --card-elev: #1d2129;
+      --card-foreground: #f2f4f8;
+      --muted-foreground: #9aa3b2;
+      --border: #6b7280;
+      --border-soft: rgba(107, 114, 128, 0.35);
+      --destructive: #ef4444;
+      --timer-blue: #38bdf8;
+      --timer-blue-light: #7dd3fc;
+      --good: #22c55e;
+      --warn: #eab308;
+      --bad: #ef4444;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--card-foreground);
+      font-family: system-ui, -apple-system, sans-serif;
+      line-height: 1.45;
+      padding: 20px 24px 48px;
+    }
+
+    .wrap { max-width: 1460px; margin: 0 auto; }
+
+    header {
+      border-bottom: 1px solid var(--border-soft);
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.45rem; }
+    .subtitle { margin: 0; color: var(--muted-foreground); font-size: 0.94rem; }
+
+    .controls-bar {
+      background: var(--card);
+      border: 1px solid var(--border-soft);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px 20px;
+      align-items: center;
+      margin-bottom: 20px;
+      position: sticky;
+      top: 10px;
+      z-index: 20;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ctrl-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted-foreground);
+      margin-right: 4px;
+      font-weight: 600;
+    }
+
+    button.pill {
+      background: var(--page);
+      color: var(--card-foreground);
+      border: 1px solid var(--border-soft);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 120ms, border-color 120ms, color 120ms;
+    }
+    button.pill:hover { border-color: var(--timer-blue); }
+    button.pill.active {
+      background: var(--timer-blue);
+      border-color: var(--timer-blue);
+      color: var(--page);
+    }
+    button.pill.warn-case { border-color: rgba(234, 179, 8, 0.55); }
+
+    .scrubber-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1 1 260px;
+      min-width: 240px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--timer-blue);
+      cursor: pointer;
+    }
+    .mono {
+      font-variant-numeric: tabular-nums;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.86rem;
+    }
+    input[type="number"] {
+      width: 74px;
+      background: var(--page);
+      color: var(--card-foreground);
+      border: 1px solid var(--border-soft);
+      border-radius: 8px;
+      padding: 5px 8px;
+      font-size: 0.86rem;
+    }
+
+    h2 {
+      margin: 26px 0 10px;
+      font-size: 1.12rem;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .badge-bad { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); }
+    .badge-rec { background: rgba(56, 189, 248, 0.18); color: var(--timer-blue-light); border: 1px solid rgba(56, 189, 248, 0.5); }
+    .badge-warn { background: rgba(234, 179, 8, 0.18); color: #fde047; border: 1px solid rgba(234, 179, 8, 0.45); }
+    .badge-neutral { background: rgba(154, 163, 178, 0.16); color: var(--muted-foreground); border: 1px solid var(--border-soft); }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border-soft);
+      border-radius: 14px;
+      padding: 14px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card.highlight { border-color: rgba(56, 189, 248, 0.65); }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .card-title { font-weight: 700; font-size: 0.98rem; margin: 0; }
+    .card-sub { color: var(--muted-foreground); font-size: 0.82rem; margin: 2px 0 0; }
+
+    .svg-stage {
+      background: var(--page);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .svg-stage svg {
+      width: 100%;
+      max-width: 290px;
+      height: auto;
+      display: block;
+    }
+    .caption {
+      margin: 4px 0 2px;
+      font-size: 0.82rem;
+      color: var(--muted-foreground);
+      min-height: 1.25em;
+      text-align: center;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px 10px;
+      background: var(--page);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-size: 0.8rem;
+    }
+    .metric-k { color: var(--muted-foreground); display: block; font-size: 0.72rem; }
+    .metric-v { font-weight: 700; }
+    .ok { color: #86efac; }
+    .warn { color: #fde047; }
+    .bad { color: #fca5a5; }
+
+    .notes {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 0.83rem;
+      color: var(--card-foreground);
+    }
+    .notes li { margin-bottom: 4px; }
+    .notes strong { color: var(--timer-blue-light); }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+      background: var(--card);
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border-soft);
+    }
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-soft);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--card-elev);
+      color: var(--muted-foreground);
+      font-weight: 600;
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    tr:last-child td { border-bottom: none; }
+    .callout {
+      background: rgba(56, 189, 248, 0.09);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 10px;
+      padding: 12px 15px;
+      font-size: 0.86rem;
+      margin-top: 14px;
+    }
+    .callout.danger {
+      background: rgba(239, 68, 68, 0.09);
+      border-color: rgba(239, 68, 68, 0.4);
+    }
+    .footer-note {
+      margin-top: 18px;
+      color: var(--muted-foreground);
+      font-size: 0.8rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Decision #1 (Issue #272) — Clean Timer Face Subdivision for Any Duration</h1>
+      <p class="subtitle">
+        Exact <code>600×600</code> viewBox geometry (<code>TIMER_INNER_RADIUS = 52</code>, <code>TIMER_OUTER_RADIUS = 240</code>, <code>BAND_GAP = 3u</code>,
+        <code>OUTER_TICK = 252..262</code>). Shown with owner-locked clockwise emptying (<code>#270</code>).
+        Pixel conversions use <code>1.3896 px/u</code> (<code>1920×1080</code>, <code>#status</code> hidden, ADR 0009).
+        Contrast: <code>#38bdf8</code> = <strong>8.29:1</strong> on <code>--card</code> (<code>#16181d</code>), <strong>9.02:1</strong> on <code>--page</code> (<code>#0c0e12</code>).
+      </p>
+    </header>
+
+    <div class="controls-bar">
+      <div class="ctrl-group">
+        <span class="ctrl-label">Preset</span>
+        <button class="pill active warn-case" data-sec="26">26s (bug)</button>
+        <button class="pill" data-sec="45">45s</button>
+        <button class="pill warn-case" data-sec="61">1m 01s (sliver!)</button>
+        <button class="pill" data-sec="86">1m 26s</button>
+        <button class="pill" data-sec="150">2m 30s</button>
+        <button class="pill warn-case" data-sec="302">5m 02s (sliver!)</button>
+        <button class="pill" data-sec="450">7m 30s</button>
+        <button class="pill warn-case" data-sec="720">12m</button>
+        <button class="pill" data-sec="900">15m</button>
+        <button class="pill" data-sec="3600">60m</button>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="ctrl-label">Custom (s)</span>
+        <input id="customSec" type="number" min="1" max="43200" value="26" />
+      </div>
+
+      <div class="ctrl-group">
+        <span class="ctrl-label">Direction</span>
+        <button class="pill active" data-dir="empties">Empties (CW)</button>
+        <button class="pill" data-dir="fills">Fills (CW)</button>
+      </div>
+
+      <div class="scrubber-wrap">
+        <span class="ctrl-label">Elapsed</span>
+        <button class="pill" id="playBtn">Play 1×</button>
+        <button class="pill" id="playFastBtn">Play 5×</button>
+        <input id="progressRange" type="range" min="0" max="1000" value="0" />
+        <span class="mono" id="progressLabel">0% (00:26 left)</span>
+      </div>
+    </div>
+
+    <h2>
+      Part 1 — Bands Subdivision Models
+      <span class="badge badge-rec">Scrub 0% → 100% and test 26s, 1m 01s, 1m 26s, 5m 02s, 12m</span>
+    </h2>
+    <div class="grid-4" id="bandsGrid"></div>
+
+    <div class="callout danger">
+      <strong>Quantified pushback discovered by measuring Option B (raw proportional remainder):</strong>
+      Whenever an event-launched timer has a few odd seconds above a band boundary — e.g. <strong><code>1m 01s</code> (`61s`)</strong>,
+      <strong><code>5m 02s</code> (`302s`)</strong>, or <strong><code>10m 05s</code> (`605s`)</strong> — a raw proportional remainder band shrinks to
+      <strong><code>1.1u</code> (<code>1.6 px</code>)</strong>, <strong><code>0.5u</code> (<code>0.6 px</code>)</strong>, or <strong><code>0.6u</code> (<code>0.8 px</code>)</strong> on <code>1920×1080</code>
+      (thinner than the <code>3u</code> band gap and invisible across a room!) and whips around <code>360°</code> in 1–5 seconds (<code>72°–360°/s</code>).
+      Click <strong><code>1m 01s</code></strong> or <strong><code>5m 02s</code></strong> above to see it vanish live.
+      <strong>Option A</strong> (equal-slice) and <strong>Option C</strong> (absorb tiny <code>&lt; 25%</code> remainder into outer band) both eliminate sub-pixel slivers cleanly.
+    </div>
+
+    <h2>
+      Part 2 — Pie Face Outer Tick Ring Strategies
+      <span class="badge badge-neutral">r = 252..262 (inner circumference 1583.4u)</span>
+    </h2>
+    <div class="grid-3" id="pieGrid"></div>
+
+    <h2>
+      Part 3 — Measured Geometry Table (1920×1080, <code>#status</code> hidden, <code>1.3896 px/u</code>)
+    </h2>
+    <table id="summaryTable">
+      <thead>
+        <tr>
+          <th>Duration</th>
+          <th>Current <code>main</code><br/>(outer max sweep)</th>
+          <th>Option A: Equal-Slice<br/>(clean divisor / equal N)</th>
+          <th>Option B: Raw Proportional Remainder</th>
+          <th>Option C: Round Inner + Guarded Remainder (&lt;25% absorbed)</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <div class="callout">
+      <strong>Sub-question 3 — Popover &amp; Preference Minimum Duration:</strong>
+      Currently <code>TIMER_MIN_DURATION_SECONDS = 60</code> in both <code>timer-popover.ts</code> and <code>preferences.ts</code>, even though the popover already has <code>-15s</code> / <code>+15s</code> steppers and Event Details (<code>#273</code>) launches timers down to <code>1s</code>.
+      <br />
+      <strong>Recommended:</strong> Lower the validation/popover floor to <code>1s</code> (so opening Event Details' split-button popover at <code>00:26</code> preserves exact <code>00:26</code> and <code>#276</code> can persist it cleanly), while keeping presets at <code>1 / 2 / 5 / 10 / 20 min</code> and letting manual <code>-15s</code> step down to <code>15s</code> (or <code>1s</code> when already below <code>15s</code>).
+    </div>
+
+    <p class="footer-note">
+      All contrast figures verified against named grounds: <code>--card #16181d</code> and <code>--page #0c0e12</code>.
+      Tick stroke contrast on <code>--page #0c0e12</code>: quarter <code>#f2f4f8</code> = 17.54:1, major <code>#9aa3b2</code> = 7.59:1, minor <code>#6b7280</code> = 4.00:1.
+    </p>
+  </div>
+
+  <script>
+    const CENTER = 300;
+    const R_IN = 52;
+    const R_OUT = 240;
+    const AREA = R_OUT * R_OUT - R_IN * R_IN;
+    const GAP = 3;
+    const TICK_IN = 252;
+    const TICK_Q = 262;
+    const TICK_MAJ = 259;
+    const TICK_MIN = 256;
+    const PX_PER_U = 833.76 / 600;
+    const BLUE = "#38bdf8";
+
+    let state = {
+      duration: 26,
+      direction: "empties",
+      fractionElapsed: 0,
+      playSpeed: 0,
+      lastTs: null
+    };
+
+    function polar(cx, cy, r, deg) {
+      const rad = ((deg - 90) * Math.PI) / 180;
+      return { x: +(cx + r * Math.cos(rad)).toFixed(2), y: +(cy + r * Math.sin(rad)).toFixed(2) };
+    }
+
+    function describeAnnulus(rOut, rIn) {
+      const topOut = +(CENTER - rOut).toFixed(2), botOut = +(CENTER + rOut).toFixed(2);
+      const topIn = +(CENTER - rIn).toFixed(2), botIn = +(CENTER + rIn).toFixed(2);
+      return `M ${CENTER} ${topOut} A ${rOut.toFixed(2)} ${rOut.toFixed(2)} 0 1 1 ${CENTER} ${botOut} A ${rOut.toFixed(2)} ${rOut.toFixed(2)} 0 1 1 ${CENTER} ${topOut} Z ` +
+             `M ${CENTER} ${topIn} A ${rIn.toFixed(2)} ${rIn.toFixed(2)} 0 1 0 ${CENTER} ${botIn} A ${rIn.toFixed(2)} ${rIn.toFixed(2)} 0 1 0 ${CENTER} ${topIn} Z`;
+    }
+
+    function describeArc(rOut, rIn, startDeg, endDeg) {
+      const span = endDeg - startDeg;
+      if (span >= 359.95) return describeAnnulus(rOut, rIn);
+      if (span <= 0.05) return "";
+      const large = span > 180 ? 1 : 0;
+      const os = polar(CENTER, CENTER, rOut, startDeg);
+      const oe = polar(CENTER, CENTER, rOut, endDeg);
+      const ie = polar(CENTER, CENTER, rIn, endDeg);
+      const is = polar(CENTER, CENTER, rIn, startDeg);
+      return `M ${os.x} ${os.y} A ${rOut.toFixed(2)} ${rOut.toFixed(2)} 0 ${large} 1 ${oe.x} ${oe.y} L ${ie.x} ${ie.y} A ${rIn.toFixed(2)} ${rIn.toFixed(2)} 0 ${large} 0 ${is.x} ${is.y} Z`;
+    }
+
+    function describePie(r, startDeg, endDeg) {
+      const span = endDeg - startDeg;
+      if (span <= 0.05) return "";
+      const large = span > 180 ? 1 : 0;
+      const s = polar(CENTER, CENTER, r, startDeg);
+      const e = polar(CENTER, CENTER, r, endDeg);
+      return `M ${CENTER} ${CENTER} L ${s.x} ${s.y} A ${r} ${r} 0 ${large} 1 ${e.x} ${e.y} Z`;
+    }
+
+    function fmtTime(sec) {
+      const s = Math.max(0, Math.ceil(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+      return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    }
+
+    function fmtBandUnit(sec) {
+      if (Math.abs(sec - 60) < 0.05) return "1 min / band";
+      if (sec < 60) {
+        const v = Number.isInteger(sec) ? sec : +sec.toFixed(1);
+        return `${v} sec / band`;
+      }
+      if (sec % 60 === 0) return `${sec / 60} min / band`;
+      const m = Math.floor(sec / 60);
+      const r = +(sec - m * 60).toFixed(1);
+      return `${m}m ${r}s / band`;
+    }
+
+    function mainStep(sec) {
+      if (sec <= 9 * 60) return 60;
+      if (sec <= 45 * 60) return 300;
+      if (sec <= 120 * 60) return 600;
+      return Math.ceil(sec / (12 * 60)) * 60;
+    }
+
+    // Planners
+    function planMain(dur, rem, dir) {
+      const step = mainStep(dur);
+      const n = Math.max(1, Math.ceil(dur / step));
+      const elapsed = dur - rem;
+      const bands = [];
+      for (let k = 0; k < n; k++) {
+        const rawR0 = Math.sqrt(R_IN * R_IN + (k / n) * AREA);
+        const rawR1 = Math.sqrt(R_IN * R_IN + ((k + 1) / n) * AREA);
+        const halfGap = Math.min(GAP / 2, (rawR1 - rawR0) * 0.4);
+        const inR = k > 0 ? rawR0 + halfGap : rawR0;
+        const outR = k < n - 1 ? rawR1 - halfGap : rawR1;
+        const prog = dir === "empties"
+          ? Math.max(0, Math.min(step, rem - k * step))
+          : Math.max(0, Math.min(step, elapsed - k * step));
+        bands.push({ inR, outR, cap: step, fill: prog / step, w: outR - inR });
+      }
+      const maxOuterFill = (dur - (n - 1) * step) / step;
+      return {
+        bands,
+        caption: step > 60 ? `${step / 60} min / band` : "(no caption — assumes 1 min/band)",
+        maxOuterDeg: maxOuterFill * 360,
+        outerDegPerSec: 360 / step
+      };
+    }
+
+    function chooseEqualSliceCount(sec) {
+      if (sec <= 60) return 1;
+      // Preserve exact existing tier step when evenly divisible
+      const base = mainStep(sec);
+      if (sec % base === 0 && sec / base <= 12) return sec / base;
+      // Otherwise prefer exact clean round divisors keeping 2..9 bands (e.g. 12m -> 6x2m or 4x3m, 2m30s -> 5x30s)
+      const candidates = [60, 120, 180, 240, 300, 600, 900, 1200, 1800, 3600, 30];
+      let best = null;
+      for (const step of candidates) {
+        if (sec % step === 0) {
+          const n = sec / step;
+          if (n >= 2 && n <= 9) {
+            if (!best || Math.abs(n - 5) < Math.abs(best - 5)) best = n;
+          }
+        }
+      }
+      if (best) return best;
+      // Non-round arbitrary duration: pick N near existing tier scale
+      if (sec <= 9 * 60) return Math.min(9, Math.max(1, Math.round(sec / 60)));
+      if (sec <= 45 * 60) return Math.min(9, Math.max(2, Math.round(sec / 300)));
+      if (sec <= 120 * 60) return Math.min(12, Math.max(2, Math.round(sec / 600)));
+      return 12;
+    }
+
+    function planOptionA(dur, rem, dir) {
+      const n = chooseEqualSliceCount(dur);
+      const bandSec = dur / n;
+      const elapsed = dur - rem;
+      const bands = [];
+      for (let k = 0; k < n; k++) {
+        const rawR0 = Math.sqrt(R_IN * R_IN + (k / n) * AREA);
+        const rawR1 = Math.sqrt(R_IN * R_IN + ((k + 1) / n) * AREA);
+        const halfGap = Math.min(GAP / 2, (rawR1 - rawR0) * 0.4);
+        const inR = k > 0 ? rawR0 + halfGap : rawR0;
+        const outR = k < n - 1 ? rawR1 - halfGap : rawR1;
+        const prog = dir === "empties"
+          ? Math.max(0, Math.min(bandSec, rem - k * bandSec))
+          : Math.max(0, Math.min(bandSec, elapsed - k * bandSec));
+        bands.push({ inR, outR, cap: bandSec, fill: prog / bandSec, w: outR - inR });
+      }
+      return {
+        bands,
+        caption: Math.abs(bandSec - 60) < 0.05 ? "" : fmtBandUnit(bandSec),
+        maxOuterDeg: 360,
+        outerDegPerSec: 360 / bandSec
+      };
+    }
+
+    function planProportional(dur, rem, dir, absorbSmall) {
+      let caps;
+      let step;
+      if (dur <= 60) {
+        caps = [dur];
+        step = dur;
+      } else {
+        step = mainStep(dur);
+        const full = Math.floor(dur / step);
+        const extra = dur % step;
+        caps = Array(full).fill(step);
+        if (extra > 0) {
+          if (absorbSmall && full >= 1 && extra < step * 0.25) {
+            caps[caps.length - 1] += extra;
+          } else {
+            caps.push(extra);
+          }
+        }
+      }
+
+      const elapsed = dur - rem;
+      const bands = [];
+      let cumArea = 0;
+      let cumCap = 0;
+      for (let k = 0; k < caps.length; k++) {
+        const cap = caps[k];
+        const frac = cap / dur;
+        const rawR0 = Math.sqrt(R_IN * R_IN + cumArea * AREA);
+        cumArea += frac;
+        const rawR1 = Math.sqrt(R_IN * R_IN + cumArea * AREA);
+        const halfGap = Math.min(GAP / 2, (rawR1 - rawR0) * 0.4);
+        const inR = k > 0 ? rawR0 + halfGap : rawR0;
+        const outR = k < caps.length - 1 ? rawR1 - halfGap : rawR1;
+
+        const prog = dir === "empties"
+          ? Math.max(0, Math.min(cap, rem - cumCap))
+          : Math.max(0, Math.min(cap, elapsed - cumCap));
+        cumCap += cap;
+        bands.push({ inR, outR, cap, fill: prog / cap, w: outR - inR });
+      }
+
+      const lastCap = caps[caps.length - 1];
+      let caption = "";
+      if (dur < 60) caption = `${dur} sec`;
+      else if (caps.length === 1 && lastCap !== 60) caption = fmtBandUnit(lastCap);
+      else if (step > 60 || lastCap !== step) {
+        const baseLabel = step === 60 ? "1 min" : `${step / 60} min`;
+        caption = lastCap === step
+          ? `${baseLabel} / band`
+          : `${baseLabel} inner bands · outer ${fmtBandUnit(lastCap).replace(" / band", "")}`;
+      }
+
+      return {
+        bands,
+        caption,
+        maxOuterDeg: 360,
+        outerDegPerSec: 360 / lastCap
+      };
+    }
+
+    function renderBandsSvg(plan, rem, dir) {
+      let paths = "";
+      for (const b of plan.bands) {
+        paths += `<path d="${describeAnnulus(b.outR, b.inR)}" fill="var(--card)" fill-rule="evenodd" stroke="var(--border)" stroke-opacity="0.45" stroke-width="1" />`;
+        if (b.fill >= 0.999) {
+          paths += `<path d="${describeAnnulus(b.outR, b.inR)}" fill="${BLUE}" fill-rule="evenodd" />`;
+        } else if (b.fill > 0.001) {
+          const sweep = b.fill * 360;
+          const start = dir === "empties" ? 360 - sweep : 0;
+          const end = dir === "empties" ? 360 : sweep;
+          paths += `<path d="${describeArc(b.outR, b.inR, start, end)}" fill="${BLUE}" />`;
+        }
+      }
+      for (const a of [0, 90, 180, 270]) {
+        const p1 = polar(CENTER, CENTER, TICK_IN, a);
+        const p2 = polar(CENTER, CENTER, TICK_Q, a);
+        paths += `<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="var(--muted-foreground)" stroke-width="2.5" stroke-linecap="round" />`;
+      }
+      const readout = fmtTime(rem);
+      const isWide = readout.length >= 7;
+      const badge = isWide
+        ? `<rect x="${CENTER - 70}" y="${CENTER - 43}" width="140" height="86" rx="43" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />`
+        : `<circle cx="${CENTER}" cy="${CENTER}" r="48" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />`;
+      const text = `<text x="${CENTER}" y="${CENTER}" text-anchor="middle" dominant-baseline="central" fill="var(--card-foreground)" font-family="system-ui, sans-serif" font-size="${isWide ? 22 : 26}" font-weight="700" style="font-variant-numeric:tabular-nums">${readout}</text>`;
+      return `<svg viewBox="0 0 600 600">${paths}${badge}${text}</svg>`;
+    }
+
+    // Pie tick strategies
+    function pieTicksCurrent() {
+      const ticks = [];
+      for (let i = 0; i < 60; i++) {
+        ticks.push({ angle: i * 6, kind: i % 15 === 0 ? "q" : i % 5 === 0 ? "maj" : "min" });
+      }
+      return { ticks, desc: "Always 60 hardcoded ticks (1 tick = duration / 60)" };
+    }
+
+    function pieTicksUnitMatched(dur) {
+      // Exact 1s ticks for <=60s; for >60s whole minutes choose clean 12..60 subdivisions; else 12 clean divisions
+      const ticks = [];
+      if (dur <= 60) {
+        const majorEvery = dur % 10 === 0 ? 10 : dur % 5 === 0 ? 5 : dur >= 20 ? 5 : 1;
+        for (let i = 0; i < dur; i++) {
+          const deg = (i / dur) * 360;
+          const isTop = i === 0;
+          const isQuarter = dur % 4 === 0 && i % (dur / 4) === 0;
+          const isMaj = i % majorEvery === 0;
+          ticks.push({ angle: deg, kind: (isTop || isQuarter) ? "q" : isMaj ? "maj" : "min" });
+        }
+        return { ticks, desc: `${dur} ticks (1 tick = 1 sec; major every ${majorEvery}s)` };
+      }
+      if (dur % 60 === 0) {
+        const mins = dur / 60;
+        if (mins <= 60) {
+          // If mins < 12, subdivide each minute into quarters (15s) or halves (30s) up to 48 ticks
+          const sub = mins <= 10 ? 4 : mins <= 20 ? 2 : 1;
+          const total = mins * sub;
+          const majEvery = sub > 1 ? sub : (mins % 5 === 0 ? 5 : 1);
+          for (let i = 0; i < total; i++) {
+            const deg = (i / total) * 360;
+            const isQuarter = total % 4 === 0 && i % (total / 4) === 0;
+            const isMaj = i % majEvery === 0;
+            ticks.push({ angle: deg, kind: isQuarter ? "q" : isMaj ? "maj" : "min" });
+          }
+          const unitLabel = sub === 4 ? "15 sec" : sub === 2 ? "30 sec" : "1 min";
+          return { ticks, desc: `${total} ticks (1 tick = ${unitLabel}, major = ${sub > 1 ? "1 min" : majEvery + " min"})` };
+        }
+      }
+      // Arbitrary non-round duration > 60s: 12 clean dodecants (quarters emphasized)
+      for (let i = 0; i < 12; i++) {
+        ticks.push({ angle: i * 30, kind: i % 3 === 0 ? "q" : "maj" });
+      }
+      return { ticks, desc: "12 clean ticks (non-round duration > 60s; 4 quarters emphasized)" };
+    }
+
+    function pieTicksQuarterPlus12(dur) {
+      // Simpler: <=60s exact 1s ticks if <=30s or divisible by 5, else 12 ticks; >60s always 12 ticks (4 quarters + 8 majors)
+      const ticks = [];
+      if (dur <= 60) {
+        for (let i = 0; i < dur; i++) {
+          const deg = (i / dur) * 360;
+          const isQ = i === 0 || (dur % 4 === 0 && i % (dur / 4) === 0);
+          const isMaj = i % 5 === 0;
+          ticks.push({ angle: deg, kind: isQ ? "q" : isMaj ? "maj" : "min" });
+        }
+        return { ticks, desc: `${dur} ticks (1 tick = 1 sec for sub-minute timers)` };
+      }
+      for (let i = 0; i < 12; i++) {
+        ticks.push({ angle: i * 30, kind: i % 3 === 0 ? "q" : "maj" });
+      }
+      return { ticks, desc: "12 ticks (always clean clock-face quarters & twelfths for > 1 min)" };
+    }
+
+    function renderPieSvg(dur, rem, dir, tickStrategy) {
+      const frac = dir === "empties" ? rem / dur : (dur - rem) / dur;
+      const sweep = Math.max(0, Math.min(360, frac * 360));
+      let body = `<circle cx="${CENTER}" cy="${CENTER}" r="${R_OUT}" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />`;
+      if (sweep >= 359.95) {
+        body += `<circle cx="${CENTER}" cy="${CENTER}" r="${R_OUT}" fill="${BLUE}" />`;
+      } else if (sweep > 0.05) {
+        const start = dir === "empties" ? 360 - sweep : 0;
+        const end = dir === "empties" ? 360 : sweep;
+        body += `<path d="${describePie(R_OUT, start, end)}" fill="${BLUE}" />`;
+      }
+      for (const t of tickStrategy.ticks) {
+        const outer = t.kind === "q" ? TICK_Q : t.kind === "maj" ? TICK_MAJ : TICK_MIN;
+        const stroke = t.kind === "q" ? "var(--card-foreground)" : t.kind === "maj" ? "var(--muted-foreground)" : "var(--border)";
+        const sw = t.kind === "q" ? 2.5 : t.kind === "maj" ? 1.75 : 1;
+        const p1 = polar(CENTER, CENTER, TICK_IN, t.angle);
+        const p2 = polar(CENTER, CENTER, outer, t.angle);
+        body += `<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" />`;
+      }
+      const readout = fmtTime(rem);
+      const isWide = readout.length >= 7;
+      const badge = isWide
+        ? `<rect x="${CENTER - 70}" y="${CENTER - 43}" width="140" height="86" rx="43" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />`
+        : `<circle cx="${CENTER}" cy="${CENTER}" r="48" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />`;
+      const text = `<text x="${CENTER}" y="${CENTER}" text-anchor="middle" dominant-baseline="central" fill="var(--card-foreground)" font-family="system-ui, sans-serif" font-size="${isWide ? 22 : 26}" font-weight="700" style="font-variant-numeric:tabular-nums">${readout}</text>`;
+      return `<svg viewBox="0 0 600 600">${body}${badge}${text}</svg>`;
+    }
+
+    function renderAll() {
+      const dur = Math.max(1, Math.min(43200, Math.round(state.duration)));
+      const elapsed = dur * state.fractionElapsed;
+      const rem = dur - elapsed;
+      const dir = state.direction;
+
+      document.getElementById("progressLabel").textContent =
+        `${Math.round(state.fractionElapsed * 100)}% (${fmtTime(rem)} left)`;
+
+      const models = [
+        {
+          id: "main",
+          title: "Current main (Baseline)",
+          sub: "Hard 60s floor + fixed bandSeconds divisor",
+          badge: `<span class="badge badge-bad">Broken</span>`,
+          highlight: false,
+          plan: planMain(dur, rem, dir),
+          notes: [
+            "Outer band never reaches 360° for sub-minute or non-multiple durations (e.g. 26s stops at 156°, 12m stops at 144°).",
+            "Start/end states are inconsistent across durations."
+          ]
+        },
+        {
+          id: "optA",
+          title: "Option A — Clean Equal-Slice Bands",
+          sub: "Every band = duration / N; exact divisors preferred (1..12)",
+          badge: `<span class="badge badge-rec">Recommended</span>`,
+          highlight: true,
+          plan: planOptionA(dur, rem, dir),
+          notes: [
+            "<strong>100% consistent:</strong> Every band has identical area, identical sweep speed, and always spans 0° ↔ 360°.",
+            "<strong>Zero slivers:</strong> Minimum band thickness stays ≥ 10.9u (15.1 px @ 1080p) for ≤ 9 bands (≥ 7.2u at 12 bands).",
+            "<strong>Clean round presets preserved:</strong> 1m–9m stay 1m/band, 12m becomes 6×2m (or 4×3m), 15/20/45m stay 5m/band, 60m stays 10m/band.",
+            "<strong>Trade-off:</strong> Arbitrary event remainders (e.g. 1m 26s → 2×43s) use non-round band units stated in the caption."
+          ]
+        },
+        {
+          id: "optB",
+          title: "Option B — Raw Proportional Remainder",
+          sub: "Round inner bands + exact-capacity proportional outer band",
+          badge: `<span class="badge badge-warn">Sliver Bug</span>`,
+          highlight: false,
+          plan: planProportional(dur, rem, dir, false),
+          notes: [
+            "<strong>Round inner rings:</strong> Inner bands stay exact 60s / 300s / 600s and total area stays strictly linear in time.",
+            "<strong>Failure mode:</strong> Small remainders (1m 01s, 5m 02s, 10m 05s) shrink the outer band to 0.5–1.1u (0.6–1.6 px @ 1080p) and spin at 72°–360°/s."
+          ]
+        },
+        {
+          id: "optC",
+          title: "Option C — Round Inner + Guarded Remainder",
+          sub: "Proportional outer band, absorbing <25% remainders into outer full ring",
+          badge: `<span class="badge badge-neutral">Hybrid</span>`,
+          highlight: false,
+          plan: planProportional(dur, rem, dir, true),
+          notes: [
+            "<strong>Fixes Option B's slivers:</strong> 1m 01s becomes 1×61s, 5m 02s becomes 4×60s + 62s — min thickness always ≥ 6.2u (8.7 px @ 1080p).",
+            "<strong>Keeps whole-minute inner rings</strong> so students counting inner rings still count exact minutes.",
+            "<strong>Trade-off:</strong> Outer band still changes sweep speed at the boundary (e.g. 1m 26s: 13.8°/s → 6.0°/s) and needs a two-part caption."
+          ]
+        }
+      ];
+
+      const bandsGrid = document.getElementById("bandsGrid");
+      bandsGrid.innerHTML = models.map(m => {
+        const minW = Math.min(...m.plan.bands.map(b => b.w));
+        const minPx = minW * PX_PER_U;
+        const wClass = minW < 5 ? "bad" : minW < 10 ? "warn" : "ok";
+        const sweepClass = m.plan.maxOuterDeg < 359.5 ? "bad" : "ok";
+        const spdClass = m.plan.outerDegPerSec > 30 ? "bad" : m.plan.outerDegPerSec > 15 ? "warn" : "ok";
+        return `
+          <div class="card ${m.highlight ? "highlight" : ""}">
+            <div class="card-head">
+              <div>
+                <p class="card-title">${m.title}</p>
+                <p class="card-sub">${m.sub}</p>
+              </div>
+              ${m.badge}
+            </div>
+            <div class="svg-stage">
+              ${renderBandsSvg(m.plan, rem, dir)}
+              <p class="caption">${m.plan.caption || "&nbsp;"}</p>
+            </div>
+            <div class="metrics mono">
+              <div><span class="metric-k">Bands</span><span class="metric-v">${m.plan.bands.length}</span></div>
+              <div><span class="metric-k">Max outer sweep</span><span class="metric-v ${sweepClass}">${m.plan.maxOuterDeg.toFixed(0)}°</span></div>
+              <div><span class="metric-k">Thinnest band</span><span class="metric-v ${wClass}">${minW.toFixed(1)}u (${minPx.toFixed(1)}px)</span></div>
+              <div><span class="metric-k">Outer sweep speed</span><span class="metric-v ${spdClass}">${m.plan.outerDegPerSec.toFixed(1)}°/s</span></div>
+            </div>
+            <ul class="notes">${m.notes.map(n => `<li>${n}</li>`).join("")}</ul>
+          </div>
+        `;
+      }).join("");
+
+      const pieModels = [
+        {
+          title: "Current main — Fixed 60 Ticks",
+          badge: `<span class="badge badge-bad">Mismatched</span>`,
+          highlight: false,
+          strat: pieTicksCurrent()
+        },
+        {
+          title: "Option P1 — Duration-Matched Ticks",
+          badge: `<span class="badge badge-rec">Recommended</span>`,
+          highlight: true,
+          strat: pieTicksUnitMatched(dur)
+        },
+        {
+          title: "Option P2 — 1s Sub-Minute / Fixed 12 Above",
+          badge: `<span class="badge badge-neutral">Minimal</span>`,
+          highlight: false,
+          strat: pieTicksQuarterPlus12(dur)
+        }
+      ];
+
+      const pieGrid = document.getElementById("pieGrid");
+      pieGrid.innerHTML = pieModels.map(p => {
+        const count = p.strat.ticks.length;
+        const spacingU = (2 * Math.PI * TICK_IN) / count;
+        return `
+          <div class="card ${p.highlight ? "highlight" : ""}">
+            <div class="card-head">
+              <div>
+                <p class="card-title">${p.title}</p>
+                <p class="card-sub">${p.strat.desc}</p>
+              </div>
+              ${p.badge}
+            </div>
+            <div class="svg-stage">
+              ${renderPieSvg(dur, rem, dir, p.strat)}
+            </div>
+            <div class="metrics mono">
+              <div><span class="metric-k">Tick count</span><span class="metric-v">${count}</span></div>
+              <div><span class="metric-k">Spacing @ r=252</span><span class="metric-v">${spacingU.toFixed(1)}u (${(spacingU * PX_PER_U).toFixed(1)}px)</span></div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderSummaryTable() {
+      const rows = [15, 26, 45, 60, 61, 86, 150, 300, 302, 450, 605, 720, 900, 1200, 2700, 3600];
+      const tbody = document.querySelector("#summaryTable tbody");
+      tbody.innerHTML = rows.map(sec => {
+        const m = planMain(sec, sec, "empties");
+        const a = planOptionA(sec, sec, "empties");
+        const b = planProportional(sec, sec, "empties", false);
+        const c = planProportional(sec, sec, "empties", true);
+        const minW = p => Math.min(...p.bands.map(x => x.w));
+        const fmtW = w => `${w.toFixed(1)}u (${(w * PX_PER_U).toFixed(1)}px)`;
+        const fmtCaps = p => p.bands.map(x => Number.isInteger(x.cap) ? x.cap + "s" : x.cap.toFixed(1) + "s").join(", ");
+        const label = sec < 60 ? `${sec}s` : sec % 60 === 0 ? `${sec / 60}m` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s`;
+        const bMin = minW(b);
+        return `
+          <tr class="mono">
+            <td><strong>${label}</strong></td>
+            <td class="${m.maxOuterDeg < 359.5 ? "bad" : "ok"}">${m.bands.length}×${m.bands[0].cap}s · ${m.maxOuterDeg.toFixed(0)}°</td>
+            <td class="ok">${a.bands.length}×${Number.isInteger(a.bands[0].cap) ? a.bands[0].cap : a.bands[0].cap.toFixed(1)}s · min ${fmtW(minW(a))}</td>
+            <td class="${bMin < 5 ? "bad" : "ok"}">[${fmtCaps(b)}] · min ${fmtW(bMin)}</td>
+            <td class="ok">[${fmtCaps(c)}] · min ${fmtW(minW(c))}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    // Wire UI
+    document.querySelectorAll("button[data-sec]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("button[data-sec]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.duration = Number(btn.dataset.sec);
+        document.getElementById("customSec").value = state.duration;
+        state.fractionElapsed = 0;
+        document.getElementById("progressRange").value = 0;
+        renderAll();
+      });
+    });
+
+    document.getElementById("customSec").addEventListener("input", e => {
+      const val = Number(e.target.value);
+      if (Number.isFinite(val) && val >= 1) {
+        document.querySelectorAll("button[data-sec]").forEach(b => b.classList.remove("active"));
+        state.duration = val;
+        renderAll();
+      }
+    });
+
+    document.querySelectorAll("button[data-dir]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("button[data-dir]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.direction = btn.dataset.dir;
+        renderAll();
+      });
+    });
+
+    document.getElementById("progressRange").addEventListener("input", e => {
+      state.playSpeed = 0;
+      syncPlayButtons();
+      state.fractionElapsed = Number(e.target.value) / 1000;
+      renderAll();
+    });
+
+    function syncPlayButtons() {
+      document.getElementById("playBtn").classList.toggle("active", state.playSpeed === 1);
+      document.getElementById("playFastBtn").classList.toggle("active", state.playSpeed === 5);
+    }
+
+    document.getElementById("playBtn").addEventListener("click", () => {
+      state.playSpeed = state.playSpeed === 1 ? 0 : 1;
+      if (state.fractionElapsed >= 1) state.fractionElapsed = 0;
+      state.lastTs = null;
+      syncPlayButtons();
+    });
+
+    document.getElementById("playFastBtn").addEventListener("click", () => {
+      state.playSpeed = state.playSpeed === 5 ? 0 : 5;
+      if (state.fractionElapsed >= 1) state.fractionElapsed = 0;
+      state.lastTs = null;
+      syncPlayButtons();
+    });
+
+    function tickAnim(ts) {
+      if (state.playSpeed > 0) {
+        if (state.lastTs !== null) {
+          const dt = (ts - state.lastTs) / 1000;
+          state.fractionElapsed = Math.min(1, state.fractionElapsed + (dt * state.playSpeed) / Math.max(1, state.duration));
+          document.getElementById("progressRange").value = Math.round(state.fractionElapsed * 1000);
+          renderAll();
+          if (state.fractionElapsed >= 1) {
+            state.playSpeed = 0;
+            syncPlayButtons();
+          }
+        }
+        state.lastTs = ts;
+      }
+      requestAnimationFrame(tickAnim);
+    }
+
+    renderSummaryTable();
+    renderAll();
+    requestAnimationFrame(tickAnim);
+  </script>
+</body>
+</html>

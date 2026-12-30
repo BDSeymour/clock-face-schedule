@@ -222,13 +222,15 @@ describe("the timer button / bidirectional view-toggle pill (#47, #48)", () => {
     expect(btn.getAttribute("aria-label")).toBe("Show timer view (:49 remaining, paused)");
 
     bar.setTimerState({ active: true, remainingText: "00:00", view: "clock", expired: true });
-    expect(btn.textContent).toBe("⏱ 00:00");
+    expect(btn.textContent).toBe("Dismiss");
     expect(btn.dataset["timerState"]).toBe("expired");
-    expect(btn.getAttribute("aria-label")).toBe("Timer finished — show timer view");
+    expect(btn.hasAttribute("aria-pressed")).toBe(false);
+    expect(btn.getAttribute("aria-label")).toBe("Dismiss expired timer");
 
     bar.setTimerState({ active: true, remainingText: "00:00", view: "timer", expired: true });
-    expect(btn.getAttribute("aria-pressed")).toBe("true");
-    expect(btn.getAttribute("aria-label")).toBe("Timer finished — return to clock schedule");
+    expect(btn.textContent).toBe("Dismiss");
+    expect(btn.hasAttribute("aria-pressed")).toBe(false);
+    expect(btn.getAttribute("aria-label")).toBe("Dismiss expired timer");
 
     btn.click();
     expect(onTimerClick).toHaveBeenCalledTimes(1);
@@ -241,5 +243,150 @@ describe("the timer button / bidirectional view-toggle pill (#47, #48)", () => {
     expect(btn.getAttribute("aria-expanded")).toBe("false");
     expect(btn.hasAttribute("aria-pressed")).toBe(false);
     expect(btn.hasAttribute("aria-label")).toBe(false);
+  });
+
+  it("applies event timer accent CSS variables when active and clears them when idle (#274)", () => {
+    const bar = teacherBar({
+      scale: "12h",
+      onScaleChange: vi.fn(),
+      onTimerClick: vi.fn(),
+    });
+    document.body.append(bar.element);
+    const btn = bar.element.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+
+    bar.setTimerState({
+      active: true,
+      remainingText: "05:00",
+      view: "timer",
+      accentColor: "#eab308",
+      accentLight: "#fde047",
+      accentForeground: "#0c0e12",
+    });
+    expect(btn.style.getPropertyValue("--timer-accent")).toBe("#eab308");
+    expect(btn.style.getPropertyValue("--timer-accent-light")).toBe("#fde047");
+    expect(btn.style.getPropertyValue("--timer-accent-fg")).toBe("#0c0e12");
+
+    bar.setTimerState({ active: true, remainingText: "05:00", view: "timer" });
+    expect(btn.style.getPropertyValue("--timer-accent")).toBe("");
+    expect(btn.style.getPropertyValue("--timer-accent-fg")).toBe("");
+
+    bar.setTimerState({
+      active: true,
+      remainingText: "05:00",
+      view: "timer",
+      accentColor: "#eab308",
+      accentForeground: "#0c0e12",
+    });
+    bar.setTimerState({ active: false });
+    expect(btn.style.getPropertyValue("--timer-accent")).toBe("");
+    expect(btn.style.getPropertyValue("--timer-accent-fg")).toBe("");
+  });
+});
+
+describe("the left-side hamburger menu button and setScale (#275)", () => {
+  beforeEach(() => {
+    document.body.textContent = "";
+  });
+
+  it("omits the menu button when onMenuClick is omitted (backwards compatibility)", () => {
+    const { bar } = build();
+
+    expect(bar.element.querySelector('[data-testid="menu-bar-button"]')).toBeNull();
+    // Safe no-op when menu button is absent.
+    bar.setMenuOpen(true);
+  });
+
+  it("renders a crisp SVG hamburger trigger with dialog semantics and tracks aria-expanded", () => {
+    const onMenuClick = vi.fn();
+    const bar = teacherBar({
+      scale: "12h",
+      onScaleChange: vi.fn(),
+      onMenuClick,
+    });
+    document.body.append(bar.element);
+
+    const menuBtn = bar.element.querySelector('[data-testid="menu-bar-button"]');
+    if (!(menuBtn instanceof HTMLButtonElement)) throw new Error("missing menu button");
+
+    expect(bar.element.firstElementChild).toBe(menuBtn);
+    expect(menuBtn.getAttribute("aria-label")).toBe("Open menu");
+    expect(menuBtn.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(menuBtn.getAttribute("aria-expanded")).toBe("false");
+
+    const svgEl = menuBtn.querySelector("svg");
+    expect(svgEl?.getAttribute("stroke")).toBe("currentColor");
+    expect(svgEl?.getAttribute("stroke-width")).toBeTruthy();
+    expect(svgEl?.getAttribute("stroke-linecap")).toBe("round");
+    expect(svgEl?.hasAttribute("strokeWidth")).toBe(false);
+    expect(svgEl?.querySelectorAll("line")).toHaveLength(3);
+
+    bar.setMenuOpen(true);
+    expect(menuBtn.getAttribute("aria-expanded")).toBe("true");
+    bar.setMenuOpen(false);
+    expect(menuBtn.getAttribute("aria-expanded")).toBe("false");
+
+    menuBtn.click();
+    expect(onMenuClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs scale switch state via setScale without invoking onScaleChange", () => {
+    const { bar, group, inputs, onScaleChange } = build("1h");
+
+    bar.setScale("12h");
+
+    expect(group.dataset["scale"]).toBe("12h");
+    expect(inputs.filter((input) => input.checked).map((input) => input.value)).toEqual(["12h"]);
+    expect(onScaleChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("the top-bar preview pill (#277)", () => {
+  beforeEach(() => {
+    document.body.textContent = "";
+  });
+
+  it("omits the preview pill until setPreviewLabel is called with text, places it beside the menu button, and exits on click", () => {
+    const onExitPreview = vi.fn();
+    const bar = teacherBar({
+      scale: "12h",
+      onScaleChange: vi.fn(),
+      onMenuClick: vi.fn(),
+      onExitPreview,
+    });
+    document.body.append(bar.element);
+
+    expect(bar.element.querySelector('[data-testid="preview-bar-pill"]')).toBeNull();
+    expect(bar.element.hasAttribute("data-preview-active")).toBe(false);
+
+    bar.setPreviewLabel("Preview: Thu, Jan 4 · 9:15 AM");
+
+    const menuBtn = bar.element.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement;
+    const pill = bar.element.querySelector('[data-testid="preview-bar-pill"]') as HTMLButtonElement;
+    expect(pill).not.toBeNull();
+    expect(bar.element.firstElementChild).toBe(menuBtn);
+    expect(menuBtn.nextElementSibling).toBe(pill);
+    expect(bar.element.dataset["previewActive"]).toBe("true");
+    expect(pill.hasAttribute("hidden")).toBe(false);
+    expect(pill.querySelector(".preview-bar-pill-label")?.textContent).toBe(
+      "Preview: Thu, Jan 4 · 9:15 AM"
+    );
+    expect(pill.querySelector(".preview-bar-pill-chip")?.textContent).toBe("Return to live");
+    expect(pill.getAttribute("aria-label")).toBe(
+      "Preview: Thu, Jan 4 · 9:15 AM — return to live time"
+    );
+
+    // Re-formatting label (e.g. toggling 12h <-> 24h) updates in place.
+    bar.setPreviewLabel("Preview: Thu, Jan 4 · 09:15");
+    expect(pill.querySelector(".preview-bar-pill-label")?.textContent).toBe(
+      "Preview: Thu, Jan 4 · 09:15"
+    );
+
+    pill.click();
+    expect(onExitPreview).toHaveBeenCalledTimes(1);
+
+    // Clearing hides pill and removes data-preview-active.
+    bar.setPreviewLabel(null);
+    expect(pill.hasAttribute("hidden")).toBe(true);
+    expect(bar.element.hasAttribute("data-preview-active")).toBe(false);
   });
 });

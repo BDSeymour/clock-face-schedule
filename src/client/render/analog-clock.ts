@@ -201,9 +201,15 @@ export interface AnalogClockParams {
   /**
    * Clock-facing panel edge X in `#dial` viewBox coordinates (`panelBox.left` for `'right'`,
    * `panelBox.right` for `'left'`), or `null` when the panel is hidden. Omitting it (`undefined`)
-   * in unmeasurable unit tests falls back to `side === 'right' ? size + labelMargin : -labelMargin`.
+   * in unmeasurable unit tests falls back to `size + labelMargin` when `'right'`. Left-side
+   * leaders are suppressed (#267), so `'left'` always returns `null` from `effectivePanelEdgeX`.
    */
   panelEdgeX?: number | null;
+  /**
+   * Vertical offset of the agenda scrollport's top edge in `#dial` viewBox coordinates (#268 L1).
+   * Defaults to `0` so unmeasurable unit tests keep `target.y = card.y + card.height / 2`.
+   */
+  panelYOffset?: number;
   /**
    * Where a floating label's card is allowed to sit — #138's two side sectors by default, or the
    * legacy ring when requested via `?labels=ring` for comparison/fallback.
@@ -231,6 +237,10 @@ export interface AnalogClockParams {
   labelLocus?: LabelLocus;
   /** Opt-in interactive hit targets on event arcs and floating labels (#231). */
   interactive?: boolean;
+  /** UI-initiated frozen preview mode (#277). */
+  previewMode?: boolean;
+  /** Called when the user activates the preview exit button (`⏩`) on the clock face. */
+  onExitPreview?: () => void;
 }
 
 /** #138's fork, as something a render can be asked for. */
@@ -273,10 +283,22 @@ export interface AnalogClockHandle {
    */
   setLabelMargin(margin: number | null): void;
   /**
-   * Update the active agenda panel side and clock-facing edge X coordinate (#172).
-   * No-op when neither has changed.
+   * Update the active agenda panel side, clock-facing edge X coordinate, and optional vertical
+   * scrollport offset in `#dial` viewBox coordinates (#172, #268 L1).
+   * No-op when none have changed.
    */
-  setAgendaLayout(side: ResolvedAgendaSide, panelEdgeX: number | null): void;
+  setAgendaLayout(side: ResolvedAgendaSide, panelEdgeX: number | null, panelYOffset?: number): void;
+  /**
+   * Re-evaluate cross-panel leaders and fallback floating labels when scrollport anchors shift
+   * without advancing the clock (#268 L1). No-op when anchors are unchanged.
+   */
+  refreshLeaders(): void;
+  /** Toggle the second hand in place by rebuilding only the clock face (#275). */
+  setShowSeconds(show: boolean): void;
+  /** Toggle duration text on arcs and floating cards in place (#275). */
+  setShowDurations(show: boolean): void;
+  /** Toggle UI-initiated Bright Fuchsia F4 preview mode in place (#277). */
+  setPreviewMode(active: boolean, onExitPreview?: () => void): void;
 }
 
 export function analogClock({
@@ -291,9 +313,12 @@ export function analogClock({
   panelAnchors,
   agendaSide = "right",
   panelEdgeX,
+  panelYOffset = 0,
   labelPlacement = "sides",
   labelLocus = labelPlacement === "sides" ? "clear" : null,
   interactive = false,
+  previewMode = false,
+  onExitPreview,
 }: AnalogClockParams): AnalogClockHandle {
   /**
    * Both re-bound by `setScale`, so the parameter is the dial's opening scale rather than its
@@ -349,14 +374,18 @@ export function analogClock({
   let grantedMargin = labelMargin;
   let currentAgendaSide: ResolvedAgendaSide = agendaSide;
   let currentPanelEdgeX: number | null | undefined = panelEdgeX;
+  let currentPanelYOffset = Number.isFinite(panelYOffset) ? panelYOffset : 0;
 
   function effectivePanelEdgeX(): number | null {
+    // Option O3 (#267, docs/REJECTED.md): keep left-side agenda top-to-bottom and suppress
+    // cross-panel leaders on the left so overflowing arcs use floating labels cleanly.
+    if (currentAgendaSide !== "right") return null;
     if (currentPanelEdgeX === null) return null;
     if (typeof currentPanelEdgeX === "number") {
       return Number.isFinite(currentPanelEdgeX) ? currentPanelEdgeX : null;
     }
     if (grantedMargin === null) return null;
-    return currentAgendaSide === "right" ? size + grantedMargin : -grantedMargin;
+    return size + grantedMargin;
   }
 
   /**
@@ -389,7 +418,35 @@ export function analogClock({
   const arcsLayer = svg("g", { "data-testid": "event-arcs-layer" });
   const leadersLayer = svg("g", { "data-testid": "agenda-leaders-layer" });
   const labelsLayer = svg("g", { "data-testid": "floating-labels-layer" });
-  let face = clockFace({ faceRadius, cx, cy, time, showSeconds, scale: scaleId });
+  let currentShowSeconds = showSeconds;
+  let currentShowDurations = showDurations;
+  let currentPreviewMode = previewMode;
+  let currentOnExitPreview = onExitPreview;
+  let face = clockFace({
+    faceRadius,
+    cx,
+    cy,
+    time,
+    showSeconds: currentShowSeconds,
+    scale: scaleId,
+    previewMode: currentPreviewMode,
+    onExitPreview: currentOnExitPreview,
+  });
+
+  function rebuildFace(): void {
+    const replacement = clockFace({
+      faceRadius,
+      cx,
+      cy,
+      time: currentTime,
+      showSeconds: currentShowSeconds,
+      scale: scaleId,
+      previewMode: currentPreviewMode,
+      onExitPreview: currentOnExitPreview,
+    });
+    element.replaceChild(replacement.element, face.element);
+    face = replacement;
+  }
 
   // Leaders sit behind floating labels and face; face paints last so hands cover any bleed.
   element.append(arcsLayer, leadersLayer, labelsLayer, face.element);
@@ -550,7 +607,7 @@ export function analogClock({
           isElapsed: elapsed.has(event.id),
           bandThickness: arcThickness,
           nowAngle,
-          showDuration: showDurations,
+          showDuration: currentShowDurations,
           deepClusterEmoji: isDeepCluster,
           interactive,
         })
@@ -574,7 +631,7 @@ export function analogClock({
             // Empty for anything under a minute, which `fitLabelToWidth` then treats as a line
             // whose width is zero — so pass undefined instead and leave the card at its title. The
             // same path the whole dial takes with durations switched off (#178).
-            duration: showDurations
+            duration: currentShowDurations
               ? formatEventDuration(event.durationMinutes) || undefined
               : undefined,
             interactive,
@@ -596,15 +653,9 @@ export function analogClock({
       if (edgeX === null || !anchors) return null;
       const card = anchors.get(id);
       if (!card) return null;
-      const offsetX =
-        currentAgendaSide === "right"
-          ? card.x
-          : card.panelWidth !== undefined
-            ? card.panelWidth - (card.x + card.width)
-            : card.x;
       return {
-        x: currentAgendaSide === "right" ? edgeX + offsetX : edgeX - offsetX,
-        y: card.y + card.height / 2,
+        x: edgeX + card.x,
+        y: currentPanelYOffset + card.y + card.height / 2,
       };
     };
 
@@ -782,16 +833,7 @@ export function analogClock({
       // `clockFace` resolves its numerals, its two rings and both hand lengths at construction, so
       // the face is rebuilt rather than re-pointed — and built at `currentTime`, not at the `time`
       // this dial opened on, or the hands would jump back to the load frame.
-      const replacement = clockFace({
-        faceRadius,
-        cx,
-        cy,
-        time: currentTime,
-        showSeconds,
-        scale: scaleId,
-      });
-      element.replaceChild(replacement.element, face.element);
-      face = replacement;
+      rebuildFace();
 
       // `replaceChild` keeps the face last, which is the order that matters: the hands paint over
       // any label bleeding toward the centre.
@@ -806,13 +848,48 @@ export function analogClock({
       describe();
     },
 
-    setAgendaLayout(side: ResolvedAgendaSide, edgeX: number | null): void {
+    setAgendaLayout(side: ResolvedAgendaSide, edgeX: number | null, yOffset = 0): void {
       const normalizedEdge = edgeX !== null && Number.isFinite(edgeX) ? edgeX : null;
-      if (side === currentAgendaSide && normalizedEdge === currentPanelEdgeX) return;
+      const normalizedYOffset = Number.isFinite(yOffset) ? yOffset : 0;
+      if (
+        side === currentAgendaSide &&
+        normalizedEdge === currentPanelEdgeX &&
+        normalizedYOffset === currentPanelYOffset
+      ) {
+        return;
+      }
       currentAgendaSide = side;
       currentPanelEdgeX = normalizedEdge;
+      currentPanelYOffset = normalizedYOffset;
       renderEvents();
       describe();
+    },
+
+    refreshLeaders(): void {
+      const anchorsChanged = panelAnchorsKey(panelAnchors?.() ?? null) !== renderedAnchorsKey;
+      if (!anchorsChanged) return;
+      renderEvents();
+      describe();
+    },
+
+    setShowSeconds(next: boolean): void {
+      if (next === currentShowSeconds) return;
+      currentShowSeconds = next;
+      rebuildFace();
+    },
+
+    setShowDurations(next: boolean): void {
+      if (next === currentShowDurations) return;
+      currentShowDurations = next;
+      renderEvents();
+      describe();
+    },
+
+    setPreviewMode(active: boolean, nextOnExitPreview?: () => void): void {
+      if (active === currentPreviewMode && nextOnExitPreview === currentOnExitPreview) return;
+      currentPreviewMode = active;
+      currentOnExitPreview = nextOnExitPreview;
+      rebuildFace();
     },
   };
 }

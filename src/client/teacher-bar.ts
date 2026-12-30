@@ -17,6 +17,7 @@
  * drawing, not part of it.
  */
 import type { AgendaMode, DialScaleId } from "../shared/clock";
+import { svg } from "./svg";
 
 /**
  * The scales the switch offers, in the order it lays them out.
@@ -49,6 +50,9 @@ export type TeacherBarTimerState =
       view: TeacherBarTimerView;
       expired?: boolean;
       paused?: boolean;
+      accentColor?: string;
+      accentLight?: string;
+      accentForeground?: string;
     };
 
 export interface TeacherBarParams {
@@ -73,12 +77,25 @@ export interface TeacherBarParams {
    * rendered so existing callers without timer wiring keep an unchanged toolbar DOM.
    */
   onTimerClick?(): void;
+  /**
+   * Called when the left-side hamburger menu trigger is pressed (#275). When omitted, no menu
+   * button is rendered so existing callers without drawer wiring keep an unchanged toolbar DOM.
+   */
+  onMenuClick?(): void;
+  /**
+   * Called when the top-bar schedule preview pill (`data-testid="preview-bar-pill"`) is pressed
+   * to return immediately to live time (#277).
+   */
+  onExitPreview?(): void;
 }
 
 export interface TeacherBarHandle {
   element: HTMLElement;
   setTimerState(state: TeacherBarTimerState): void;
   setTimerPopoverOpen(open: boolean): void;
+  setMenuOpen(open: boolean): void;
+  setScale(scale: DialScaleId): void;
+  setPreviewLabel(label: string | null): void;
 }
 
 interface SegmentedSwitchConfig<T extends string> {
@@ -144,9 +161,7 @@ function activeTimerAriaLabel(
   state: Extract<TeacherBarTimerState, { active: true }>
 ): string {
   if (state.expired) {
-    return state.view === "timer"
-      ? "Timer finished — return to clock schedule"
-      : "Timer finished — show timer view";
+    return "Dismiss expired timer";
   }
   const suffix = state.paused
     ? `${state.remainingText} remaining, paused`
@@ -162,7 +177,9 @@ export function teacherBar({
   agendaMode = "scrolling",
   onAgendaModeChange,
   timerState = { active: false },
-  onTimerClick
+  onTimerClick,
+  onMenuClick,
+  onExitPreview
 }: TeacherBarParams): TeacherBarHandle {
   // `role="toolbar"` now that ADR 0008's bar carries multiple controls rather than a single
   // radiogroup.
@@ -170,6 +187,41 @@ export function teacherBar({
   element.className = "bar-controls";
   element.setAttribute("role", "toolbar");
   element.setAttribute("aria-label", "Display controls");
+
+  let menuButton: HTMLButtonElement | null = null;
+  if (onMenuClick) {
+    menuButton = document.createElement("button");
+    menuButton.type = "button";
+    menuButton.className = "menu-bar-button";
+    menuButton.dataset["testid"] = "menu-bar-button";
+    menuButton.setAttribute("aria-label", "Open menu");
+    menuButton.setAttribute("aria-haspopup", "dialog");
+    menuButton.setAttribute("aria-expanded", "false");
+    menuButton.append(
+      svg(
+        "svg",
+        {
+          width: 24,
+          height: 24,
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": 2.25,
+          "stroke-linecap": "round",
+          "aria-hidden": "true"
+        },
+        [
+          svg("line", { x1: 4, y1: 6, x2: 20, y2: 6 }),
+          svg("line", { x1: 4, y1: 12, x2: 20, y2: 12 }),
+          svg("line", { x1: 4, y1: 18, x2: 20, y2: 18 })
+        ]
+      )
+    );
+    menuButton.addEventListener("click", () => {
+      onMenuClick();
+    });
+    element.append(menuButton);
+  }
 
   const agendaGroup = buildSegmentedSwitch({
     groupClass: "agenda-mode-switch",
@@ -208,10 +260,42 @@ export function teacherBar({
       timerButton.removeAttribute("aria-label");
       timerButton.setAttribute("aria-haspopup", "dialog");
       timerButton.setAttribute("aria-expanded", String(popoverOpen));
+      timerButton.style.removeProperty("--timer-accent");
+      timerButton.style.removeProperty("--timer-accent-light");
+      timerButton.style.removeProperty("--timer-accent-fg");
       return;
     }
 
-    const visualState = state.expired ? "expired" : state.paused ? "paused" : "running";
+    if (state.accentColor) {
+      timerButton.style.setProperty("--timer-accent", state.accentColor);
+      if (state.accentLight) {
+        timerButton.style.setProperty("--timer-accent-light", state.accentLight);
+      } else {
+        timerButton.style.removeProperty("--timer-accent-light");
+      }
+      if (state.accentForeground) {
+        timerButton.style.setProperty("--timer-accent-fg", state.accentForeground);
+      } else {
+        timerButton.style.removeProperty("--timer-accent-fg");
+      }
+    } else {
+      timerButton.style.removeProperty("--timer-accent");
+      timerButton.style.removeProperty("--timer-accent-light");
+      timerButton.style.removeProperty("--timer-accent-fg");
+    }
+
+    if (state.expired) {
+      timerButton.textContent = "Dismiss";
+      timerButton.dataset["timerState"] = "expired";
+      timerButton.dataset["timerView"] = state.view;
+      timerButton.removeAttribute("aria-pressed");
+      timerButton.setAttribute("aria-label", activeTimerAriaLabel(state));
+      timerButton.removeAttribute("aria-haspopup");
+      timerButton.removeAttribute("aria-expanded");
+      return;
+    }
+
+    const visualState = state.paused ? "paused" : "running";
     timerButton.textContent = `⏱ ${state.remainingText}`;
     timerButton.dataset["timerState"] = visualState;
     timerButton.dataset["timerView"] = state.view;
@@ -247,9 +331,85 @@ export function teacherBar({
     timerButton.setAttribute("aria-expanded", String(open));
   }
 
+  function setMenuOpen(open: boolean): void {
+    if (!menuButton) return;
+    menuButton.setAttribute("aria-expanded", String(open));
+  }
+
+  let previewPill: HTMLButtonElement | null = null;
+  let previewLabelEl: HTMLSpanElement | null = null;
+
+  function ensurePreviewPill(): HTMLButtonElement {
+    if (previewPill) return previewPill;
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "preview-bar-pill";
+    pill.dataset["testid"] = "preview-bar-pill";
+
+    const icon = svg(
+      "svg",
+      {
+        width: 18,
+        height: 14,
+        viewBox: "0 0 18 14",
+        fill: "currentColor",
+        "aria-hidden": "true",
+        class: "preview-bar-pill-icon"
+      },
+      [svg("path", { d: "M1 1 L9 7 L1 13 Z M9 1 L17 7 L9 13 Z" })]
+    );
+
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "preview-bar-pill-label";
+
+    const chip = document.createElement("span");
+    chip.className = "preview-bar-pill-chip";
+    chip.textContent = "Return to live";
+
+    pill.append(icon, labelSpan, chip);
+    pill.addEventListener("click", () => {
+      onExitPreview?.();
+    });
+
+    if (menuButton) {
+      element.insertBefore(pill, menuButton.nextSibling);
+    } else {
+      element.insertBefore(pill, agendaGroup);
+    }
+
+    previewPill = pill;
+    previewLabelEl = labelSpan;
+    return pill;
+  }
+
+  function setPreviewLabel(label: string | null): void {
+    if (label === null) {
+      element.removeAttribute("data-preview-active");
+      if (previewPill) {
+        previewPill.toggleAttribute("hidden", true);
+      }
+      return;
+    }
+    const pill = ensurePreviewPill();
+    if (previewLabelEl) previewLabelEl.textContent = label;
+    pill.setAttribute("aria-label", `${label} — return to live time`);
+    pill.toggleAttribute("hidden", false);
+    element.dataset["previewActive"] = "true";
+  }
+
+  function setScale(next: DialScaleId): void {
+    scaleGroup.dataset["scale"] = next;
+    for (const input of scaleGroup.querySelectorAll("input")) {
+      input.checked = input.value === next;
+    }
+  }
+
   return {
     element,
     setTimerState,
-    setTimerPopoverOpen
+    setTimerPopoverOpen,
+    setMenuOpen,
+    setScale,
+    setPreviewLabel
   };
 }

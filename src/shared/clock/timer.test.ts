@@ -9,6 +9,7 @@ import {
   effectiveShowSeconds,
   effectiveTimerShowDigital,
   elapsedSeconds,
+  formatTimerBandScaleCaption,
   formatTimerPillReadout,
   formatTimerReadout,
   pauseTimer,
@@ -22,6 +23,7 @@ import {
   startTimer,
   stopTimer,
   tick,
+  timerBandCapacities,
   timerBandStepSeconds,
   type TimerState
 } from './timer';
@@ -291,26 +293,63 @@ describe('timerBandStepSeconds', () => {
   });
 });
 
+describe('timerBandCapacities & formatTimerBandScaleCaption (Option C, #272)', () => {
+  it.each([
+    [15, [15], '15 sec'],
+    [26, [26], '26 sec'],
+    [45, [45], '45 sec'],
+    [60, [60], ''],
+    [61, [61], '1m 1s'],
+    [74, [74], '1m 14s'],
+    [75, [60, 15], '1 min inner bands · outer 15 sec'],
+    [86, [60, 26], '1 min inner bands · outer 26 sec'],
+    [125, [60, 65], '1 min inner bands · outer 1m 5s'],
+    [150, [60, 60, 30], '1 min inner bands · outer 30 sec'],
+    [300, [60, 60, 60, 60, 60], ''],
+    [302, [60, 60, 60, 60, 62], '1 min inner bands · outer 1m 2s'],
+    [450, [60, 60, 60, 60, 60, 60, 60, 30], '1 min inner bands · outer 30 sec'],
+    [605, [300, 305], '5 min inner bands · outer 5m 5s'],
+    [720, [300, 300, 120], '5 min inner bands · outer 2 min'],
+    [900, [300, 300, 300], '5 min / band'],
+    [3600, [600, 600, 600, 600, 600, 600], '10 min / band']
+  ])('duration %ss -> capacities %j and caption %j', (duration, expectedCaps, expectedCaption) => {
+    expect(timerBandCapacities(duration)).toEqual(expectedCaps);
+    expect(formatTimerBandScaleCaption(duration)).toBe(expectedCaption);
+  });
+});
+
 describe('planTimerBands', () => {
-  it.each([60, 120, 300, 540, 2700, 3600, 7200, 43200])(
-    'produces strictly equal-area rings for %ss when gap is 0',
+  it.each([26, 60, 61, 86, 120, 150, 300, 302, 450, 540, 720, 2700, 3600, 7200, 43200])(
+    'produces strictly time-proportional annulus areas and full 0↔1 endpoints for %ss',
     (durationSeconds) => {
-      const bands = planTimerBands(durationSeconds, durationSeconds / 2, 'empties');
-      const expectedArea =
-        (TIMER_OUTER_RADIUS * TIMER_OUTER_RADIUS - TIMER_INNER_RADIUS * TIMER_INNER_RADIUS) /
-        bands.length;
+      const totalArea =
+        TIMER_OUTER_RADIUS * TIMER_OUTER_RADIUS - TIMER_INNER_RADIUS * TIMER_INNER_RADIUS;
 
-      expect(bands[0]?.innerRadius).toBeCloseTo(TIMER_INNER_RADIUS, 8);
-      expect(bands[bands.length - 1]?.outerRadius).toBeCloseTo(TIMER_OUTER_RADIUS, 8);
+      const emptiesStart = planTimerBands(durationSeconds, durationSeconds, 'empties');
+      const emptiesEnd = planTimerBands(durationSeconds, 0, 'empties');
+      const fillsStart = planTimerBands(durationSeconds, durationSeconds, 'fills');
+      const fillsEnd = planTimerBands(durationSeconds, 0, 'fills');
 
-      for (let i = 0; i < bands.length; i += 1) {
-        const band = bands[i]!;
+      expect(emptiesStart[0]?.innerRadius).toBeCloseTo(TIMER_INNER_RADIUS, 8);
+      expect(emptiesStart[emptiesStart.length - 1]?.outerRadius).toBeCloseTo(TIMER_OUTER_RADIUS, 8);
+
+      for (let i = 0; i < emptiesStart.length; i += 1) {
+        const band = emptiesStart[i]!;
         expect(band.index).toBe(i);
         const area = band.outerRadius * band.outerRadius - band.innerRadius * band.innerRadius;
-        expect(area).toBeCloseTo(expectedArea, 6);
+        expect(area).toBeCloseTo(totalArea * (band.capacitySeconds / durationSeconds), 6);
         if (i > 0) {
-          expect(band.innerRadius).toBeCloseTo(bands[i - 1]!.outerRadius, 8);
+          expect(band.innerRadius).toBeCloseTo(emptiesStart[i - 1]!.outerRadius, 8);
         }
+        // Every duration starts 100% full in empties and ends 100% full in fills (#272).
+        expect(emptiesStart[i]!.fillFraction).toBe(1);
+        expect(emptiesStart[i]!.state).toBe('full');
+        expect(emptiesEnd[i]!.fillFraction).toBe(0);
+        expect(emptiesEnd[i]!.state).toBe('empty');
+        expect(fillsStart[i]!.fillFraction).toBe(0);
+        expect(fillsStart[i]!.state).toBe('empty');
+        expect(fillsEnd[i]!.fillFraction).toBe(1);
+        expect(fillsEnd[i]!.state).toBe('full');
       }
     }
   );
@@ -366,14 +405,30 @@ describe('planTimerBands', () => {
       [0, 'empty']
     ]);
 
-    // 2:05 (125s): odd 5s sits on the outermost band and spends first.
-    const oddStart = planTimerBands(125, 125, 'empties');
-    expect(oddStart.map((b) => b.state)).toEqual(['full', 'full', 'active']);
-    expect(oddStart[2]!.fillFraction).toBeCloseTo(5 / 60, 8);
+    // 2:05 (125s): tiny 5s remainder (< 25% of 60s) absorbs into outer band [60, 65] so no
+    // sliver ring appears; at t=0 both bands start full, and after 5s the outer band is 60/65.
+    const absorbedStart = planTimerBands(125, 125, 'empties');
+    expect(absorbedStart.map((b) => [b.capacitySeconds, b.fillFraction, b.state])).toEqual([
+      [60, 1, 'full'],
+      [65, 1, 'full']
+    ]);
 
-    const afterOdd = planTimerBands(125, 120, 'empties');
-    expect(afterOdd.map((b) => [b.fillFraction, b.state])).toEqual([
-      [1, 'full'],
+    const afterFive = planTimerBands(125, 120, 'empties');
+    expect(afterFive[0]!.state).toBe('full');
+    expect(afterFive[1]!.state).toBe('active');
+    expect(afterFive[1]!.fillFraction).toBeCloseTo(60 / 65, 8);
+
+    // 1:26 (86s): 26s remainder (>= 25% of 60s) becomes a proportional outer band [60, 26]
+    // starting full (1.0) and draining cleanly to 0 at 60s remaining.
+    const propStart = planTimerBands(86, 86, 'empties');
+    expect(propStart.map((b) => [b.capacitySeconds, b.fillFraction, b.state])).toEqual([
+      [60, 1, 'full'],
+      [26, 1, 'full']
+    ]);
+    const propMid = planTimerBands(86, 73, 'empties');
+    expect(propMid[1]!.fillFraction).toBeCloseTo(0.5, 8);
+    const propAfterOuter = planTimerBands(86, 60, 'empties');
+    expect(propAfterOuter.map((b) => [b.fillFraction, b.state])).toEqual([
       [1, 'full'],
       [0, 'empty']
     ]);

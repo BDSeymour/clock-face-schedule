@@ -984,7 +984,7 @@ describe("analogClock", () => {
 
     const anchorMap = (entries: [string, AgendaCardAnchor][]) => new Map(entries);
 
-    it("draws a styled leader and discharges the floating label when tangent + corridor clear (right and left)", () => {
+    it("draws a styled leader and discharges the floating label on the right, and suppresses leaders on the left (#267)", () => {
       const box: AgendaCardAnchor = { x: PANEL_CARD_STROKE / 2, y: 270, width: 181, height: 60 };
       const rightEvents = [input("r1", 2.5, 3.0, { title: LONG_TITLE, fallbackColor: "#1F2937" })];
       const rightClock = build(rightEvents, {
@@ -1005,19 +1005,17 @@ describe("analogClock", () => {
         cardStrokeWidth(OUTER_RADIUS * 0.06)
       );
 
+      // Option O3 (#267): left-side agenda emits zero cross-panel leaders and keeps overflowing
+      // arcs on floating labels instead (both plain and gutter-inset anchors).
       const leftEvents = [input("l1", 8.5, 9.0, { title: LONG_TITLE })];
       const leftClock = build(leftEvents, {
         labelMargin: 244.1,
         agendaSide: "left",
         panelAnchors: () => anchorMap([["l1", box]]),
       });
-      expect(leaderIds(leftClock.element)).toEqual(["l1"]);
-      expect(cardIds(leftClock.element)).toEqual([]);
-      const leftLine = leftClock.element.querySelector('[data-testid="agenda-leader-l1"]');
-      expect(Number(leftLine?.getAttribute("x2"))).toBeCloseTo(-244.1 - box.x, 4);
-      expect(Number(leftLine?.getAttribute("y2"))).toBeCloseTo(box.y + box.height / 2, 4);
+      expect(leaderIds(leftClock.element)).toEqual([]);
+      expect(cardIds(leftClock.element)).toEqual(["l1"]);
 
-      // Gutter-inset concurrent anchor on left side resolves against card.panelWidth - (card.x + card.width).
       const insetLeftBox: AgendaCardAnchor = {
         x: PANEL_CARD_STROKE / 2,
         y: 270,
@@ -1030,11 +1028,8 @@ describe("analogClock", () => {
         agendaSide: "left",
         panelAnchors: () => anchorMap([["l1", insetLeftBox]]),
       });
-      const insetLeftLine = insetLeftClock.element.querySelector('[data-testid="agenda-leader-l1"]');
-      expect(Number(insetLeftLine?.getAttribute("x2"))).toBeCloseTo(
-        -244.1 - (PANEL_CARD_STROKE / 2 + 8),
-        4
-      );
+      expect(leaderIds(insetLeftClock.element)).toEqual([]);
+      expect(cardIds(insetLeftClock.element)).toEqual(["l1"]);
     });
 
     it("draws zero leaders and keeps every floating label when the panel is hidden or unmeasured", () => {
@@ -1128,7 +1123,7 @@ describe("analogClock", () => {
       expect(cardIds(clock.element)).toEqual(["r1"]);
     });
 
-    it("updates leaders via setAgendaLayout, supports right->left flips, and no-ops when unchanged", () => {
+    it("updates leaders via setAgendaLayout, suppresses left-side leaders on right->left flips, restores on left->right, and no-ops when unchanged (#267)", () => {
       const box: AgendaCardAnchor = { x: 1, y: 270, width: 180, height: 60 };
       let activeAnchors = anchorMap([["r1", box]]);
       const clock = build(
@@ -1158,14 +1153,20 @@ describe("analogClock", () => {
 
       activeAnchors = anchorMap([["l1", box]]);
       clock.setAgendaLayout("left", -244.1);
-      expect(leaderIds(clock.element)).toEqual(["l1"]);
-      expect(cardIds(clock.element)).toEqual(["r1"]);
-      expect(Number(clock.element.querySelector('[data-testid="agenda-leader-l1"]')?.getAttribute("x2"))).toBeCloseTo(
-        -245.1,
+      expect(leaderIds(clock.element)).toEqual([]);
+      expect(cardIds(clock.element)).toEqual(["l1", "r1"]);
+
+      // Flipping back to right restores right-side leader cleanly.
+      activeAnchors = anchorMap([["r1", box]]);
+      clock.setAgendaLayout("right", 844.1);
+      expect(leaderIds(clock.element)).toEqual(["r1"]);
+      expect(cardIds(clock.element)).toEqual(["l1"]);
+      expect(Number(clock.element.querySelector('[data-testid="agenda-leader-r1"]')?.getAttribute("x2"))).toBeCloseTo(
+        845.1,
         4
       );
 
-      clock.setAgendaLayout("left", null);
+      clock.setAgendaLayout("right", null);
       expect(leaderIds(clock.element)).toEqual([]);
       expect(cardIds(clock.element)).toEqual(["l1", "r1"]);
     });
@@ -1386,6 +1387,57 @@ describe("analogClock", () => {
       clock.setScale("1h");
 
       expect(clock.element).toBe(element);
+    });
+  });
+
+  describe("live preference setters (#275)", () => {
+    it("toggles the second hand in place via setShowSeconds while preserving current time and scale", () => {
+      const clock = build([], { showSeconds: true, scale: "1h" });
+      clock.setTime(AFTERNOON);
+      expect(clock.element.querySelector('[data-testid="second-hand"]')).not.toBeNull();
+
+      clock.setShowSeconds(false);
+      expect(clock.element.querySelector('[data-testid="second-hand"]')).toBeNull();
+      expect(clock.element.querySelectorAll('[data-testid^="hour-number-inner-"]')).toHaveLength(12);
+      expect(clock.element.querySelector('[data-testid="period-indicator"]')?.textContent).toBe("PM");
+      expect(testIds(clock.element.children)).toEqual([
+        "event-arcs-layer",
+        "agenda-leaders-layer",
+        "floating-labels-layer",
+        "clock-face",
+      ]);
+
+      // No-op when unchanged keeps the exact clock face DOM node.
+      const faceBefore = clock.element.querySelector('[data-testid="clock-face"]');
+      clock.setShowSeconds(false);
+      expect(clock.element.querySelector('[data-testid="clock-face"]')).toBe(faceBefore);
+
+      clock.setShowSeconds(true);
+      expect(clock.element.querySelector('[data-testid="second-hand"]')).not.toBeNull();
+    });
+
+    it("toggles arc and floating-card durations in place via setShowDurations", () => {
+      const cardLines = (el: SVGSVGElement, id: string) =>
+        [...el.querySelectorAll(`[data-testid^="floating-label-text-${id}-"]`)].map(
+          (node) => node.textContent ?? ""
+        );
+      const clock = build(
+        [
+          input("wide", 2, 5),
+          input("card", 6, 6.5, { title: LONG_TITLE }),
+        ],
+        { showDurations: true }
+      );
+      expect(clock.element.querySelector('[data-testid="event-duration-wide"]')).not.toBeNull();
+      expect(cardLines(clock.element, "card").slice(-1)).toEqual(["30 min"]);
+
+      clock.setShowDurations(false);
+      expect(clock.element.querySelector('[data-testid="event-duration-wide"]')).toBeNull();
+      expect(cardLines(clock.element, "card").slice(-1)).not.toEqual(["30 min"]);
+
+      clock.setShowDurations(true);
+      expect(clock.element.querySelector('[data-testid="event-duration-wide"]')).not.toBeNull();
+      expect(cardLines(clock.element, "card").slice(-1)).toEqual(["30 min"]);
     });
   });
 
@@ -2321,7 +2373,10 @@ describe("analogClock's side placement default (#138)", () => {
         }
 
         totalLeaders += leaderIds.size;
-        const edgeX = currentSide === "right" ? SIZE + labelMargin : -labelMargin;
+        if (currentSide === "left") {
+          expect(leaderEls).toHaveLength(0);
+        }
+        const edgeX = SIZE + labelMargin;
 
         for (const line of leaderEls) {
           const id = line.getAttribute("data-testid")?.replace("agenda-leader-", "") ?? "";
@@ -2336,14 +2391,7 @@ describe("analogClock's side placement default (#138)", () => {
             expect(segmentIntersectsRect({ x: x1, y: y1 }, { x: x2, y: y2 }, rect)).toBe(false);
           }
           const card = anchors.get(id)!;
-          const expectedOffset =
-            currentSide === "right"
-              ? card.x
-              : (card.panelWidth ?? 0) - (card.x + card.width);
-          expect(x2).toBeCloseTo(
-            currentSide === "right" ? edgeX + expectedOffset : edgeX - expectedOffset,
-            3
-          );
+          expect(x2).toBeCloseTo(edgeX + card.x, 3);
           expect(y2).toBeCloseTo(card.y + card.height / 2, 3);
         }
 
@@ -2379,8 +2427,12 @@ describe("analogClock's side placement default (#138)", () => {
     expect(fixedRightStats.totalOverlaps).toBe(0);
     expect(autoStats.totalBandCovers).toBe(0);
     expect(fixedRightStats.totalBandCovers).toBe(0);
-    expect(autoStats.totalLeaders).toBeGreaterThan(0);
-    expect(autoStats.totalLeaders).toBeGreaterThanOrEqual(fixedRightStats.totalLeaders);
+    // Option O3 (#267) suppresses left-side leaders, so auto emits only right-side leaders
+    // (0 on 1920x1080's 24 half-hour pins where fixed-right is already 0; 4 on 1920x1200).
+    expect(autoStats.totalLeaders).toBeLessThanOrEqual(fixedRightStats.totalLeaders);
+    if (vh === 1200) {
+      expect(autoStats.totalLeaders).toBeGreaterThan(0);
+    }
     // #70 promotes all 5 members of the 4-deep cluster into the card/leader pipeline, and #212 adds
     // the unified 1h sub-hour stress cases (t, u, v, shortened x), raising peak single-side
     // occupancy from 8 to 10 while preserving 0 overlaps, 0 band covers, and 0 orphans.
@@ -2517,5 +2569,98 @@ describe("floatingLabelGeometry deduplication (#224)", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("analogClock setPreviewMode (#277)", () => {
+  it("rebuilds the face in place with F4 styling and exit button, preserving scale, second hand, time, and events", () => {
+    const onExitPreview = vi.fn();
+    const clock = build([input("a", 2, 4)], { scale: "1h", showSeconds: true });
+
+    expect(clock.element.querySelector('[data-testid="clock-preview-exit"]')).toBeNull();
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.hasAttribute("data-preview-mode")
+    ).toBe(false);
+
+    clock.setPreviewMode(true, onExitPreview);
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
+    ).toBe("true");
+    expect(clock.element.querySelector('[data-testid="hour-number-inner-12"]')).not.toBeNull();
+    expect(clock.element.querySelector('[data-testid="second-hand"]')).not.toBeNull();
+    expect(arcs(clock.element)).toHaveLength(1);
+    const exitBtn = clock.element.querySelector('[data-testid="clock-preview-exit"]');
+    expect(exitBtn).not.toBeNull();
+    exitBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onExitPreview).toHaveBeenCalledTimes(1);
+
+    // Scale and second-hand toggles preserve preview mode and exit button.
+    clock.setScale("12h");
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
+    ).toBe("true");
+    expect(clock.element.querySelector('[data-testid="clock-preview-exit"]')).not.toBeNull();
+
+    clock.setShowSeconds(false);
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
+    ).toBe("true");
+    expect(clock.element.querySelector('[data-testid="second-hand"]')).toBeNull();
+    expect(clock.element.querySelector('[data-testid="clock-preview-exit"]')).not.toBeNull();
+
+    // Exiting preview restores unstyled dark theme and removes the exit button.
+    clock.setPreviewMode(false);
+    expect(
+      clock.element.querySelector('[data-testid="clock-face"]')?.hasAttribute("data-preview-mode")
+    ).toBe(false);
+    expect(clock.element.querySelector('[data-testid="clock-preview-exit"]')).toBeNull();
+  });
+});
+
+describe("analogClock panelYOffset and refreshLeaders (#268 L1)", () => {
+  it("applies panelYOffset to leader y2 and re-renders only when anchors change on refreshLeaders()", () => {
+    const events = [input("long-1", 2.75, 3.05)];
+    events[0].title = "Parent Teacher Conference Planning Committee";
+    let anchors = new Map<string, AgendaCardAnchor>([
+      ["long-1", { x: 0.85, y: 270, width: 250, height: 60, panelWidth: 252 }],
+    ]);
+
+    const clock = analogClock({
+      events,
+      time: MORNING,
+      labelMargin: 234.5,
+      panelAnchors: () => anchors,
+      agendaSide: "right",
+      panelEdgeX: 700,
+      panelYOffset: -50,
+    });
+
+    const leader = clock.element.querySelector('[data-testid="agenda-leader-long-1"]');
+    expect(leader).not.toBeNull();
+    expect(Number(leader?.getAttribute("y2"))).toBeCloseTo(-50 + 270 + 30, 3);
+
+    // Shifting yOffset via setAgendaLayout updates y2 immediately.
+    clock.setAgendaLayout("right", 700, 10);
+    const updated = clock.element.querySelector('[data-testid="agenda-leader-long-1"]');
+    expect(Number(updated?.getAttribute("y2"))).toBeCloseTo(10 + 270 + 30, 3);
+
+    // No-op refreshLeaders leaves DOM node identity untouched when anchors match.
+    clock.refreshLeaders();
+    expect(clock.element.querySelector('[data-testid="agenda-leader-long-1"]')).toBe(updated);
+
+    // Updating anchor y and calling refreshLeaders moves y2 without advancing the clock.
+    anchors = new Map<string, AgendaCardAnchor>([
+      ["long-1", { x: 0.85, y: 240, width: 250, height: 60, panelWidth: 252 }],
+    ]);
+    clock.refreshLeaders();
+    expect(
+      Number(clock.element.querySelector('[data-testid="agenda-leader-long-1"]')?.getAttribute("y2"))
+    ).toBeCloseTo(10 + 240 + 30, 3);
+
+    // Dropping the scrolled-out card removes its leader and restores its floating label.
+    anchors = new Map();
+    clock.refreshLeaders();
+    expect(clock.element.querySelector('[data-testid="agenda-leader-long-1"]')).toBeNull();
+    expect(clock.element.querySelector('[data-testid="floating-label-rect-long-1"]')).not.toBeNull();
   });
 });

@@ -78,6 +78,13 @@ describe("the page template", () => {
     expect(TEMPLATE).not.toContain("<?!= deploymentPreferences");
   });
 
+  it("templates the active timer wire unconditionally and escaped (#276)", () => {
+    expect(TEMPLATE).toContain('data-active-timer="<?= activeTimer ?>"');
+    expect(withoutGuardedRegions(TEMPLATE)).toContain("data-active-timer=");
+    expect(TEMPLATE.replace(SCRIPTLET, "")).toContain('data-active-timer=""');
+    expect(TEMPLATE).not.toContain("<?!= activeTimer");
+  });
+
   it("gives the two preference attributes different templated values", () => {
     // The copy-paste this exists for: templating the *resolved* wire into both makes every reset a
     // no-op — it lands the value it was undoing — and nothing else on the page or in a spec differs.

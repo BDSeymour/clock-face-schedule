@@ -16,7 +16,6 @@ import styles from "../../../static/Styles.html?raw";
 import {
   type ClockEventInput,
   ALL_DAY_FONT_SIZE,
-  ALL_DAY_PILL_HEIGHT,
   ALL_DAY_PILL_PADDING,
   ALL_DAY_PILL_STROKE,
   DURATION_MIN_FONT_SIZE,
@@ -26,7 +25,6 @@ import {
   PANEL_BOTTOM_DEFAULT_WIDTH_UNITS,
   PANEL_BOTTOM_HEIGHT_UNITS,
   PANEL_CARD_FONT_SIZE,
-  PANEL_CARD_GAP,
   PANEL_CARD_PADDING,
   PANEL_CARD_STROKE,
   PANEL_NARROW_WIDTH_UNITS,
@@ -43,6 +41,8 @@ import {
   roundCoord,
 } from "../../shared/clock";
 import {
+  AGENDA_SCROLL_IDLE_TIMEOUT_MS,
+  AGENDA_SCROLL_SHOW_PILL_PX,
   PANEL_VIEWBOX_HEIGHT,
   PANEL_VIEWBOX_WIDTH,
   agendaPanel,
@@ -82,13 +82,31 @@ function block(selector: string): string {
   return found[1] as string;
 }
 
-function cardIds(element: SVGSVGElement): string[] {
+function timedSvg(element: Element): SVGSVGElement {
+  const found = element.querySelector('[data-testid="agenda-panel"]');
+  if (!found) throw new Error("no timed agenda-panel svg");
+  return found as SVGSVGElement;
+}
+
+function stickyAllDay(element: Element): HTMLElement {
+  const found = element.querySelector('[data-testid="agenda-allday-sticky"]');
+  if (!found) throw new Error("no sticky all-day wrapper");
+  return found as HTMLElement;
+}
+
+function scrollportOf(element: Element): HTMLElement {
+  const found = element.querySelector('[data-testid="agenda-scrollport"]');
+  if (!found) throw new Error("no agenda-scrollport");
+  return found as HTMLElement;
+}
+
+function cardIds(element: Element): string[] {
   return Array.from(element.querySelectorAll('[data-testid^="agenda-card-rect-"]')).map(
     (node) => node.getAttribute("data-testid")?.replace("agenda-card-rect-", "") ?? ""
   );
 }
 
-function rect(element: SVGSVGElement, id: string): { x: number; y: number; height: number; width: number } {
+function rect(element: Element, id: string): { x: number; y: number; height: number; width: number } {
   const node = element.querySelector(`[data-testid="agenda-card-rect-${id}"]`);
   if (!node) throw new Error(`no card for ${id}`);
   return {
@@ -105,12 +123,14 @@ describe("the panel's column, against the width reserved for it", () => {
    * the column is `0.3` of the dial's box and a unit is the same length in both drawings. If either
    * end moves alone, cards land on a panel that is no longer where the labels were told it is.
    */
-  it("declares the adaptive var(--panel-units, 183) / 600 ratio matching narrow mode and viewBox", () => {
-    const declared = /aspect-ratio:\s*var\(--panel-units,\s*([\d.]+)\)\s*\/\s*([\d.]+)/.exec(
-      block("#panel")
+  it("decouples #panel width from full height using --panel-width-px and var(--panel-units, 183) / 600 (#268 S1)", () => {
+    const panelCss = block("#panel");
+    expect(panelCss).not.toMatch(/aspect-ratio:/);
+    const declared = /width:\s*var\(\s*--panel-width-px,\s*calc\(\(100vh - var\(--bar-height\) - 2 \* var\(--label-frame\)\) \* var\(--panel-units,\s*([\d.]+)\)\s*\/\s*([\d.]+)\)\s*\)/.exec(
+      panelCss
     );
 
-    expect(declared, "#panel declares its adaptive width as a ratio of its height").not.toBeNull();
+    expect(declared, "#panel decouples width from full height with exact 1u===1u fallback").not.toBeNull();
     const [, width, height] = declared as RegExpExecArray;
 
     expect(Number(width)).toBe(PANEL_NARROW_WIDTH_UNITS);
@@ -118,12 +138,15 @@ describe("the panel's column, against the width reserved for it", () => {
     expect(Number(height)).toBe(DIAL_VIEWBOX_SIZE);
   });
 
-  it("draws its viewBox at the same two numbers", () => {
+  it("draws its timed SVG viewBox at the same two numbers when empty or short", () => {
     expect(PANEL_VIEWBOX_WIDTH).toBe(PANEL_RESERVE_UNITS);
     expect(PANEL_VIEWBOX_HEIGHT).toBe(DIAL_VIEWBOX_SIZE);
 
     const { element } = agendaPanel({ events: [], time: NOW });
-    expect(element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_RESERVE_UNITS} ${DIAL_VIEWBOX_SIZE}`);
+    expect(element.getAttribute("data-testid")).toBe("agenda-panel-root");
+    expect(timedSvg(element).getAttribute("viewBox")).toBe(
+      `0 0 ${PANEL_RESERVE_UNITS} ${DIAL_VIEWBOX_SIZE}`
+    );
   });
 
   /**
@@ -279,6 +302,7 @@ describe("the panel's column, against the width reserved for it", () => {
     expect(bottomDial).toMatch(/flex:\s*1\s+1\s+0/);
     expect(bottomDial).toMatch(/min-height:\s*0/);
     expect(bottomDial).toMatch(/width:\s*100%/);
+    expect(bottomDial).toMatch(/padding:\s*var\(--label-frame\)\s+0\s+0/);
 
     const bottomPanel = block('#board\\[data-panel-mode="bottom"\\]\\s+#panel');
     expect(bottomPanel).toMatch(/width:\s*100%/);
@@ -391,13 +415,13 @@ describe("agendaPanel", () => {
       mode: "narrow",
     });
 
-    expect(panel.element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
+    expect(timedSvg(panel.element).getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
     expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-1"]')?.textContent).toBe("11:30A–12:15P");
     expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-2"]')?.textContent).toBe("45 min");
 
     panel.setMode("wide");
-    expect(panel.element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_WIDE_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
-    expect(panel.element.getAttribute("width")).toBe(String(PANEL_WIDE_WIDTH_UNITS));
+    expect(timedSvg(panel.element).getAttribute("viewBox")).toBe(`0 0 ${PANEL_WIDE_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
+    expect(timedSvg(panel.element).getAttribute("width")).toBe(String(PANEL_WIDE_WIDTH_UNITS));
     expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-1"]')?.textContent).toBe("11:30A–12:15P 45 min");
     expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-2"]')).toBeNull();
 
@@ -408,8 +432,8 @@ describe("agendaPanel", () => {
 
     // Reverting wide -> narrow restores 183u viewBox and separate lines.
     panel.setMode("narrow");
-    expect(panel.element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
-    expect(panel.element.getAttribute("width")).toBe(String(PANEL_NARROW_WIDTH_UNITS));
+    expect(timedSvg(panel.element).getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
+    expect(timedSvg(panel.element).getAttribute("width")).toBe(String(PANEL_NARROW_WIDTH_UNITS));
     expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-1"]')?.textContent).toBe("11:30A–12:15P");
     expect(panel.element.querySelector('[data-testid="agenda-card-text-noon-2"]')?.textContent).toBe("45 min");
   });
@@ -419,19 +443,22 @@ describe("agendaPanel", () => {
    * this is the check that the renderer passes the real stroke through rather than the default, so the
    * inset matches the border the card actually draws.
    */
-  it("keeps every rendered card’s whole border inside the column", () => {
+  it("lays out every card cleanly inside the tall scrollable SVG without clipping (#268 E1)", () => {
     const events = Array.from({ length: 9 }, (_unused, index) =>
       event(`e${index}`, `Parent Teacher Conference Planning Committee ${index}`, index * 60, index * 60 + 45)
     );
     const { element } = agendaPanel({ events, time: NOW });
+    const svgEl = timedSvg(element);
+    const totalHeight = Number(svgEl.getAttribute("height"));
     const half = cardStrokeWidth(PANEL_CARD_FONT_SIZE) / 2;
     const ids = cardIds(element);
 
-    expect(ids.length).toBeGreaterThan(0);
+    expect(ids).toHaveLength(9);
+    expect(totalHeight).toBeGreaterThan(PANEL_VIEWBOX_HEIGHT);
     for (const id of ids) {
       const box = rect(element, id);
       expect(box.y - half).toBeGreaterThanOrEqual(0);
-      expect(box.y + box.height + half).toBeLessThanOrEqual(PANEL_VIEWBOX_HEIGHT);
+      expect(box.y + box.height + half).toBeLessThanOrEqual(totalHeight);
       expect(box.width).toBe(PANEL_VIEWBOX_WIDTH - cardStrokeWidth(PANEL_CARD_FONT_SIZE));
     }
   });
@@ -452,7 +479,7 @@ describe("agendaPanel", () => {
    * it nowhere, which is #146's defect.
    */
   describe("the ids the column is naming", () => {
-    it("reports exactly the cards it drew, not the events it was given", () => {
+    it("reports all laid-out cards in the tall unmeasured scrollport", () => {
       const events = Array.from({ length: 9 }, (_unused, index) =>
         event(
           `e${index}`,
@@ -463,7 +490,7 @@ describe("agendaPanel", () => {
       );
       const panel = agendaPanel({ events, time: NOW });
 
-      expect(events.length).toBeGreaterThan(cardIds(panel.element).length);
+      expect(cardIds(panel.element)).toHaveLength(events.length);
       expect([...panel.namedIds()].sort()).toEqual([...cardIds(panel.element)].sort());
     });
 
@@ -635,7 +662,7 @@ describe("agendaPanel", () => {
       expect(rect(panel.element, "timed").y).toBe(PANEL_CARD_STROKE / 2);
     });
 
-    it("renders the all-day layer above the timed cards layer and shifts timed cards & cardAnchors cleanly", () => {
+    it("renders sticky all-day pills in their own non-scrolling header without shifting timed card Y (#268 A1)", () => {
       const panel = agendaPanel({
         events: [
           allDay("allday-1", "🟣 🏫 Spirit Day"),
@@ -646,28 +673,28 @@ describe("agendaPanel", () => {
         mode: "wide",
       });
 
-      const children = Array.from(panel.element.children);
-      expect(children.map((c) => c.getAttribute("data-testid"))).toEqual([
-        "agenda-allday-layer",
+      const sticky = stickyAllDay(panel.element);
+      expect(sticky.hidden).toBe(false);
+      expect(sticky.querySelector('[data-testid="agenda-allday-svg"]')).not.toBeNull();
+      expect(Array.from(timedSvg(panel.element).children).map((c) => c.getAttribute("data-testid"))).toEqual([
         "agenda-cards-layer",
         "agenda-concurrency-layer",
       ]);
 
-      const pillRect = panel.element.querySelector('[data-testid="agenda-allday-rect-allday-1"]');
-      const pillBorder = panel.element.querySelector('[data-testid="agenda-allday-border-allday-1"]');
-      const pillText = panel.element.querySelector('[data-testid="agenda-allday-text-allday-1-0"]');
+      const pillRect = sticky.querySelector('[data-testid="agenda-allday-rect-allday-1"]');
+      const pillBorder = sticky.querySelector('[data-testid="agenda-allday-border-allday-1"]');
+      const pillText = sticky.querySelector('[data-testid="agenda-allday-text-allday-1-0"]');
       expect(pillRect?.getAttribute("fill")).toBe(BAND_BACKGROUND);
       expect(pillBorder?.getAttribute("stroke")).toBe(arcOutlineColor("#A855F7"));
       expect(pillBorder?.getAttribute("stroke-width")).toBe(String(cardStrokeWidth(ALL_DAY_FONT_SIZE)));
       expect(pillText?.textContent).toBe("🏫 Spirit Day");
 
-      const expectedTopOffset = roundCoord(ALL_DAY_PILL_HEIGHT + ALL_DAY_PILL_STROKE + PANEL_CARD_GAP);
-      const expectedFirstY = roundCoord(PANEL_CARD_STROKE / 2 + expectedTopOffset);
-      expect(rect(panel.element, "first").y).toBe(expectedFirstY);
-      expect(panel.cardAnchors().get("first")?.y).toBe(expectedFirstY);
+      // Timed cards start cleanly at inset inside their own scrollport SVG.
+      expect(rect(panel.element, "first").y).toBe(PANEL_CARD_STROKE / 2);
+      expect(panel.cardAnchors().get("first")?.y).toBe(PANEL_CARD_STROKE / 2);
       expect(panel.namedIds()).toEqual(new Set(["first", "second"]));
 
-      // Every shifted timed card + border remains inside the 600u column.
+      // Every timed card + border remains inside the tall timed SVG viewBox.
       const events = [
         allDay("allday-1", "🟣 🏫 Spirit Day"),
         ...Array.from({ length: 8 }, (_unused, index) =>
@@ -675,11 +702,13 @@ describe("agendaPanel", () => {
         ),
       ];
       const fullPanel = agendaPanel({ events, time: NOW, mode: "narrow" });
+      const totalHeight = Number(timedSvg(fullPanel.element).getAttribute("height"));
       const half = cardStrokeWidth(PANEL_CARD_FONT_SIZE) / 2;
+      expect(cardIds(fullPanel.element)).toHaveLength(8);
       for (const id of cardIds(fullPanel.element)) {
         const box = rect(fullPanel.element, id);
-        expect(box.y - half).toBeGreaterThanOrEqual(expectedTopOffset);
-        expect(box.y + box.height + half).toBeLessThanOrEqual(PANEL_VIEWBOX_HEIGHT);
+        expect(box.y - half).toBeGreaterThanOrEqual(0);
+        expect(box.y + box.height + half).toBeLessThanOrEqual(totalHeight);
       }
     });
 
@@ -822,11 +851,8 @@ describe("agendaPanel", () => {
 
       const empty = panel.element.querySelector('[data-testid="agenda-empty-state"]');
       expect(empty?.textContent).toBe("All done for today");
-      const topOffset = ALL_DAY_PILL_HEIGHT + ALL_DAY_PILL_STROKE + PANEL_CARD_GAP;
-      expect(Number(empty?.getAttribute("y"))).toBeCloseTo(
-        topOffset + (PANEL_VIEWBOX_HEIGHT - topOffset) / 2,
-        2
-      );
+      expect(stickyAllDay(panel.element).hidden).toBe(false);
+      expect(Number(empty?.getAttribute("y"))).toBe(PANEL_VIEWBOX_HEIGHT / 2);
 
       panel.setAgendaMode("day");
       expect(panel.element.querySelector('[data-testid="agenda-empty-state"]')?.textContent).toBe("All done for today");
@@ -924,7 +950,7 @@ describe("agendaPanel", () => {
         bottomWidth: 1015,
       });
 
-      expect(panel.element.getAttribute("viewBox")).toBe(`0 0 1015 ${PANEL_BOTTOM_HEIGHT_UNITS}`);
+      expect(timedSvg(panel.element).getAttribute("viewBox")).toBe(`0 0 1015 ${PANEL_BOTTOM_HEIGHT_UNITS}`);
       expect(cardIds(panel.element)).toEqual(["active", "earlier-end", "later-end"]);
       expect(rect(panel.element, "active").x).toBeLessThan(rect(panel.element, "earlier-end").x);
       expect(rect(panel.element, "earlier-end").x).toBeLessThan(rect(panel.element, "later-end").x);
@@ -962,7 +988,7 @@ describe("agendaPanel", () => {
       expect(panel.cardAnchors().size).toBe(0);
     });
 
-    it("places compact all-day prefix pills on the left without colliding with timed cards", () => {
+    it("places compact all-day pills in the sticky left slot without colliding with timed cards (#268 A1)", () => {
       const allDayStart = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate(), 0, 0, 0).toISOString();
       const allDayEnd = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + 1, 0, 0, 0).toISOString();
       const panel = agendaPanel({
@@ -983,13 +1009,14 @@ describe("agendaPanel", () => {
         bottomWidth: 1015,
       });
 
-      const pill = panel.element.querySelector('[data-testid="agenda-allday-rect-ad1"]');
+      const sticky = stickyAllDay(panel.element);
+      expect(sticky.hidden).toBe(false);
+      const pill = sticky.querySelector('[data-testid="agenda-allday-rect-ad1"]');
       expect(pill).not.toBeNull();
       const pillRight = Number(pill?.getAttribute("x")) + Number(pill?.getAttribute("width"));
       expect(pillRight).toBeLessThanOrEqual(PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS);
-      expect(rect(panel.element, "timed-1").x).toBeGreaterThanOrEqual(
-        PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS + PANEL_CARD_GAP
-      );
+      expect(rect(panel.element, "timed-1").x).toBe(PANEL_CARD_STROKE / 2);
+      expect(timedSvg(panel.element).querySelector('[data-testid="agenda-allday-rect-ad1"]')).toBeNull();
     });
 
     it("honors showDigitalTimes, showDurations, timeFormat, agendaMode, and dynamic setMode", () => {
@@ -1006,7 +1033,7 @@ describe("agendaPanel", () => {
         agendaMode: "day",
       });
 
-      expect(panel.element.getAttribute("viewBox")).toBe(
+      expect(timedSvg(panel.element).getAttribute("viewBox")).toBe(
         `0 0 ${PANEL_BOTTOM_DEFAULT_WIDTH_UNITS} ${PANEL_BOTTOM_HEIGHT_UNITS}`
       );
       const pastGroup = panel.element.querySelector('[data-testid="agenda-card-group-past"]');
@@ -1016,12 +1043,207 @@ describe("agendaPanel", () => {
       expect(panel.element.textContent).not.toMatch(/9:00/);
 
       panel.setMode("narrow");
-      expect(panel.element.getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
+      expect(timedSvg(panel.element).getAttribute("viewBox")).toBe(`0 0 ${PANEL_NARROW_WIDTH_UNITS} ${PANEL_VIEWBOX_HEIGHT}`);
       expect(panel.cardAnchors().size).toBe(2);
 
       panel.setMode("bottom", 980);
-      expect(panel.element.getAttribute("viewBox")).toBe(`0 0 980 ${PANEL_BOTTOM_HEIGHT_UNITS}`);
+      expect(timedSvg(panel.element).getAttribute("viewBox")).toBe(`0 0 980 ${PANEL_BOTTOM_HEIGHT_UNITS}`);
       expect(panel.cardAnchors().size).toBe(0);
+    });
+
+    it("updates showDurations, showDigitalTimes, and timeFormat live via setters (#275)", () => {
+      const panel = agendaPanel({
+        events: [event("live", "Assembly", 0, 45)],
+        time: NOW,
+        mode: "wide",
+        showDurations: true,
+        showDigitalTimes: true,
+        timeFormat: "12h",
+      });
+
+      const subtitle = () =>
+        panel.element.querySelector('[data-testid="agenda-card-text-live-1"]')?.textContent ?? "";
+
+      expect(subtitle()).toContain("45m left");
+      expect(subtitle()).toContain("9:00");
+
+      panel.setTimeFormat("24h");
+      expect(subtitle()).toContain("09:00");
+      expect(subtitle()).toContain("45m left");
+
+      panel.setShowDigitalTimes(false);
+      expect(subtitle()).not.toContain("09:00");
+      expect(subtitle()).toContain("45m left");
+
+      panel.setShowDurations(false);
+      expect(panel.element.querySelector('[data-testid="agenda-card-text-live-1"]')).toBeNull();
+
+      panel.setShowDigitalTimes(true);
+      expect(subtitle()).toContain("09:00");
+      expect(subtitle()).not.toContain("45m");
+    });
+  });
+
+  describe("scrollport, R1 idle return, and L1 viewport gating (#268)", () => {
+    it("exports locked R1 constants (60 s idle, 16 px pill threshold)", () => {
+      expect(AGENDA_SCROLL_IDLE_TIMEOUT_MS).toBe(60_000);
+      expect(AGENDA_SCROLL_SHOW_PILL_PX).toBe(16);
+    });
+
+    it("shows ↑ Back to now pill past 16px, returns on click or 60s idle, and resets idle timer on activity", () => {
+      vi.useFakeTimers();
+      const scrollToCalls: ScrollToOptions[] = [];
+      const onScroll = vi.fn();
+      const events = Array.from({ length: 10 }, (_unused, i) =>
+        event(`e${i}`, `Workshop ${i}`, i * 60, i * 60 + 45)
+      );
+      const panel = agendaPanel({ events, time: NOW, mode: "wide", onScroll });
+      const sp = scrollportOf(panel.element);
+      const pill = panel.element.querySelector('[data-testid="agenda-jump-now"]') as HTMLButtonElement;
+
+      Object.defineProperty(sp, "clientHeight", { value: 400, configurable: true });
+      Object.defineProperty(sp, "scrollHeight", { value: 900, configurable: true });
+      (sp as unknown as { scrollTo: (opts: ScrollToOptions) => void }).scrollTo = (opts) => {
+        scrollToCalls.push(opts);
+        sp.scrollTop = opts.top ?? 0;
+      };
+
+      expect(pill.hidden).toBe(true);
+      expect(pill.textContent).toBe("↑ Back to now");
+
+      sp.scrollTop = 16;
+      sp.dispatchEvent(new Event("scroll"));
+      expect(pill.hidden).toBe(true);
+
+      sp.scrollTop = 120;
+      sp.dispatchEvent(new Event("scroll"));
+      expect(pill.hidden).toBe(false);
+
+      // User activity at 40s resets the 60s idle timer.
+      vi.advanceTimersByTime(40_000);
+      panel.element.dispatchEvent(new Event("pointerdown"));
+      vi.advanceTimersByTime(30_000);
+      expect(scrollToCalls).toHaveLength(0);
+
+      // After 60s of true inactivity, returns to rest.
+      vi.advanceTimersByTime(30_000);
+      expect(scrollToCalls).toHaveLength(1);
+      expect(scrollToCalls[0]).toMatchObject({ top: 0 });
+      expect(pill.hidden).toBe(true);
+
+      // Clicking the pill also returns immediately.
+      sp.scrollTop = 200;
+      sp.dispatchEvent(new Event("scroll"));
+      expect(pill.hidden).toBe(false);
+      pill.click();
+      expect(scrollToCalls).toHaveLength(2);
+      expect(pill.hidden).toBe(true);
+
+      // Bottom mode uses ← Now and horizontal scrollLeft.
+      panel.setMode("bottom", 900);
+      expect(pill.textContent).toBe("← Now");
+      sp.scrollLeft = 50;
+      sp.dispatchEvent(new Event("scroll"));
+      expect(pill.hidden).toBe(false);
+      pill.click();
+      expect(scrollToCalls[2]).toMatchObject({ left: 0 });
+
+      panel.destroy();
+      vi.useRealTimers();
+    });
+
+    it("gates cardAnchors() and namedIds() by scrollport viewport midpoint when measurable and maps y relative to scrollTop (#268 L1)", () => {
+      const events = Array.from({ length: 10 }, (_unused, i) =>
+        event(`e${i}`, `Workshop ${i}`, i * 60, i * 60 + 45)
+      );
+      const panel = agendaPanel({ events, time: NOW, mode: "wide" });
+      const sp = scrollportOf(panel.element);
+      const svgEl = timedSvg(panel.element);
+
+      // Unmeasurable jsdom returns every laid-out card unchanged.
+      expect(panel.cardAnchors().size).toBe(10);
+      expect(panel.namedIds().size).toBe(10);
+      const rawE0 = panel.cardAnchors().get("e0")!;
+      const rawE3 = panel.cardAnchors().get("e3")!;
+
+      // Mock 1.0 px/unit so scrollTopUnits === scrollTop and viewportHeightUnits === 200.
+      Object.defineProperty(sp, "clientHeight", { value: 200, configurable: true });
+      Object.defineProperty(sp, "clientWidth", { value: PANEL_WIDE_WIDTH_UNITS, configurable: true });
+      svgEl.getBoundingClientRect = () =>
+        ({
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: PANEL_WIDE_WIDTH_UNITS,
+          bottom: 800,
+          width: PANEL_WIDE_WIDTH_UNITS,
+          height: 800,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      sp.scrollTop = 0;
+      expect(panel.cardAnchors().has("e0")).toBe(true);
+      expect(panel.cardAnchors().get("e0")!.y).toBeCloseTo(rawE0.y, 4);
+      expect(panel.cardAnchors().has("e9")).toBe(false);
+      expect(panel.namedIds().has("e9")).toBe(false);
+
+      // Scroll down so e0's midpoint is above 0 and e3's midpoint is inside [scrollTop, scrollTop+200].
+      const targetScroll = roundCoord(rawE3.y - 20);
+      sp.scrollTop = targetScroll;
+      const scrolledAnchors = panel.cardAnchors();
+      expect(scrolledAnchors.has("e0")).toBe(false);
+      expect(scrolledAnchors.has("e3")).toBe(true);
+      expect(scrolledAnchors.get("e3")!.y).toBeCloseTo(rawE3.y - targetScroll, 4);
+      expect(panel.namedIds().has("e0")).toBe(false);
+      expect(panel.namedIds().has("e3")).toBe(true);
+
+      panel.destroy();
+    });
+
+    it("throttles onScroll callbacks via rAF and cancels pending timers/rAF in destroy()", () => {
+      vi.useFakeTimers();
+      const rafCallbacks: FrameRequestCallback[] = [];
+      const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+        rafCallbacks.push(cb);
+        return rafCallbacks.length;
+      });
+      const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+
+      try {
+        const onScroll = vi.fn();
+        const panel = agendaPanel({
+          events: [event("e0", "Yoga", 0, 60)],
+          time: NOW,
+          mode: "wide",
+          onScroll,
+        });
+        const sp = scrollportOf(panel.element);
+        sp.scrollTop = 40;
+        sp.dispatchEvent(new Event("scroll"));
+        sp.scrollTop = 80;
+        sp.dispatchEvent(new Event("scroll"));
+
+        expect(rafCallbacks).toHaveLength(1);
+        expect(onScroll).not.toHaveBeenCalled();
+        rafCallbacks[0](16);
+        expect(onScroll).toHaveBeenCalledTimes(1);
+
+        // Destroy cancels pending scroll rAF and idle timer.
+        sp.scrollTop = 100;
+        sp.dispatchEvent(new Event("scroll"));
+        expect(rafCallbacks).toHaveLength(2);
+        panel.destroy();
+        expect(cancelSpy).toHaveBeenCalledWith(2);
+
+        sp.dispatchEvent(new Event("scroll"));
+        vi.advanceTimersByTime(AGENDA_SCROLL_IDLE_TIMEOUT_MS + 1_000);
+        expect(onScroll).toHaveBeenCalledTimes(1);
+      } finally {
+        rafSpy.mockRestore();
+        cancelSpy.mockRestore();
+        vi.useRealTimers();
+      }
     });
   });
 });

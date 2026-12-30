@@ -1021,6 +1021,23 @@ describe('planAgendaCards', () => {
       dropped: 3
     });
   });
+
+  it('lays out every entry with dropped=0 when height is POSITIVE_INFINITY (#268 E1)', () => {
+    const many = entries(12);
+    const plan = planAgendaCards(many, {
+      width: PANEL_WIDE_WIDTH_UNITS,
+      height: Number.POSITIVE_INFINITY
+    });
+
+    expect(plan.cards).toHaveLength(12);
+    expect(plan.dropped).toBe(0);
+    for (let i = 1; i < plan.cards.length; i += 1) {
+      expect(plan.cards[i].y).toBeCloseTo(
+        plan.cards[i - 1].y + plan.cards[i - 1].height + PANEL_CARD_GAP,
+        6
+      );
+    }
+  });
 });
 
 describe('planBottomAllDayBand (#171)', () => {
@@ -1161,5 +1178,25 @@ describe('planBottomStripCards (#171)', () => {
       cards: [],
       dropped: 1
     });
+  });
+
+  it('lays out every entry left-to-right at maxCardWidth when width is POSITIVE_INFINITY (#268 E1)', () => {
+    const many = Array.from({ length: 8 }, (_unused, idx) =>
+      entry({ id: `b${idx}`, title: `Block ${idx}`, startMs: idx * 60, endMs: idx * 60 + 45 })
+    );
+    const plan = planBottomStripCards(many, {
+      width: Number.POSITIVE_INFINITY,
+      height: PANEL_BOTTOM_HEIGHT_UNITS
+    });
+
+    expect(plan.cards).toHaveLength(8);
+    expect(plan.dropped).toBe(0);
+    for (let i = 0; i < plan.cards.length; i += 1) {
+      expect(Number.isFinite(plan.cards[i].width)).toBe(true);
+      expect(plan.cards[i].width).toBeCloseTo(PANEL_WIDE_WIDTH_UNITS - PANEL_CARD_STROKE, 4);
+      if (i > 0) {
+        expect(plan.cards[i].x).toBeGreaterThan(plan.cards[i - 1].x + plan.cards[i - 1].width);
+      }
+    }
   });
 });

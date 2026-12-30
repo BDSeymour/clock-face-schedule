@@ -78,6 +78,8 @@ describe("decoding a wire string", () => {
     ["showSeconds=0", { showSeconds: false }],
     ["showSeconds=1", { showSeconds: true }],
     ["timerMuted=1", { timerMuted: true }],
+    ["timerDurationSeconds=1", { timerDurationSeconds: 1 }],
+    ["timerDurationSeconds=26", { timerDurationSeconds: 26 }],
     ["timerDurationSeconds=60", { timerDurationSeconds: 60 }],
     ["timerDurationSeconds=43200", { timerDurationSeconds: 43200 }],
     ["showSeconds=0;timerMuted=1", { showSeconds: false, timerMuted: true }]
@@ -98,7 +100,7 @@ describe("decoding a wire string", () => {
     ["an empty value", "showSeconds="],
     ["a fractional duration", "timerDurationSeconds=90.5"],
     ["a negative duration", "timerDurationSeconds=-60"],
-    ["a duration below the one-minute floor", "timerDurationSeconds=59"],
+    ["a duration below the one-second floor", "timerDurationSeconds=0"],
     ["a duration past the twelve-hour ceiling", "timerDurationSeconds=43201"],
     ["a duration that is not a number", "timerDurationSeconds=soon"],
     ["a value carrying its own separator", "showSeconds=1=0"]

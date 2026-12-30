@@ -43,15 +43,22 @@ export {
   type AllDayPill
 } from './all-day';
 export {
+  ARC_DURATION_BASELINE_SHIFT_RATIO,
+  ARC_DURATION_INLINE_FANNING_PAD,
+  ARC_DURATION_INLINE_SEPARATOR,
   INK_HEIGHT_RATIO,
   TITLE_EDGE_CLEARANCE,
   TITLE_FONT_SIZE_RATIO,
   TITLE_LINE_OFFSET_RATIO,
   TITLE_RADIUS_RATIO,
   TWO_LINE_MIN_SPAN_DEGREES,
+  arcDurationFontSize,
   computeArcTitleLayout,
   fitDurationLine,
-  type ArcTitleLayout
+  fitInlineDuration,
+  stackedDurationOffsets,
+  type ArcTitleLayout,
+  type StackedDurationOffsets
 } from './arc-title-layout';
 export {
   SWATCH_GAP,
@@ -261,6 +268,7 @@ export {
   effectiveShowSeconds,
   effectiveTimerShowDigital,
   elapsedSeconds,
+  formatTimerBandScaleCaption,
   formatTimerPillReadout,
   formatTimerReadout,
   pauseTimer,
@@ -274,6 +282,7 @@ export {
   startTimer,
   stopTimer,
   tick,
+  timerBandCapacities,
   timerBandStepSeconds,
   type PlanTimerBandsOptions,
   type TimerBand,
