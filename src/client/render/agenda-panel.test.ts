@@ -1023,5 +1023,37 @@ describe("agendaPanel", () => {
       expect(panel.element.getAttribute("viewBox")).toBe(`0 0 980 ${PANEL_BOTTOM_HEIGHT_UNITS}`);
       expect(panel.cardAnchors().size).toBe(0);
     });
+
+    it("updates showDurations, showDigitalTimes, and timeFormat live via setters (#275)", () => {
+      const panel = agendaPanel({
+        events: [event("live", "Assembly", 0, 45)],
+        time: NOW,
+        mode: "wide",
+        showDurations: true,
+        showDigitalTimes: true,
+        timeFormat: "12h",
+      });
+
+      const subtitle = () =>
+        panel.element.querySelector('[data-testid="agenda-card-text-live-1"]')?.textContent ?? "";
+
+      expect(subtitle()).toContain("45m left");
+      expect(subtitle()).toContain("9:00");
+
+      panel.setTimeFormat("24h");
+      expect(subtitle()).toContain("09:00");
+      expect(subtitle()).toContain("45m left");
+
+      panel.setShowDigitalTimes(false);
+      expect(subtitle()).not.toContain("09:00");
+      expect(subtitle()).toContain("45m left");
+
+      panel.setShowDurations(false);
+      expect(panel.element.querySelector('[data-testid="agenda-card-text-live-1"]')).toBeNull();
+
+      panel.setShowDigitalTimes(true);
+      expect(subtitle()).toContain("09:00");
+      expect(subtitle()).not.toContain("45m");
+    });
   });
 });

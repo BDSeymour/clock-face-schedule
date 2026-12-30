@@ -10,7 +10,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import styles from "../../static/Styles.html?raw";
 import type { DialScaleId } from "../shared/clock";
-import { SCALE_SWAP_MS, SWAPPING_ATTRIBUTE, scaleSwapper, withAgendaModeParam, withScaleParam } from "./scale-swap";
+import {
+  SCALE_SWAP_MS,
+  SWAPPING_ATTRIBUTE,
+  scaleSwapper,
+  withAgendaModeParam,
+  withScaleParam,
+  withoutQueryParams,
+} from "./scale-swap";
 
 describe("scaleSwapper", () => {
   let dial: HTMLElement;
@@ -190,5 +197,23 @@ describe("withAgendaModeParam", () => {
     expect(withAgendaModeParam("?now=04:15&freeze=1&agendaMode=day", "scrolling")).toBe(
       "?now=04:15&freeze=1&agendaMode=scrolling"
     );
+  });
+});
+
+describe("withoutQueryParams", () => {
+  it("removes named params while preserving unrelated raw query text and returning empty when cleared", () => {
+    expect(withoutQueryParams("?now=04:15&freeze=1&durations=0&times=0", ["durations"])).toBe(
+      "?now=04:15&freeze=1&times=0"
+    );
+    expect(
+      withoutQueryParams("?scale=1h&durations=0&panel=0&agendaSide=left&timeFormat=24h", [
+        "scale",
+        "durations",
+        "times",
+        "timeFormat",
+        "panel",
+        "agendaSide",
+      ])
+    ).toBe("");
   });
 });

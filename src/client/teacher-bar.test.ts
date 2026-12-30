@@ -282,3 +282,60 @@ describe("the timer button / bidirectional view-toggle pill (#47, #48)", () => {
     expect(btn.style.getPropertyValue("--timer-accent-fg")).toBe("");
   });
 });
+
+describe("the left-side hamburger menu button and setScale (#275)", () => {
+  beforeEach(() => {
+    document.body.textContent = "";
+  });
+
+  it("omits the menu button when onMenuClick is omitted (backwards compatibility)", () => {
+    const { bar } = build();
+
+    expect(bar.element.querySelector('[data-testid="menu-bar-button"]')).toBeNull();
+    // Safe no-op when menu button is absent.
+    bar.setMenuOpen(true);
+  });
+
+  it("renders a crisp SVG hamburger trigger with dialog semantics and tracks aria-expanded", () => {
+    const onMenuClick = vi.fn();
+    const bar = teacherBar({
+      scale: "12h",
+      onScaleChange: vi.fn(),
+      onMenuClick,
+    });
+    document.body.append(bar.element);
+
+    const menuBtn = bar.element.querySelector('[data-testid="menu-bar-button"]');
+    if (!(menuBtn instanceof HTMLButtonElement)) throw new Error("missing menu button");
+
+    expect(bar.element.firstElementChild).toBe(menuBtn);
+    expect(menuBtn.getAttribute("aria-label")).toBe("Open menu");
+    expect(menuBtn.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(menuBtn.getAttribute("aria-expanded")).toBe("false");
+
+    const svgEl = menuBtn.querySelector("svg");
+    expect(svgEl?.getAttribute("stroke")).toBe("currentColor");
+    expect(svgEl?.getAttribute("stroke-width")).toBeTruthy();
+    expect(svgEl?.getAttribute("stroke-linecap")).toBe("round");
+    expect(svgEl?.hasAttribute("strokeWidth")).toBe(false);
+    expect(svgEl?.querySelectorAll("line")).toHaveLength(3);
+
+    bar.setMenuOpen(true);
+    expect(menuBtn.getAttribute("aria-expanded")).toBe("true");
+    bar.setMenuOpen(false);
+    expect(menuBtn.getAttribute("aria-expanded")).toBe("false");
+
+    menuBtn.click();
+    expect(onMenuClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs scale switch state via setScale without invoking onScaleChange", () => {
+    const { bar, group, inputs, onScaleChange } = build("1h");
+
+    bar.setScale("12h");
+
+    expect(group.dataset["scale"]).toBe("12h");
+    expect(inputs.filter((input) => input.checked).map((input) => input.value)).toEqual(["12h"]);
+    expect(onScaleChange).not.toHaveBeenCalled();
+  });
+});

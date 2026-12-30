@@ -1389,6 +1389,57 @@ describe("analogClock", () => {
     });
   });
 
+  describe("live preference setters (#275)", () => {
+    it("toggles the second hand in place via setShowSeconds while preserving current time and scale", () => {
+      const clock = build([], { showSeconds: true, scale: "1h" });
+      clock.setTime(AFTERNOON);
+      expect(clock.element.querySelector('[data-testid="second-hand"]')).not.toBeNull();
+
+      clock.setShowSeconds(false);
+      expect(clock.element.querySelector('[data-testid="second-hand"]')).toBeNull();
+      expect(clock.element.querySelectorAll('[data-testid^="hour-number-inner-"]')).toHaveLength(12);
+      expect(clock.element.querySelector('[data-testid="period-indicator"]')?.textContent).toBe("PM");
+      expect(testIds(clock.element.children)).toEqual([
+        "event-arcs-layer",
+        "agenda-leaders-layer",
+        "floating-labels-layer",
+        "clock-face",
+      ]);
+
+      // No-op when unchanged keeps the exact clock face DOM node.
+      const faceBefore = clock.element.querySelector('[data-testid="clock-face"]');
+      clock.setShowSeconds(false);
+      expect(clock.element.querySelector('[data-testid="clock-face"]')).toBe(faceBefore);
+
+      clock.setShowSeconds(true);
+      expect(clock.element.querySelector('[data-testid="second-hand"]')).not.toBeNull();
+    });
+
+    it("toggles arc and floating-card durations in place via setShowDurations", () => {
+      const cardLines = (el: SVGSVGElement, id: string) =>
+        [...el.querySelectorAll(`[data-testid^="floating-label-text-${id}-"]`)].map(
+          (node) => node.textContent ?? ""
+        );
+      const clock = build(
+        [
+          input("wide", 2, 5),
+          input("card", 6, 6.5, { title: LONG_TITLE }),
+        ],
+        { showDurations: true }
+      );
+      expect(clock.element.querySelector('[data-testid="event-duration-wide"]')).not.toBeNull();
+      expect(cardLines(clock.element, "card").slice(-1)).toEqual(["30 min"]);
+
+      clock.setShowDurations(false);
+      expect(clock.element.querySelector('[data-testid="event-duration-wide"]')).toBeNull();
+      expect(cardLines(clock.element, "card").slice(-1)).not.toEqual(["30 min"]);
+
+      clock.setShowDurations(true);
+      expect(clock.element.querySelector('[data-testid="event-duration-wide"]')).not.toBeNull();
+      expect(cardLines(clock.element, "card").slice(-1)).toEqual(["30 min"]);
+    });
+  });
+
   describe("accessible name", () => {
     it.each([
       [[], "0 events"],

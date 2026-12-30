@@ -17,6 +17,7 @@
  * drawing, not part of it.
  */
 import type { AgendaMode, DialScaleId } from "../shared/clock";
+import { svg } from "./svg";
 
 /**
  * The scales the switch offers, in the order it lays them out.
@@ -76,12 +77,19 @@ export interface TeacherBarParams {
    * rendered so existing callers without timer wiring keep an unchanged toolbar DOM.
    */
   onTimerClick?(): void;
+  /**
+   * Called when the left-side hamburger menu trigger is pressed (#275). When omitted, no menu
+   * button is rendered so existing callers without drawer wiring keep an unchanged toolbar DOM.
+   */
+  onMenuClick?(): void;
 }
 
 export interface TeacherBarHandle {
   element: HTMLElement;
   setTimerState(state: TeacherBarTimerState): void;
   setTimerPopoverOpen(open: boolean): void;
+  setMenuOpen(open: boolean): void;
+  setScale(scale: DialScaleId): void;
 }
 
 interface SegmentedSwitchConfig<T extends string> {
@@ -163,7 +171,8 @@ export function teacherBar({
   agendaMode = "scrolling",
   onAgendaModeChange,
   timerState = { active: false },
-  onTimerClick
+  onTimerClick,
+  onMenuClick
 }: TeacherBarParams): TeacherBarHandle {
   // `role="toolbar"` now that ADR 0008's bar carries multiple controls rather than a single
   // radiogroup.
@@ -171,6 +180,41 @@ export function teacherBar({
   element.className = "bar-controls";
   element.setAttribute("role", "toolbar");
   element.setAttribute("aria-label", "Display controls");
+
+  let menuButton: HTMLButtonElement | null = null;
+  if (onMenuClick) {
+    menuButton = document.createElement("button");
+    menuButton.type = "button";
+    menuButton.className = "menu-bar-button";
+    menuButton.dataset["testid"] = "menu-bar-button";
+    menuButton.setAttribute("aria-label", "Open menu");
+    menuButton.setAttribute("aria-haspopup", "dialog");
+    menuButton.setAttribute("aria-expanded", "false");
+    menuButton.append(
+      svg(
+        "svg",
+        {
+          width: 24,
+          height: 24,
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": 2.25,
+          "stroke-linecap": "round",
+          "aria-hidden": "true"
+        },
+        [
+          svg("line", { x1: 4, y1: 6, x2: 20, y2: 6 }),
+          svg("line", { x1: 4, y1: 12, x2: 20, y2: 12 }),
+          svg("line", { x1: 4, y1: 18, x2: 20, y2: 18 })
+        ]
+      )
+    );
+    menuButton.addEventListener("click", () => {
+      onMenuClick();
+    });
+    element.append(menuButton);
+  }
 
   const agendaGroup = buildSegmentedSwitch({
     groupClass: "agenda-mode-switch",
@@ -280,9 +324,23 @@ export function teacherBar({
     timerButton.setAttribute("aria-expanded", String(open));
   }
 
+  function setMenuOpen(open: boolean): void {
+    if (!menuButton) return;
+    menuButton.setAttribute("aria-expanded", String(open));
+  }
+
+  function setScale(next: DialScaleId): void {
+    scaleGroup.dataset["scale"] = next;
+    for (const input of scaleGroup.querySelectorAll("input")) {
+      input.checked = input.value === next;
+    }
+  }
+
   return {
     element,
     setTimerState,
-    setTimerPopoverOpen
+    setTimerPopoverOpen,
+    setMenuOpen,
+    setScale
   };
 }
