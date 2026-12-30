@@ -261,9 +261,11 @@ describe("the display's sizing rule", () => {
    * `padding: var(--label-frame)` would charge the frame twice and cost the dial 51.3 units for
    * nothing, which no other assertion here would notice.
    */
-  it("charges the bar's separation once, at the frame a card at twelve needs", () => {
-    expect(block("#display")).toMatch(/padding:\s*0\s+var\(--label-frame\)\s+var\(--label-frame\)/);
-    expect(block("#bar")).toMatch(/margin-bottom:\s*var\(--label-frame\)/);
+  it("moves vertical label-frame onto #dial and #timer-view so #panel runs full height below #bar (#268 S1)", () => {
+    expect(block("#display")).toMatch(/padding:\s*0\s+var\(--label-frame\)\s+0(?![\w-])/);
+    expect(block("#bar")).toMatch(/margin-bottom:\s*0(?![\d.])/);
+    expect(block("#dial")).toMatch(/padding:\s*var\(--label-frame\)\s+0(?![\w-])/);
+    expect(block("#timer-view")).toMatch(/padding:\s*var\(--label-frame\)\s+0(?![\w-])/);
   });
 
   /**
@@ -278,9 +280,10 @@ describe("the display's sizing rule", () => {
     expect(block("#display")).toMatch(/(^|[;\s])height:\s*100vh/);
   });
 
-  it("charges the notice's separation to the notice, at the frame a card at six needs", () => {
+  it("stops #panel cleanly above #status with compact notice padding (#268 S1)", () => {
     expect(block("#display")).not.toMatch(/(^|[;\s])gap:/);
-    expect(block("#status")).toMatch(/margin:\s*var\(--label-frame\)/);
+    expect(block("#status")).toMatch(/margin:\s*0(?![\d.])/);
+    expect(block("#status")).toMatch(/padding:\s*0\.3rem\s+0\s+0\.45rem/);
   });
 
   /**

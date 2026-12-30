@@ -946,11 +946,16 @@ export function planBottomStripCards(
   const maxCardWidth = Math.max(minCardWidth, PANEL_WIDE_WIDTH_UNITS - stroke);
   if (minCardWidth <= 0) return { cards: [], dropped: entries.length };
 
-  const maxSlots = Math.floor((availableWidth + gap) / (minCardWidth + gap));
+  const unboundedWidth = options.width === Number.POSITIVE_INFINITY;
+  const maxSlots = unboundedWidth
+    ? entries.length
+    : Math.floor((availableWidth + gap) / (minCardWidth + gap));
   if (maxSlots <= 0) return { cards: [], dropped: entries.length };
 
   // Floor at 4 decimals so summing slot widths + gaps never overflows `rightLimit` by rounding.
-  const rawCardWidth = Math.min(maxCardWidth, (availableWidth - gap * (maxSlots - 1)) / maxSlots);
+  const rawCardWidth = unboundedWidth
+    ? maxCardWidth
+    : Math.min(maxCardWidth, (availableWidth - gap * (maxSlots - 1)) / maxSlots);
   const cardWidth = Math.floor(rawCardWidth * 10_000) / 10_000;
   const durFontSize = durationFontSize(fontSize);
 

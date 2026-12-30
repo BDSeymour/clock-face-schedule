@@ -133,12 +133,11 @@
     align-items: center;
     justify-items: center;
     /*
-     * No padding on top, because the bar is there instead. A nav bar belongs flush against the
-     * upper edge — that is ADR 0008's reach affordance — and the bar's own bottom margin below
-     * re-states the frame between it and the dial. Charging the frame twice would cost the dial
-     * 51.3 units for nothing.
+     * No top or bottom padding here (#268 S1): the teacher bar sits flush at the upper edge,
+     * #dial and #timer-view own vertical --label-frame padding so floating labels at 12 and 6
+     * o'clock never clip, and #panel claims the full height below #bar down to #status.
      */
-    padding: 0 var(--label-frame) var(--label-frame);
+    padding: 0 var(--label-frame) 0;
   }
 
   /*
@@ -159,11 +158,9 @@
     display: flex;
     align-items: center;
     /*
-     * The same frame the page leaves at its edges, charged to the bar for the reason `#status`'s
-     * margin is charged to the notice: the dial is flush against this row, and a card at twelve
-     * o'clock reaches as far past the viewBox as one at six.
+     * Vertical frame moved onto #dial / #timer-view (#268 S1) so #panel runs flush below #bar.
      */
-    margin-bottom: var(--label-frame);
+    margin-bottom: 0;
   }
 
   .bar-controls {
@@ -454,6 +451,7 @@
     flex: 1 1 0;
     min-width: 0;
     height: 100%;
+    padding: var(--label-frame) 0;
     /*
      * The scale swap, which is a redraw rather than a transition: the two dials share no element —
      * different numerals, different hand lengths, a different arc set on a different window — so
@@ -483,6 +481,7 @@
     flex: 1 1 0;
     min-width: 0;
     height: 100%;
+    padding: var(--label-frame) 0;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -495,20 +494,24 @@
 
   /*
    * The panel's column, adaptive between narrow 183u (16:10) and wide 252u (16:9) against the
-   * dial's 600 (#39, #174 × #169).
+   * dial's 600 (#39, #174 × #169, #268 S1).
    *
-   * `--panel-units` is written by `trackBoardLayout` alongside `panel.setMode(...)` and defaults
-   * to `183` (`PANEL_NARROW_WIDTH_UNITS` / `PANEL_RESERVE_UNITS`). `agenda-panel.test.ts` reads
-   * this declaration back so CSS, SVG viewBox, and `labelMarginUnits` cannot drift apart.
+   * Width is decoupled from #panel's full height (713.5u below #bar) so 1 panel unit === 1 dial
+   * unit exactly: `trackBoardLayout` writes `--panel-width-px` from the dial square, and the CSS
+   * calc fallback keeps the same formula before script runs.
    *
-   * `height: 100%` as well as the container's `stretch`, so the cross size is definite from a
-   * percentage of a definite box rather than only from stretching. That is what `aspect-ratio` needs
-   * in order to give a definite width.
+   * `--panel-units` defaults to `183` (`PANEL_NARROW_WIDTH_UNITS` / `PANEL_RESERVE_UNITS`).
    */
   #panel {
     flex: 0 0 auto;
     height: 100%;
-    aspect-ratio: var(--panel-units, 183) / 600;
+    width: var(
+      --panel-width-px,
+      calc((100vh - var(--bar-height) - 2 * var(--label-frame)) * var(--panel-units, 183) / 600)
+    );
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   #board[data-panel-mode="bottom"] #dial {
@@ -516,6 +519,7 @@
     min-height: 0;
     width: 100%;
     height: auto;
+    padding: var(--label-frame) 0 0;
   }
 
   #board[data-panel-mode="bottom"] #timer-view {
@@ -523,12 +527,13 @@
     min-height: 0;
     width: 100%;
     height: auto;
+    padding: var(--label-frame) 0 0;
   }
 
   #board[data-panel-mode="bottom"] #panel {
     width: 100%;
     height: clamp(80px, 11.5vmin, 116px);
-    aspect-ratio: auto;
+    flex-direction: row;
     margin-top: var(--label-frame);
   }
 
@@ -536,10 +541,191 @@
     display: none;
   }
 
-  #panel svg {
-    display: block;
+  .agenda-panel-root {
     width: 100%;
     height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  .agenda-allday-sticky {
+    flex: 0 0 auto;
+    background: var(--page);
+    padding-bottom: 4px;
+    border-bottom: 1px solid rgba(107, 114, 128, 0.28);
+    margin-bottom: 4px;
+    z-index: 2;
+  }
+
+  .agenda-allday-sticky[hidden] {
+    display: none;
+  }
+
+  .agenda-allday-sticky svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .agenda-scrollport-wrap {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .agenda-scrollport {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(154, 163, 178, 0.45) transparent;
+  }
+
+  .agenda-scrollport svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .agenda-scroll-fade {
+    position: absolute;
+    pointer-events: none;
+    z-index: 3;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  .agenda-scroll-fade--top {
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 22px;
+    background: linear-gradient(to bottom, var(--page) 10%, transparent);
+  }
+
+  .agenda-scroll-fade--bottom {
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 22px;
+    background: linear-gradient(to top, var(--page) 10%, transparent);
+  }
+
+  .agenda-scroll-fade--left,
+  .agenda-scroll-fade--right {
+    display: none;
+  }
+
+  .agenda-scroll-fade[data-visible="true"] {
+    opacity: 1;
+  }
+
+  .agenda-jump-now {
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 4;
+    border: none;
+    border-radius: 999px;
+    background: #38bdf8;
+    color: var(--page);
+    font-size: 0.85rem;
+    font-weight: 700;
+    padding: 0.35rem 0.8rem;
+    min-height: 2rem;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.65);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .agenda-jump-now:focus-visible {
+    outline: 3px solid var(--destructive);
+    outline-offset: 2px;
+  }
+
+  .agenda-jump-now[hidden] {
+    display: none;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-panel-root {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-allday-sticky {
+    padding-bottom: 0;
+    padding-right: 4px;
+    border-bottom: none;
+    border-right: 1px solid rgba(107, 114, 128, 0.28);
+    margin-bottom: 0;
+    margin-right: 4px;
+    height: 100%;
+    display: flex;
+    align-items: center;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-allday-sticky[hidden] {
+    display: none;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-allday-sticky svg {
+    height: 100%;
+    width: auto;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scrollport-wrap {
+    flex-direction: row;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scrollport {
+    overflow-x: auto;
+    overflow-y: hidden;
+    touch-action: pan-x;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scrollport svg {
+    height: 100%;
+    width: auto;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scroll-fade--top,
+  #board[data-panel-mode="bottom"] .agenda-scroll-fade--bottom {
+    display: none;
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scroll-fade--left {
+    display: block;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 24px;
+    background: linear-gradient(to right, var(--page) 10%, transparent);
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-scroll-fade--right {
+    display: block;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 24px;
+    background: linear-gradient(to left, var(--page) 10%, transparent);
+  }
+
+  #board[data-panel-mode="bottom"] .agenda-jump-now {
+    top: 50%;
+    left: 6px;
+    transform: translateY(-50%);
   }
 
   .agenda-card-group {
@@ -564,12 +750,12 @@
 
   #status {
     /*
-     * The same frame the page leaves at its edges, for the same reason: the dial is flush against
-     * this row, and a card at six o'clock reaches as far past the viewBox as one at twelve. The
-     * grid's `gap` cannot do this job — it is charged between tracks whether or not the second holds
-     * anything, so a hidden notice would still cost the dial 51.3 units it does not need to give.
+     * Vertical frame moved onto #dial / #timer-view (#268 S1), so #panel stops cleanly above
+     * #status and notice/demo mode keeps compact vertical padding rather than double-charging
+     * --label-frame.
      */
-    margin: var(--label-frame) 0 0;
+    margin: 0;
+    padding: 0.3rem 0 0.45rem;
     text-align: center;
     /* Read from a distance, but never competing with the dial. */
     font-size: clamp(1rem, 2.2vmin, 1.5rem);
@@ -590,6 +776,7 @@
     .segmented-switch-thumb,
     .segmented-option-text,
     .agenda-card-group,
+    .agenda-scroll-fade,
     .drawer-switch-track,
     .drawer-switch-thumb,
     .clock-preview-exit-hover {

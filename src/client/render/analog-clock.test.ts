@@ -2616,3 +2616,51 @@ describe("analogClock setPreviewMode (#277)", () => {
     expect(clock.element.querySelector('[data-testid="clock-preview-exit"]')).toBeNull();
   });
 });
+
+describe("analogClock panelYOffset and refreshLeaders (#268 L1)", () => {
+  it("applies panelYOffset to leader y2 and re-renders only when anchors change on refreshLeaders()", () => {
+    const events = [input("long-1", 2.75, 3.05)];
+    events[0].title = "Parent Teacher Conference Planning Committee";
+    let anchors = new Map<string, AgendaCardAnchor>([
+      ["long-1", { x: 0.85, y: 270, width: 250, height: 60, panelWidth: 252 }],
+    ]);
+
+    const clock = analogClock({
+      events,
+      time: MORNING,
+      labelMargin: 234.5,
+      panelAnchors: () => anchors,
+      agendaSide: "right",
+      panelEdgeX: 700,
+      panelYOffset: -50,
+    });
+
+    const leader = clock.element.querySelector('[data-testid="agenda-leader-long-1"]');
+    expect(leader).not.toBeNull();
+    expect(Number(leader?.getAttribute("y2"))).toBeCloseTo(-50 + 270 + 30, 3);
+
+    // Shifting yOffset via setAgendaLayout updates y2 immediately.
+    clock.setAgendaLayout("right", 700, 10);
+    const updated = clock.element.querySelector('[data-testid="agenda-leader-long-1"]');
+    expect(Number(updated?.getAttribute("y2"))).toBeCloseTo(10 + 270 + 30, 3);
+
+    // No-op refreshLeaders leaves DOM node identity untouched when anchors match.
+    clock.refreshLeaders();
+    expect(clock.element.querySelector('[data-testid="agenda-leader-long-1"]')).toBe(updated);
+
+    // Updating anchor y and calling refreshLeaders moves y2 without advancing the clock.
+    anchors = new Map<string, AgendaCardAnchor>([
+      ["long-1", { x: 0.85, y: 240, width: 250, height: 60, panelWidth: 252 }],
+    ]);
+    clock.refreshLeaders();
+    expect(
+      Number(clock.element.querySelector('[data-testid="agenda-leader-long-1"]')?.getAttribute("y2"))
+    ).toBeCloseTo(10 + 240 + 30, 3);
+
+    // Dropping the scrolled-out card removes its leader and restores its floating label.
+    anchors = new Map();
+    clock.refreshLeaders();
+    expect(clock.element.querySelector('[data-testid="agenda-leader-long-1"]')).toBeNull();
+    expect(clock.element.querySelector('[data-testid="floating-label-rect-long-1"]')).not.toBeNull();
+  });
+});
