@@ -206,6 +206,11 @@ export interface AnalogClockParams {
    */
   panelEdgeX?: number | null;
   /**
+   * Vertical offset of the agenda scrollport's top edge in `#dial` viewBox coordinates (#268 L1).
+   * Defaults to `0` so unmeasurable unit tests keep `target.y = card.y + card.height / 2`.
+   */
+  panelYOffset?: number;
+  /**
    * Where a floating label's card is allowed to sit — #138's two side sectors by default, or the
    * legacy ring when requested via `?labels=ring` for comparison/fallback.
    */
@@ -278,10 +283,16 @@ export interface AnalogClockHandle {
    */
   setLabelMargin(margin: number | null): void;
   /**
-   * Update the active agenda panel side and clock-facing edge X coordinate (#172).
-   * No-op when neither has changed.
+   * Update the active agenda panel side, clock-facing edge X coordinate, and optional vertical
+   * scrollport offset in `#dial` viewBox coordinates (#172, #268 L1).
+   * No-op when none have changed.
    */
-  setAgendaLayout(side: ResolvedAgendaSide, panelEdgeX: number | null): void;
+  setAgendaLayout(side: ResolvedAgendaSide, panelEdgeX: number | null, panelYOffset?: number): void;
+  /**
+   * Re-evaluate cross-panel leaders and fallback floating labels when scrollport anchors shift
+   * without advancing the clock (#268 L1). No-op when anchors are unchanged.
+   */
+  refreshLeaders(): void;
   /** Toggle the second hand in place by rebuilding only the clock face (#275). */
   setShowSeconds(show: boolean): void;
   /** Toggle duration text on arcs and floating cards in place (#275). */
@@ -302,6 +313,7 @@ export function analogClock({
   panelAnchors,
   agendaSide = "right",
   panelEdgeX,
+  panelYOffset = 0,
   labelPlacement = "sides",
   labelLocus = labelPlacement === "sides" ? "clear" : null,
   interactive = false,
@@ -362,6 +374,7 @@ export function analogClock({
   let grantedMargin = labelMargin;
   let currentAgendaSide: ResolvedAgendaSide = agendaSide;
   let currentPanelEdgeX: number | null | undefined = panelEdgeX;
+  let currentPanelYOffset = Number.isFinite(panelYOffset) ? panelYOffset : 0;
 
   function effectivePanelEdgeX(): number | null {
     // Option O3 (#267, docs/REJECTED.md): keep left-side agenda top-to-bottom and suppress
@@ -642,7 +655,7 @@ export function analogClock({
       if (!card) return null;
       return {
         x: edgeX + card.x,
-        y: card.y + card.height / 2,
+        y: currentPanelYOffset + card.y + card.height / 2,
       };
     };
 
@@ -835,11 +848,26 @@ export function analogClock({
       describe();
     },
 
-    setAgendaLayout(side: ResolvedAgendaSide, edgeX: number | null): void {
+    setAgendaLayout(side: ResolvedAgendaSide, edgeX: number | null, yOffset = 0): void {
       const normalizedEdge = edgeX !== null && Number.isFinite(edgeX) ? edgeX : null;
-      if (side === currentAgendaSide && normalizedEdge === currentPanelEdgeX) return;
+      const normalizedYOffset = Number.isFinite(yOffset) ? yOffset : 0;
+      if (
+        side === currentAgendaSide &&
+        normalizedEdge === currentPanelEdgeX &&
+        normalizedYOffset === currentPanelYOffset
+      ) {
+        return;
+      }
       currentAgendaSide = side;
       currentPanelEdgeX = normalizedEdge;
+      currentPanelYOffset = normalizedYOffset;
+      renderEvents();
+      describe();
+    },
+
+    refreshLeaders(): void {
+      const anchorsChanged = panelAnchorsKey(panelAnchors?.() ?? null) !== renderedAnchorsKey;
+      if (!anchorsChanged) return;
       renderEvents();
       describe();
     },

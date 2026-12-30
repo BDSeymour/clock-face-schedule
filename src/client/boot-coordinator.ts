@@ -456,7 +456,44 @@ export function visibleStatusBottom(statusLine: Element | null): number | null {
     : null;
 }
 
-/** Measures the board's spare width in dial viewBox units (#30 item 1, #138 Q1.4). */
+/** Reads `#dial`'s top padding (vertical `--label-frame`) in CSS pixels; `0` in jsdom. */
+function paddingTopPx(el: Element | null): number {
+  if (!el || typeof getComputedStyle !== "function") return 0;
+  const top = Number.parseFloat(getComputedStyle(el).paddingTop);
+  return Number.isFinite(top) ? top : 0;
+}
+
+/**
+ * Returns `#dial`'s content box excluding its vertical `--label-frame` padding (#268 S1).
+ * In jsdom where computed padding is empty, falls back to the full bounding rect.
+ */
+function dialContentBox(mount: Element): {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  bottom: number;
+  right: number;
+} {
+  const rect = mount.getBoundingClientRect();
+  if (typeof getComputedStyle !== "function") return rect;
+  const style = getComputedStyle(mount);
+  const padTop = Number.parseFloat(style.paddingTop);
+  const padBottom = Number.parseFloat(style.paddingBottom);
+  const topInset = Number.isFinite(padTop) ? padTop : 0;
+  const bottomInset = Number.isFinite(padBottom) ? padBottom : 0;
+  const height = Math.max(0, rect.height - topInset - bottomInset);
+  return {
+    top: rect.top + topInset,
+    left: rect.left,
+    width: rect.width,
+    height,
+    bottom: rect.top + topInset + height,
+    right: rect.right,
+  };
+}
+
+/** Measures the board's spare width in dial viewBox units (#30 item 1, #138 Q1.4, #268 S1). */
 export function measureLabelMargin(
   mount: Element,
   board: Element,
@@ -465,7 +502,7 @@ export function measureLabelMargin(
   viewportWidth = document.documentElement.clientWidth
 ): number | null {
   if (mount.hasAttribute("hidden")) return null;
-  const dialBox = mount.getBoundingClientRect();
+  const dialBox = dialContentBox(mount);
   const boardBox = board.getBoundingClientRect();
 
   // Compensate for a visible #status row so card widths stay invariant across notice states.
@@ -483,31 +520,41 @@ export function measureLabelMargin(
 
 /**
  * Resolve the adaptive agenda panel layout (`wide` 252u, `narrow` 183u, `bottom`, or `null` hidden)
- * from `#board`'s notice-free box (#39, #174 × #169, #185).
+ * from `#board`'s notice-free dial-square box (#39, #174 × #169, #185, #268 S1).
+ *
+ * Subtracts `2 * paddingTop(mount)` (the two vertical `--label-frame` allowances owned by `#dial`)
+ * regardless of whether `data-panel-mode` is currently `bottom` or side, so aspect checks stay
+ * symmetric across transitions and `1920×1080` preserves `wide` (`252u`) mode.
  */
 export function resolvePanelLayout(
   board: Element,
   panelHost: Element | null,
   statusLine: Element | null,
-  panelPermitted: boolean
+  panelPermitted: boolean,
+  mount?: Element | null
 ): PanelModeConfig | null {
   if (!panelHost) return null;
   const boardBox = board.getBoundingClientRect();
   const stableBoard = noticeFreeDialBox(boardBox, boardBox.bottom, visibleStatusBottom(statusLine));
+  const frameV = 2 * paddingTopPx(mount ?? null);
+  const dialSquareBoard =
+    frameV > 0 && stableBoard.height > 0
+      ? { width: stableBoard.width, height: Math.max(0, stableBoard.height - frameV) }
+      : stableBoard;
 
   return panelPermitted
-    ? choosePanelMode(stableBoard, DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)
+    ? choosePanelMode(dialSquareBoard, DIAL_VIEWBOX_SIZE, LABEL_MARGIN_KNEE_UNITS)
     : null;
 }
 
-/** Measures the panel edge in dial viewBox coordinates for cross-SVG leader lines (#172). */
+/** Measures the panel edge in dial viewBox coordinates for cross-SVG leader lines (#172, #268 S1). */
 export function measurePanelEdgeX(
   mount: Element,
   panelHost: Element | null,
   side: ResolvedAgendaSide
 ): number | null {
   if (!panelHost || panelHost.hasAttribute("hidden")) return null;
-  const dialBox = mount.getBoundingClientRect();
+  const dialBox = dialContentBox(mount);
   const panelBox = panelHost.getBoundingClientRect();
   const dialPx = Math.min(dialBox.width, dialBox.height);
   if (!(dialPx > 0) || !(panelBox.width > 0) || !(panelBox.height > 0)) return null;
@@ -517,6 +564,23 @@ export function measurePanelEdgeX(
   return side === "right"
     ? (panelBox.left - dialOriginX) / pxPerUnit
     : (panelBox.right - dialOriginX) / pxPerUnit;
+}
+
+/**
+ * Measures the agenda scrollport's top edge relative to `#dial`'s content origin in viewBox units
+ * (#268 L1). Returns `0` when unmeasurable so jsdom tests keep scrollport-free coordinates.
+ */
+export function measurePanelYOffset(mount: Element, panelHost: Element | null): number {
+  if (!panelHost || panelHost.hasAttribute("hidden")) return 0;
+  const dialBox = dialContentBox(mount);
+  const dialPx = Math.min(dialBox.width, dialBox.height);
+  if (!(dialPx > 0)) return 0;
+  const scrollport = panelHost.querySelector('[data-testid="agenda-scrollport"]');
+  const targetBox = (scrollport ?? panelHost).getBoundingClientRect();
+  if (!(targetBox.height > 0)) return 0;
+  const pxPerUnit = dialPx / DIAL_VIEWBOX_SIZE;
+  const dialOriginY = dialBox.top + (dialBox.height - dialPx) / 2;
+  return (targetBox.top - dialOriginY) / pxPerUnit;
 }
 
 function defaultObserveResize(target: Element, onResize: () => void): () => void {
@@ -548,7 +612,7 @@ export function trackBoardLayout({
   let currentPanelPermitted = panelPermitted;
 
   const apply = (): void => {
-    const layout = resolvePanelLayout(board, panelHost, statusLine, currentPanelPermitted);
+    const layout = resolvePanelLayout(board, panelHost, statusLine, currentPanelPermitted, mount);
     const shown = layout !== null;
     if (board instanceof HTMLElement) {
       const nextMode = layout?.mode ?? "";
@@ -556,10 +620,27 @@ export function trackBoardLayout({
         board.dataset["panelMode"] = nextMode;
       }
     }
-    if (panelHost instanceof HTMLElement && layout && layout.mode !== "bottom") {
-      const nextUnits = String(layout.widthUnits);
-      if (panelHost.style.getPropertyValue("--panel-units") !== nextUnits) {
-        panelHost.style.setProperty("--panel-units", nextUnits);
+    if (panelHost instanceof HTMLElement) {
+      if (layout && layout.mode !== "bottom") {
+        const nextUnits = String(layout.widthUnits);
+        if (panelHost.style.getPropertyValue("--panel-units") !== nextUnits) {
+          panelHost.style.setProperty("--panel-units", nextUnits);
+        }
+        const boardBox = board.getBoundingClientRect();
+        const dialSquarePx = Math.max(
+          0,
+          Math.min(boardBox.width, boardBox.height - 2 * paddingTopPx(mount))
+        );
+        if (dialSquarePx > 0) {
+          const panelWidthPx = (dialSquarePx * layout.widthUnits) / DIAL_VIEWBOX_SIZE;
+          const nextWidthPx = `${panelWidthPx.toFixed(2)}px`;
+          if (panelHost.style.getPropertyValue("--panel-width-px") !== nextWidthPx) {
+            panelHost.style.setProperty("--panel-width-px", nextWidthPx);
+          }
+        }
+      } else {
+        panelHost.style.removeProperty("--panel-units");
+        panelHost.style.removeProperty("--panel-width-px");
       }
     }
     panelHost?.toggleAttribute("hidden", !shown);
@@ -800,6 +881,15 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     dial.parentElement?.insertBefore(timerHost, dial.nextSibling);
   }
 
+  function syncClockAgendaLayout(side: ResolvedAgendaSide): void {
+    const isBottom = board instanceof HTMLElement && board.dataset["panelMode"] === "bottom";
+    clock.setAgendaLayout(
+      side,
+      isBottom ? null : measurePanelEdgeX(dial, panelHost, side),
+      isBottom ? 0 : measurePanelYOffset(dial, panelHost)
+    );
+  }
+
   panel = panelHost
     ? agendaPanel({
         events: [],
@@ -810,6 +900,12 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         agendaSide: currentAgendaSide,
         agendaMode: currentAgendaMode,
         interactive: true,
+        onScroll: () => {
+          if (disposed) return;
+          if (board instanceof HTMLElement && board.dataset["panelMode"] === "bottom") return;
+          syncClockAgendaLayout(currentAgendaSide);
+          clock.refreshLeaders();
+        },
       })
     : null;
   if (panel && panelHost) panelHost.append(panel.element);
@@ -837,12 +933,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     if (board instanceof HTMLElement && board.dataset["agendaSide"] !== nextSide) {
       board.dataset["agendaSide"] = nextSide;
     }
-    clock.setAgendaLayout(
-      nextSide,
-      board instanceof HTMLElement && board.dataset["panelMode"] === "bottom"
-        ? null
-        : measurePanelEdgeX(dial, panelHost, nextSide)
-    );
+    syncClockAgendaLayout(nextSide);
   }
 
   function applyEvents(events: ClockEventInput[], at: Date): void {
@@ -1461,9 +1552,59 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     openEventDetails(eventId);
   }
 
+  let panelPointerStart: {
+    x: number;
+    y: number;
+    scrollTop: number;
+    scrollLeft: number;
+  } | null = null;
+  let suppressNextPanelClick = false;
+
+  function handlePanelPointerDown(event: PointerEvent): void {
+    const sp = panelHost?.querySelector('[data-testid="agenda-scrollport"]') ?? null;
+    panelPointerStart = {
+      x: event.clientX,
+      y: event.clientY,
+      scrollTop: sp ? sp.scrollTop : 0,
+      scrollLeft: sp ? sp.scrollLeft : 0,
+    };
+    suppressNextPanelClick = false;
+  }
+
+  function handlePanelPointerMove(event: PointerEvent): void {
+    if (!panelPointerStart) return;
+    const dx = event.clientX - panelPointerStart.x;
+    const dy = event.clientY - panelPointerStart.y;
+    if (Math.hypot(dx, dy) > 8) {
+      suppressNextPanelClick = true;
+    }
+  }
+
+  function handlePanelPointerCancel(): void {
+    panelPointerStart = null;
+    suppressNextPanelClick = false;
+  }
+
+  function handlePanelClick(event: Event): void {
+    const sp = panelHost?.querySelector('[data-testid="agenda-scrollport"]') ?? null;
+    const scrollMoved =
+      panelPointerStart !== null &&
+      sp !== null &&
+      (Math.abs(sp.scrollTop - panelPointerStart.scrollTop) > 2 ||
+        Math.abs(sp.scrollLeft - panelPointerStart.scrollLeft) > 2);
+    const suppressed = suppressNextPanelClick || scrollMoved;
+    panelPointerStart = null;
+    suppressNextPanelClick = false;
+    if (suppressed) return;
+    handleEventTargetActivation(event);
+  }
+
   dial.addEventListener("click", handleEventTargetActivation);
   dial.addEventListener("keydown", handleEventTargetKeyDown as EventListener);
-  panelHost?.addEventListener("click", handleEventTargetActivation);
+  panelHost?.addEventListener("pointerdown", handlePanelPointerDown as EventListener);
+  panelHost?.addEventListener("pointermove", handlePanelPointerMove as EventListener);
+  panelHost?.addEventListener("pointercancel", handlePanelPointerCancel);
+  panelHost?.addEventListener("click", handlePanelClick);
   panelHost?.addEventListener("keydown", handleEventTargetKeyDown as EventListener);
 
   function clearActiveTimer(): void {
@@ -1927,9 +2068,13 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
     pendingPreferenceTimers.clear();
     boardLayout.stop();
+    panel?.destroy();
     dial.removeEventListener("click", handleEventTargetActivation);
     dial.removeEventListener("keydown", handleEventTargetKeyDown as EventListener);
-    panelHost?.removeEventListener("click", handleEventTargetActivation);
+    panelHost?.removeEventListener("pointerdown", handlePanelPointerDown as EventListener);
+    panelHost?.removeEventListener("pointermove", handlePanelPointerMove as EventListener);
+    panelHost?.removeEventListener("pointercancel", handlePanelPointerCancel);
+    panelHost?.removeEventListener("click", handlePanelClick);
     panelHost?.removeEventListener("keydown", handleEventTargetKeyDown as EventListener);
     closePopover();
     closeEventDetails();

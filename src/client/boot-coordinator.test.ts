@@ -426,12 +426,23 @@ describe("bootDisplay coordinator (#156)", () => {
     await Promise.resolve();
     await Promise.resolve();
 
+    // Give the scrollport a 600u measurable viewport (1.0 px/unit) so e10 at y=702.13 starts
+    // below the fold until e1..e4 finish and shift it into view (#268 E1, L1).
+    const scrollport = fixtures.panel.querySelector('[data-testid="agenda-scrollport"]') as HTMLElement;
+    const timedSvg = fixtures.panel.querySelector('[data-testid="agenda-panel"]') as SVGSVGElement;
+    Object.defineProperty(scrollport, "clientHeight", { value: 600, configurable: true });
+    Object.defineProperty(scrollport, "clientWidth", { value: 252, configurable: true });
+    mockBox(timedSvg, () => makeRect(1400, 0, 252, 800));
+
+    // Re-sync clock with the newly measurable scrollport viewport before checking 09:00 state.
+    timers.fireInterval(TICK_INTERVAL_MS);
+
     expect(fixtures.panel.hasAttribute("hidden")).toBe(false);
-    expect(fixtures.panel.querySelector('[data-testid="agenda-card-group-e10"]')).toBeNull();
+    expect(fixtures.panel.querySelector('[data-testid="agenda-card-group-e10"]')).not.toBeNull();
     expect(fixtures.dial.querySelector('[data-testid="floating-label-e10"]')).not.toBeNull();
     expect(fixtures.dial.querySelector('[data-testid="agenda-leader-e10"]')).toBeNull();
 
-    // Advance past e1..e4 ending so e10 enters the visible panel column on a single tick.
+    // Advance past e1..e4 ending so e10 enters the visible 600u viewport on a single tick.
     currentTime = new Date(2026, 11, 28, 10, 21, 0, 0);
     timers.fireInterval(TICK_INTERVAL_MS);
 
@@ -1942,5 +1953,117 @@ describe("bootDisplay coordinator (#156)", () => {
         "hidden"
       )
     ).toBe(true);
+  });
+
+  it("writes decoupled --panel-width-px from dial square, preserves wide on 1920x1080 with vertical #dial padding, and guards touch-drag from opening Event Details (#268)", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+
+    // Simulate 1920x1080 healthy board with vertical --label-frame = 78.84px owned by #dial.
+    let boardW = 1762.32;
+    let boardH = 991.44;
+    let framePx = 78.84;
+
+    const origGetComputedStyle = window.getComputedStyle;
+    const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el) => {
+      const base = origGetComputedStyle(el);
+      if (el === fixtures.dial) {
+        return new Proxy(base, {
+          get(target, prop) {
+            if (prop === "paddingTop") return `${framePx}px`;
+            if (prop === "paddingBottom") {
+              return fixtures.board.dataset["panelMode"] === "bottom" ? "0px" : `${framePx}px`;
+            }
+            const value = Reflect.get(target, prop);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }
+      return base;
+    });
+
+    try {
+      mockBox(fixtures.board, () => makeRect(framePx, 88.56, boardW, boardH));
+      mockBox(fixtures.dial, () => makeRect(framePx, 88.56, 1412.14, boardH));
+      mockBox(fixtures.panel, () => makeRect(1490.98, 88.56, 350.18, boardH));
+      mockBox(fixtures.status, () => makeRect(0, boardH + 88.56, 1920, 0));
+
+      let triggerResize!: () => void;
+      bootWithCleanup(activeHandles, {
+        mounts: fixtures,
+        now: () => new Date(2026, 11, 28, 3, 0, 0, 0),
+        clockPin: null,
+        panelPermitted: true,
+        callServer: async <T>() => "" as unknown as T,
+        setInterval: timers.setInterval,
+        clearInterval: timers.clearInterval,
+        setTimeout: timers.setTimeout,
+        clearTimeout: timers.clearTimeout,
+        observeResize: (_target, onResize) => {
+          triggerResize = onResize;
+          return () => undefined;
+        },
+        clientWidth: () => 1920,
+        locationSearch: "?demo=1&now=03:00&freeze=1",
+        replaceUrl: () => undefined,
+        reducedMotion: () => true,
+      });
+
+      // Without subtracting 2 * 78.84px, 1762.32 / 991.44 = 1.778 would wrongly drop to narrow.
+      expect(fixtures.board.dataset["panelMode"]).toBe("wide");
+      expect(fixtures.panel.style.getPropertyValue("--panel-units")).toBe("252");
+      expect(fixtures.panel.style.getPropertyValue("--panel-width-px")).toBe("350.18px");
+
+      // Bottom mode (1024x768 -> 7.3vmin = 56.06px) clears --panel-units and --panel-width-px, and returning restores wide symmetrically.
+      framePx = 56.06;
+      boardW = 911.87;
+      boardH = 705.02;
+      triggerResize();
+      expect(fixtures.board.dataset["panelMode"]).toBe("bottom");
+      expect(fixtures.panel.style.getPropertyValue("--panel-units")).toBe("");
+      expect(fixtures.panel.style.getPropertyValue("--panel-width-px")).toBe("");
+
+      framePx = 78.84;
+      boardW = 1762.32;
+      boardH = 991.44;
+      triggerResize();
+      expect(fixtures.board.dataset["panelMode"]).toBe("wide");
+      expect(fixtures.panel.style.getPropertyValue("--panel-width-px")).toBe("350.18px");
+
+      // Touch drag vs. tap guard on #panel.
+      const card = fixtures.panel.querySelector('[data-event-id]') as Element;
+      const sp = fixtures.panel.querySelector('[data-testid="agenda-scrollport"]') as HTMLElement;
+      expect(card).not.toBeNull();
+      expect(sp).not.toBeNull();
+
+      // Pointer drag > 8px suppresses Event Details modal.
+      fixtures.panel.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10 }));
+      fixtures.panel.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 25 }));
+      card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(document.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+
+      // Scroll offset change > 2px suppresses Event Details modal even without pointermove.
+      sp.scrollTop = 0;
+      fixtures.panel.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10 }));
+      sp.scrollTop = 10;
+      card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(document.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+
+      // Cancelled drag clears suppression so a subsequent clean tap still opens Event Details.
+      fixtures.panel.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10 }));
+      fixtures.panel.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 25 }));
+      fixtures.panel.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+      card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(document.querySelector('[data-testid="event-details-dialog"]')).not.toBeNull();
+      (document.querySelector('[data-testid="event-details-close"]') as HTMLButtonElement).click();
+      expect(document.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+
+      // Clean tap opens Event Details modal.
+      fixtures.panel.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10 }));
+      card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(document.querySelector('[data-testid="event-details-dialog"]')).not.toBeNull();
+    } finally {
+      styleSpy.mockRestore();
+    }
   });
 });

@@ -8,11 +8,10 @@
  * surface that answers *"what is that arc"* from the back of the room, at 21.2576 units — the size a
  * lone arc's own title renders at, so the panel never out-shouts the band it serves (#174).
  *
- * Drawn as its own SVG rather than inside the dial's. Its viewBox is `183 × 600` (narrow) or
- * `252 × 600` (wide) against the dial's `600 × 600` and `Styles.html` matches it via
- * `aspect-ratio: var(--panel-units, 183) / 600`, so **a unit is the same length in both drawings**.
- * Sharing the dial's SVG would instead put the panel inside a square that fits the shorter axis,
- * and the panel is not square.
+ * Drawn with a sticky all-day SVG header (or left slot in bottom mode) and a tall timed-cards SVG
+ * inside a native touch-scrollable scrollport (#268 A1, E1, R1, L1). `Styles.html` decouples
+ * `#panel`'s width from its full height (`--panel-width-px`), so **a unit is the same length in both
+ * drawings**.
  *
  * Geometry and text come from `src/shared/clock/panel-layout.ts`, which is node-testable; the paint
  * is `eventCardNodes` (#38), so a card here and a floating label cannot be restyled independently.
@@ -64,6 +63,12 @@ const ID_PREFIX = "agenda-card";
 const SPINE_STROKE_WIDTH = 2.5;
 const SPINE_CORNER_RADIUS = 2;
 
+/** Inactivity duration before a scrolled agenda returns smoothly to Now (#268 R1). */
+export const AGENDA_SCROLL_IDLE_TIMEOUT_MS = 60_000;
+
+/** Scroll offset threshold (px) before showing the "↑ Back to now" / "← Now" pill (#268 R1). */
+export const AGENDA_SCROLL_SHOW_PILL_PX = 16;
+
 /** Default narrow column viewBox width, in the dial's own units. */
 export const PANEL_VIEWBOX_WIDTH = PANEL_WIDTH_UNITS;
 export const PANEL_VIEWBOX_HEIGHT = DIAL_VIEWBOX_SIZE;
@@ -97,6 +102,8 @@ export interface AgendaPanelParams {
   measureWidth?: TextWidthMeasurer;
   /** Opt-in interactive hit targets on timed agenda cards and all-day pills (#231). */
   interactive?: boolean;
+  /** Invoked (rAF-throttled) when the timed scrollport scrolls so dial leaders track live (#268 L1). */
+  onScroll?: () => void;
 }
 
 export interface AgendaCardAnchor extends Rect {
@@ -105,7 +112,7 @@ export interface AgendaCardAnchor extends Rect {
 }
 
 export interface AgendaPanelHandle {
-  element: SVGSVGElement;
+  element: HTMLElement;
   /** Replace the event set and rebuild the column. */
   setEvents(events: ClockEventInput[]): void;
   /**
@@ -131,13 +138,16 @@ export interface AgendaPanelHandle {
   setTimeFormat(format: TimeFormat): void;
   /**
    * The event ids the column is currently naming (#172), excluding synthetic gap cards.
+   * In measurable side modes, gated to cards whose vertical midpoint is inside the scrollport.
    */
   namedIds(): Set<string>;
   /**
-   * Geometry of every visible timed agenda card in panel viewBox units, keyed by event id (#172).
-   * Single source of truth for cross-SVG agenda leader endpoints (`y + height / 2`, border `x`).
+   * Geometry of visible timed agenda cards in scrollport-relative viewBox units, keyed by event id
+   * (#172, #268 L1). Excludes cards whose midpoint has scrolled outside the measurable scrollport.
    */
   cardAnchors(): Map<string, AgendaCardAnchor>;
+  /** Detach scroll/interaction listeners and cancel any pending rAF or idle return timer (#268). */
+  destroy(): void;
 }
 
 /**
@@ -216,6 +226,7 @@ export function agendaPanel({
   agendaMode = "scrolling",
   measureWidth = measureCardTextWidth,
   interactive = false,
+  onScroll,
 }: AgendaPanelParams): AgendaPanelHandle {
   let currentMode: PanelMode = mode;
   let currentAgendaSide: ResolvedAgendaSide = agendaSide;
@@ -232,26 +243,210 @@ export function agendaPanel({
   let currentHeight =
     currentMode === "bottom" ? PANEL_BOTTOM_HEIGHT_UNITS : PANEL_VIEWBOX_HEIGHT;
 
-  const element = svg("svg", {
+  const element = document.createElement("div");
+  element.className = "agenda-panel-root";
+  element.dataset["testid"] = "agenda-panel-root";
+
+  const stickyAllDayWrap = document.createElement("div");
+  stickyAllDayWrap.className = "agenda-allday-sticky";
+  stickyAllDayWrap.dataset["testid"] = "agenda-allday-sticky";
+  stickyAllDayWrap.hidden = true;
+
+  const allDaySvg = svg("svg", {
+    "data-testid": "agenda-allday-svg",
+    viewBox: `0 0 ${currentWidth} 0`,
+    width: currentWidth,
+    height: 0,
+  });
+  const allDayLayer = svg("g", { "data-testid": "agenda-allday-layer" });
+  allDaySvg.append(allDayLayer);
+  stickyAllDayWrap.append(allDaySvg);
+
+  const scrollportWrap = document.createElement("div");
+  scrollportWrap.className = "agenda-scrollport-wrap";
+
+  const makeFade = (edge: "top" | "bottom" | "left" | "right"): HTMLDivElement => {
+    const fade = document.createElement("div");
+    fade.className = `agenda-scroll-fade agenda-scroll-fade--${edge}`;
+    fade.setAttribute("aria-hidden", "true");
+    fade.dataset["visible"] = "false";
+    return fade;
+  };
+  const fadeTop = makeFade("top");
+  const fadeBottom = makeFade("bottom");
+  const fadeLeft = makeFade("left");
+  const fadeRight = makeFade("right");
+
+  const jumpNowBtn = document.createElement("button");
+  jumpNowBtn.type = "button";
+  jumpNowBtn.className = "agenda-jump-now";
+  jumpNowBtn.dataset["testid"] = "agenda-jump-now";
+  jumpNowBtn.hidden = true;
+  jumpNowBtn.textContent = currentMode === "bottom" ? "← Now" : "↑ Back to now";
+
+  const scrollport = document.createElement("div");
+  scrollport.className = "agenda-scrollport";
+  scrollport.dataset["testid"] = "agenda-scrollport";
+
+  const timedSvg = svg("svg", {
     "data-testid": "agenda-panel",
     viewBox: `0 0 ${currentWidth} ${currentHeight}`,
     width: currentWidth,
     height: currentHeight,
   });
-
-  const allDayLayer = svg("g", { "data-testid": "agenda-allday-layer" });
   const layer = svg("g", { "data-testid": "agenda-cards-layer" });
   const concurrencyLayer = svg("g", { "data-testid": "agenda-concurrency-layer" });
-  element.append(allDayLayer, layer, concurrencyLayer);
+  timedSvg.append(layer, concurrencyLayer);
+  scrollport.append(timedSvg);
+  scrollportWrap.append(fadeTop, fadeBottom, fadeLeft, fadeRight, jumpNowBtn, scrollport);
+  element.append(stickyAllDayWrap, scrollportWrap);
 
   let currentEvents = events;
   let currentTime = time;
   let renderedKey: string | null = null;
   let pendingRafId: number | null = null;
+  let scrollRafId: number | null = null;
+  let idleTimerId: number | null = null;
+  let destroyed = false;
   let previousCardYs = new Map<string, number>();
   let previousCardXs = new Map<string, number>();
-  let namedIds = new Set<string>();
   let anchors = new Map<string, AgendaCardAnchor>();
+
+  function activeScrollOffset(): number {
+    return currentMode === "bottom" ? scrollport.scrollLeft : scrollport.scrollTop;
+  }
+
+  function clearIdleTimer(): void {
+    if (idleTimerId !== null) {
+      window.clearTimeout(idleTimerId);
+      idleTimerId = null;
+    }
+  }
+
+  function updateScrollAffordances(): void {
+    const isBottom = currentMode === "bottom";
+    jumpNowBtn.textContent = isBottom ? "← Now" : "↑ Back to now";
+
+    if (isBottom) {
+      const offset = scrollport.scrollLeft;
+      const maxScroll = Math.max(0, scrollport.scrollWidth - scrollport.clientWidth);
+      jumpNowBtn.hidden = !(offset > AGENDA_SCROLL_SHOW_PILL_PX);
+      fadeLeft.dataset["visible"] = offset > 2 ? "true" : "false";
+      fadeRight.dataset["visible"] = maxScroll - offset > 2 ? "true" : "false";
+      fadeTop.dataset["visible"] = "false";
+      fadeBottom.dataset["visible"] = "false";
+      return;
+    }
+
+    const offset = scrollport.scrollTop;
+    const maxScroll = Math.max(0, scrollport.scrollHeight - scrollport.clientHeight);
+    jumpNowBtn.hidden = !(offset > AGENDA_SCROLL_SHOW_PILL_PX);
+    fadeTop.dataset["visible"] = offset > 2 ? "true" : "false";
+    fadeBottom.dataset["visible"] = maxScroll - offset > 2 ? "true" : "false";
+    fadeLeft.dataset["visible"] = "false";
+    fadeRight.dataset["visible"] = "false";
+  }
+
+  function scrollToRest(): void {
+    clearIdleTimer();
+    const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
+    if (currentMode === "bottom") {
+      if (typeof scrollport.scrollTo === "function") {
+        scrollport.scrollTo({ left: 0, behavior });
+      } else {
+        scrollport.scrollLeft = 0;
+      }
+    } else if (typeof scrollport.scrollTo === "function") {
+      scrollport.scrollTo({ top: 0, behavior });
+    } else {
+      scrollport.scrollTop = 0;
+    }
+    updateScrollAffordances();
+    onScroll?.();
+  }
+
+  function armIdleTimer(): void {
+    clearIdleTimer();
+    if (destroyed || !(activeScrollOffset() > 0)) return;
+    idleTimerId = window.setTimeout(() => {
+      idleTimerId = null;
+      if (!destroyed && activeScrollOffset() > 0) {
+        scrollToRest();
+      }
+    }, AGENDA_SCROLL_IDLE_TIMEOUT_MS);
+  }
+
+  function handleScroll(): void {
+    if (destroyed) return;
+    updateScrollAffordances();
+    if (activeScrollOffset() > 0) {
+      armIdleTimer();
+    } else {
+      clearIdleTimer();
+    }
+    if (!onScroll) return;
+    if (typeof requestAnimationFrame === "function") {
+      if (scrollRafId !== null) return;
+      scrollRafId = requestAnimationFrame(() => {
+        scrollRafId = null;
+        if (!destroyed) onScroll();
+      });
+    } else {
+      onScroll();
+    }
+  }
+
+  function handleJumpNowClick(event: MouseEvent): void {
+    event.stopPropagation();
+    scrollToRest();
+  }
+
+  function handleUserActivity(event: Event): void {
+    if (destroyed || event.target === jumpNowBtn) return;
+    if (activeScrollOffset() > 0) {
+      armIdleTimer();
+    }
+  }
+
+  scrollport.addEventListener("scroll", handleScroll, { passive: true });
+  jumpNowBtn.addEventListener("click", handleJumpNowClick);
+  element.addEventListener("pointerdown", handleUserActivity);
+  element.addEventListener("wheel", handleUserActivity, { passive: true });
+  element.addEventListener("keydown", handleUserActivity);
+  element.addEventListener("click", handleUserActivity);
+
+  function computeViewportMetrics(): {
+    measured: boolean;
+    scrollTopUnits: number;
+    viewportHeightUnits: number;
+  } {
+    if (currentMode === "bottom") {
+      return {
+        measured: false,
+        scrollTopUnits: 0,
+        viewportHeightUnits: Number.POSITIVE_INFINITY,
+      };
+    }
+    const clientHeight = scrollport.clientHeight;
+    const svgWidth =
+      typeof timedSvg.getBoundingClientRect === "function"
+        ? timedSvg.getBoundingClientRect().width
+        : 0;
+    const widthPx = svgWidth > 0 ? svgWidth : scrollport.clientWidth;
+    if (!(clientHeight > 0) || !(widthPx > 0) || !(currentWidth > 0)) {
+      return {
+        measured: false,
+        scrollTopUnits: 0,
+        viewportHeightUnits: Number.POSITIVE_INFINITY,
+      };
+    }
+    const pxPerUnit = widthPx / currentWidth;
+    return {
+      measured: true,
+      scrollTopUnits: scrollport.scrollTop / pxPerUnit,
+      viewportHeightUnits: clientHeight / pxPerUnit,
+    };
+  }
 
   function render(animateAdvance = false): void {
     const isBottom = currentMode === "bottom";
@@ -276,12 +471,7 @@ export function agendaPanel({
           strokeWidth: allDayStroke,
           measureWidth,
         });
-    const topOffset =
-      !isBottom && band.bandHeight > 0 ? roundCoord(band.bandHeight + PANEL_CARD_GAP) : 0;
-    const bottomStartX =
-      isBottom && (band.pills.length > 0 || band.overflowBadge !== null)
-        ? roundCoord(PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS + PANEL_CARD_GAP + cardStroke / 2)
-        : roundCoord(cardStroke / 2);
+    const hasAllDay = band.pills.length > 0 || band.overflowBadge !== null;
 
     const baseEntries = agendaEntries(
       currentEvents,
@@ -297,17 +487,17 @@ export function agendaPanel({
 
     const { cards } = isBottom
       ? planBottomStripCards(entries, {
-          width: currentWidth,
+          width: Number.POSITIVE_INFINITY,
           height: currentHeight,
           fontSize: PANEL_CARD_FONT_SIZE,
           padding: { x: RECT_PADDING_X, y: RECT_PADDING_Y },
           strokeWidth: cardStroke,
-          startX: bottomStartX,
+          startX: roundCoord(cardStroke / 2),
           measureWidth,
         })
       : planAgendaCards(entries, {
           width: currentWidth,
-          height: Math.max(0, currentHeight - topOffset),
+          height: Number.POSITIVE_INFINITY,
           fontSize: PANEL_CARD_FONT_SIZE,
           padding: { x: RECT_PADDING_X, y: RECT_PADDING_Y },
           strokeWidth: cardStroke,
@@ -315,39 +505,54 @@ export function agendaPanel({
           agendaSide: currentAgendaSide,
           measureWidth,
         });
-    const shiftedCards =
-      topOffset > 0
-        ? cards.map((card) => ({ ...card, y: roundCoord(card.y + topOffset) }))
-        : cards;
+
+    const svgWidth = isBottom
+      ? roundCoord(
+          Math.max(
+            hasAllDay
+              ? Math.max(0, currentWidth - PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS - PANEL_CARD_GAP)
+              : currentWidth,
+            cards.length > 0
+              ? Math.max(...cards.map((card) => card.x + card.width)) + cardStroke / 2
+              : 0
+          )
+        )
+      : currentWidth;
+    const svgHeight = isBottom
+      ? currentHeight
+      : roundCoord(
+          Math.max(
+            PANEL_VIEWBOX_HEIGHT,
+            cards.length > 0
+              ? Math.max(...cards.map((card) => card.y + card.height)) + cardStroke / 2
+              : 0
+          )
+        );
 
     // Exclude synthetic gap cards from dial leader anchors & label suppression (#40).
-    const timedCards = shiftedCards.filter((card) => !card.isGap);
+    const timedCards = cards.filter((card) => !card.isGap);
 
-    // Set before the early return, not after it: the ids and anchors are what the column is
-    // naming whether or not this call had to repaint, and the dial reads them on its own schedule.
-    // Bottom mode draws no cross-SVG side leaders, so cardAnchors() stays empty there (#171).
-    namedIds = new Set(timedCards.map((card) => card.id));
-    anchors = isBottom
-      ? new Map()
-      : new Map(
-          timedCards.map((card) => [
-            card.id,
-            {
-              x: card.x,
-              y: card.y,
-              width: card.width,
-              height: card.height,
-              panelWidth: currentWidth,
-            },
-          ])
-        );
+    // Set before the early return, not after it: anchors are what the column is naming whether or
+    // not this call had to repaint, and the dial reads them on its own schedule.
+    anchors = new Map(
+      timedCards.map((card) => [
+        card.id,
+        {
+          x: card.x,
+          y: card.y,
+          width: card.width,
+          height: card.height,
+          panelWidth: currentWidth,
+        },
+      ])
+    );
 
     const key = cardKey(
       band,
-      shiftedCards,
+      cards,
       currentMode,
-      currentWidth,
-      currentHeight,
+      svgWidth,
+      svgHeight,
       currentAgendaMode,
       currentAgendaSide
     );
@@ -358,6 +563,17 @@ export function agendaPanel({
       cancelAnimationFrame(pendingRafId);
       pendingRafId = null;
     }
+
+    stickyAllDayWrap.hidden = !hasAllDay;
+    const allDayViewW = isBottom ? PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS : currentWidth;
+    const allDayViewH = isBottom ? currentHeight : band.bandHeight;
+    allDaySvg.setAttribute("viewBox", `0 0 ${allDayViewW} ${allDayViewH}`);
+    allDaySvg.setAttribute("width", String(allDayViewW));
+    allDaySvg.setAttribute("height", String(allDayViewH));
+
+    timedSvg.setAttribute("viewBox", `0 0 ${svgWidth} ${svgHeight}`);
+    timedSvg.setAttribute("width", String(svgWidth));
+    timedSvg.setAttribute("height", String(svgHeight));
 
     allDayLayer.textContent = "";
     for (const pill of band.pills) {
@@ -422,18 +638,14 @@ export function agendaPanel({
     const animatedNodes: { node: SVGElement; axis: "x" | "y" }[] = [];
 
     layer.textContent = "";
-    if (shiftedCards.length === 0) {
+    if (cards.length === 0) {
       layer.append(
         svg(
           "text",
           {
             "data-testid": "agenda-empty-state",
-            x: isBottom
-              ? roundCoord(bottomStartX + (currentWidth - bottomStartX) / 2)
-              : roundCoord(currentWidth / 2),
-            y: isBottom
-              ? roundCoord(currentHeight / 2)
-              : roundCoord(topOffset + (currentHeight - topOffset) / 2),
+            x: roundCoord(svgWidth / 2),
+            y: roundCoord(svgHeight / 2),
             "text-anchor": "middle",
             "dominant-baseline": "central",
             "font-size": DURATION_MIN_FONT_SIZE,
@@ -444,7 +656,7 @@ export function agendaPanel({
         )
       );
     } else {
-      for (const card of shiftedCards) {
+      for (const card of cards) {
         const isInteractiveCard = interactive && !card.isGap;
         const wrapperAttrs: Record<string, string | number | undefined> = {
           class: isInteractiveCard ? "agenda-card-group event-interactive" : "agenda-card-group",
@@ -553,6 +765,7 @@ export function agendaPanel({
 
     previousCardYs = new Map(timedCards.map((card) => [card.id, card.y]));
     previousCardXs = new Map(timedCards.map((card) => [card.id, card.x]));
+    updateScrollAffordances();
   }
 
   function invalidateAndRender(): void {
@@ -583,14 +796,18 @@ export function agendaPanel({
           : PANEL_MODE_WIDTH[next];
       const nextHeight = next === "bottom" ? PANEL_BOTTOM_HEIGHT_UNITS : PANEL_VIEWBOX_HEIGHT;
       if (next === currentMode && nextWidth === currentWidth && nextHeight === currentHeight) {
+        updateScrollAffordances();
         return;
       }
+      const axisChanged = (next === "bottom") !== (currentMode === "bottom");
       currentMode = next;
       currentWidth = nextWidth;
       currentHeight = nextHeight;
-      element.setAttribute("viewBox", `0 0 ${currentWidth} ${currentHeight}`);
-      element.setAttribute("width", String(currentWidth));
-      element.setAttribute("height", String(currentHeight));
+      if (axisChanged) {
+        scrollport.scrollTop = 0;
+        scrollport.scrollLeft = 0;
+        clearIdleTimer();
+      }
       invalidateAndRender();
     },
     setAgendaSide(next: ResolvedAgendaSide): void {
@@ -619,14 +836,57 @@ export function agendaPanel({
       invalidateAndRender();
     },
     namedIds(): Set<string> {
-      return new Set(namedIds);
+      if (currentMode === "bottom") {
+        return new Set(anchors.keys());
+      }
+      const { measured, scrollTopUnits, viewportHeightUnits } = computeViewportMetrics();
+      const visible = new Set<string>();
+      for (const [id, box] of anchors) {
+        if (measured) {
+          const midY = box.y + box.height / 2;
+          if (midY < scrollTopUnits || midY > scrollTopUnits + viewportHeightUnits) {
+            continue;
+          }
+        }
+        visible.add(id);
+      }
+      return visible;
     },
     cardAnchors(): Map<string, AgendaCardAnchor> {
+      if (currentMode === "bottom") return new Map();
+      const { measured, scrollTopUnits, viewportHeightUnits } = computeViewportMetrics();
       const copy = new Map<string, AgendaCardAnchor>();
       for (const [id, box] of anchors) {
-        copy.set(id, { ...box });
+        if (measured) {
+          const midY = box.y + box.height / 2;
+          if (midY < scrollTopUnits || midY > scrollTopUnits + viewportHeightUnits) {
+            continue;
+          }
+          copy.set(id, { ...box, y: roundCoord(box.y - scrollTopUnits) });
+        } else {
+          copy.set(id, { ...box });
+        }
       }
       return copy;
+    },
+    destroy(): void {
+      if (destroyed) return;
+      destroyed = true;
+      clearIdleTimer();
+      if (pendingRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(pendingRafId);
+        pendingRafId = null;
+      }
+      if (scrollRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(scrollRafId);
+        scrollRafId = null;
+      }
+      scrollport.removeEventListener("scroll", handleScroll);
+      jumpNowBtn.removeEventListener("click", handleJumpNowClick);
+      element.removeEventListener("pointerdown", handleUserActivity);
+      element.removeEventListener("wheel", handleUserActivity);
+      element.removeEventListener("keydown", handleUserActivity);
+      element.removeEventListener("click", handleUserActivity);
     },
   };
 }
