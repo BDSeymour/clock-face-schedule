@@ -218,10 +218,8 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "webapp-url=$url" >> "$GITHUB_OUTPUT"
 
-      # clasp reports what it asked for; this reads back what the project now says. Cheap, and it
-      # is the only step that can tell a successful-looking redeploy of the wrong slot from a
-      # correct one. Apps Script's `deployments.list` is eventually consistent after an update (4 of
-      # 8 recent runs read the prior version ~2 s after `redeploy`), so stale version reads retry
+      # clasp reports what it asked for; this reads back what the project now says. Apps Script's
+      # `deployments.list` is eventually consistent after an update, so stale version reads retry
       # with backoff while missing deployments or API errors fail immediately. See ADR 0010.
       - name: Confirm the slot moved
         shell: bash
@@ -231,9 +229,13 @@ jobs:
           VERSION: ${{ steps.redeploy.outputs.version }}
           WEBAPP_URL: ${{ steps.redeploy.outputs.webapp-url }}
         run: |
-          confirmed=0
+          if [[ ! "$VERSION" =~ ^[0-9]+$ ]]; then
+            echo "Invalid expected version: '$VERSION'" >&2
+            exit 1
+          fi
           delays=(2 4 8 16)
-          for attempt in 1 2 3 4 5; do
+          max_attempts=$((${#delays[@]} + 1))
+          for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
             npx clasp deployments --json > "$RUNNER_TEMP/deployments.json"
             status=0
             node -e '
@@ -253,16 +255,14 @@ jobs:
               console.log(`Confirmed: ${id} is on version ${slot.versionNumber} — "${slot.description}"`);
             ' || status=$?
             if (( status == 0 )); then
-              confirmed=1
               break
-            elif (( status != 3 || attempt == 5 )); then
+            elif (( status != 3 || attempt == max_attempts )); then
               exit "$status"
             fi
             delay="${delays[attempt-1]}"
-            echo "Attempt $attempt/5: waiting ${delay}s for Apps Script deployments list to catch up..."
+            echo "Attempt $attempt/$max_attempts: waiting ${delay}s for Apps Script deployments list to catch up..."
             sleep "$delay"
           done
-          (( confirmed == 1 )) || exit 1
           {
             echo "### Deployed to \`$SLOT\`"
             echo
