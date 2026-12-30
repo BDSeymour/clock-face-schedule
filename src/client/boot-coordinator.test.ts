@@ -2066,4 +2066,79 @@ describe("bootDisplay coordinator (#156)", () => {
       styleSpy.mockRestore();
     }
   });
+
+  it("synchronizes elapsed floating cards with agendaMode on load and toggle (#295)", () => {
+    const timers = createManualTimers();
+    const fixtures = createDomFixtures({ demo: true });
+    mockBox(fixtures.board, () => makeRect(0, 0, 1762.32, 833.76));
+    mockBox(fixtures.dial, () => makeRect(0, 0, 1412.14, 833.76));
+    mockBox(fixtures.panel, () => makeRect(1412.14, 0, 350.18, 833.76));
+
+    const at = new Date(2026, 11, 28, 4, 15, 0, 0);
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      clockPin: { origin: at, frozen: true, displaced: true },
+      panelPermitted: true,
+      callServer: async <T>() => "" as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: "?demo=1&now=04:15&freeze=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+
+    // Default Upcoming mode suppresses elapsed floating card "n" while keeping its arc.
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-n"]')).not.toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="floating-label-n"]')).toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="agenda-leader-n"]')).toBeNull();
+
+    // Switching to Full day shows elapsed floating cards/leaders immediately.
+    const dayRadio = fixtures.bar.querySelector(
+      'input[name="agenda-mode"][value="day"]'
+    ) as HTMLInputElement;
+    dayRadio.checked = true;
+    dayRadio.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(
+      fixtures.dial.querySelector('[data-testid="floating-label-n"]') ??
+        fixtures.dial.querySelector('[data-testid="agenda-leader-n"]')
+    ).not.toBeNull();
+
+    // Switching back to Upcoming suppresses elapsed cards again.
+    const upcomingRadio = fixtures.bar.querySelector(
+      'input[name="agenda-mode"][value="scrolling"]'
+    ) as HTMLInputElement;
+    upcomingRadio.checked = true;
+    upcomingRadio.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(fixtures.dial.querySelector('[data-testid="floating-label-n"]')).toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="agenda-leader-n"]')).toBeNull();
+
+    // Opening directly with ?agendaMode=day shows elapsed cards on load.
+    const dayFixtures = createDomFixtures({ demo: true });
+    mockBox(dayFixtures.board, () => makeRect(0, 0, 1762.32, 833.76));
+    mockBox(dayFixtures.dial, () => makeRect(0, 0, 1412.14, 833.76));
+    mockBox(dayFixtures.panel, () => makeRect(1412.14, 0, 350.18, 833.76));
+    bootWithCleanup(activeHandles, {
+      mounts: dayFixtures,
+      clockPin: { origin: at, frozen: true, displaced: true },
+      panelPermitted: true,
+      callServer: async <T>() => "" as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: "?demo=1&now=04:15&freeze=1&agendaMode=day",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    expect(
+      dayFixtures.dial.querySelector('[data-testid="floating-label-n"]') ??
+        dayFixtures.dial.querySelector('[data-testid="agenda-leader-n"]')
+    ).not.toBeNull();
+  });
 });

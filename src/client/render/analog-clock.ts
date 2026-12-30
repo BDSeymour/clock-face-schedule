@@ -11,6 +11,7 @@ import {
   ARC_BAND_RATIO,
   DIAL_VIEWBOX_SIZE,
   EDGE_MARGIN,
+  PANEL_LABEL_GUTTER_UNITS,
   adrBandClearingCircle,
   angleForTime,
   assignRings,
@@ -33,6 +34,7 @@ import {
   roundCoord,
   sectorTarget,
   sideCardAngles,
+  sideForAngle,
 } from "../../shared/clock";
 import { svg } from "../svg";
 import type { AgendaCardAnchor } from "./agenda-panel";
@@ -235,6 +237,13 @@ export interface AnalogClockParams {
    * Works on the ring as well as the sides when explicitly requested.
    */
   labelLocus?: LabelLocus;
+  /**
+   * Whether elapsed overflowing events emit floating label cards or agenda leaders (#295).
+   * Defaults to `true` for standalone callers/tests; the host wires this to `agendaMode === "day"`
+   * so `Upcoming` mode keeps the dial focused on active and upcoming events while keeping elapsed
+   * arcs, on-arc titles/emojis, and Event Details Card hit targets intact.
+   */
+  showElapsedFloatingLabels?: boolean;
   /** Opt-in interactive hit targets on event arcs and floating labels (#231). */
   interactive?: boolean;
   /** UI-initiated frozen preview mode (#277). */
@@ -297,6 +306,8 @@ export interface AnalogClockHandle {
   setShowSeconds(show: boolean): void;
   /** Toggle duration text on arcs and floating cards in place (#275). */
   setShowDurations(show: boolean): void;
+  /** Toggle elapsed-event floating cards and agenda leaders in place (#295). */
+  setShowElapsedFloatingLabels(show: boolean): void;
   /** Toggle UI-initiated Bright Fuchsia F4 preview mode in place (#277). */
   setPreviewMode(active: boolean, onExitPreview?: () => void): void;
 }
@@ -316,6 +327,7 @@ export function analogClock({
   panelYOffset = 0,
   labelPlacement = "sides",
   labelLocus = labelPlacement === "sides" ? "clear" : null,
+  showElapsedFloatingLabels = true,
   interactive = false,
   previewMode = false,
   onExitPreview,
@@ -338,6 +350,7 @@ export function analogClock({
 
   const labelRadius = outerRadius * (1 + LABEL_RADIUS_RATIO);
   const labelFontSize = roundCoord(outerRadius * LABEL_FONT_SIZE_RATIO);
+  const halfCardStroke = cardStrokeWidth(labelFontSize) / 2;
 
   /**
    * The locus a card's centre sits on this render (#138).
@@ -349,25 +362,32 @@ export function analogClock({
    * second reason as well — a margin below ADR 0009's knee puts the clearing radius past the board's
    * own edge, and `bandClearingLocus` answers `null` rather than drawing a card off-screen.
    */
-  function currentLocus(): number {
-    if (typeof labelLocus === "number") return labelLocus;
+  function sideLoci(clockBox: ClockBox): { left: number; right: number } {
+    if (typeof labelLocus === "number") return { left: labelLocus, right: labelLocus };
     if (labelLocus === "clear" && grantedMargin !== null) {
-      return (
-        bandClearingLocus({
-          bandOuterRadius: outerRadius,
-          halfViewBox: size / 2,
-          margin: grantedMargin,
-          // The tallest a card may become: `MAX_LINES` of title plus the duration line it is
-          // cleared against whether or not it draws one (#183). Taking the tallest is what makes
-          // the answer a bound — a shorter card's corner reaches less far in.
-          cardHeight: maxLabelCardHeight(labelFontSize),
-        }) ?? labelRadius
-      );
+      const floor = clockBox.width * 0.1;
+      const cardHeight = maxLabelCardHeight(labelFontSize);
+      const solveSide = (allowance: number | undefined): number => {
+        const effectiveMargin = Math.max(floor, allowance ?? clockBox.labelAllowance ?? 0) - EDGE_MARGIN;
+        return (
+          bandClearingLocus({
+            bandOuterRadius: outerRadius,
+            halfViewBox: size / 2,
+            margin: effectiveMargin,
+            cardHeight,
+          }) ?? labelRadius
+        );
+      };
+      return {
+        left: solveSide(clockBox.leftLabelAllowance),
+        right: solveSide(clockBox.rightLabelAllowance),
+      };
     }
     if (labelLocus === "wide" && grantedMargin !== null) {
-      return adrBandClearingCircle(outerRadius, size / 2 + grantedMargin);
+      const wide = adrBandClearingCircle(outerRadius, size / 2 + grantedMargin);
+      return { left: wide, right: wide };
     }
-    return labelRadius;
+    return { left: labelRadius, right: labelRadius };
   }
 
   /** Units past the viewBox a card may reach; re-granted on resize, so read at render time. */
@@ -389,11 +409,26 @@ export function analogClock({
   }
 
   /**
-   * Rebuilt per render rather than captured, so `setLabelMargin` has one thing to change and the
-   * geometry is never handed a box that disagrees with the allowance it was measured for.
+   * Clock-facing panel edge X used to reserve the panel-facing floating label gutter (#294).
+   * Unlike `effectivePanelEdgeX()` (which suppresses left-side leaders per #267), the gutter
+   * protects whichever side a visible side agenda panel occupies.
    */
-  function layoutBox(): ClockBox {
-    return {
+  function gutterPanelEdgeX(hasAnchors: boolean): number | null {
+    if (currentPanelEdgeX === null) return null;
+    if (typeof currentPanelEdgeX === "number") {
+      return Number.isFinite(currentPanelEdgeX) ? currentPanelEdgeX : null;
+    }
+    if (!hasAnchors || grantedMargin === null) return null;
+    return currentAgendaSide === "right" ? size + grantedMargin : -grantedMargin;
+  }
+
+  /**
+   * Rebuilt per render rather than captured, so `setLabelMargin` and `setAgendaLayout` keep the
+   * box, its asymmetric panel-facing gutter (#294), and the width/clamp helpers in exact agreement.
+   */
+  function layoutBox(panelEdge: number | null): ClockBox {
+    const baseAllowance = grantedMargin === null ? undefined : grantedMargin + EDGE_MARGIN;
+    const box: ClockBox = {
       top: cy - outerRadius,
       bottom: cy + outerRadius,
       left: cx - outerRadius,
@@ -401,8 +436,27 @@ export function analogClock({
       height: outerRadius * 2,
       width: outerRadius * 2,
       // The margin is stated from the viewBox and the box's own edge is `EDGE_MARGIN` inside it.
-      labelAllowance: grantedMargin === null ? undefined : grantedMargin + EDGE_MARGIN,
+      labelAllowance: baseAllowance,
     };
+
+    if (panelEdge !== null) {
+      const inset = PANEL_LABEL_GUTTER_UNITS + halfCardStroke;
+      if (currentAgendaSide === "right") {
+        // Cap against `size + grantedMargin` so a visible #status row (which shrinks #dial height
+        // and inflates raw `panelEdgeX` outward) cannot widen cards (#138 Q1.4).
+        const cappedEdge =
+          grantedMargin === null ? panelEdge : Math.min(panelEdge, size + grantedMargin);
+        const rightAllowance = cappedEdge - inset - box.right;
+        box.rightLabelAllowance = rightAllowance;
+      } else {
+        const cappedEdge =
+          grantedMargin === null ? panelEdge : Math.max(panelEdge, -grantedMargin);
+        const leftAllowance = box.left - (cappedEdge + inset);
+        box.leftLabelAllowance = leftAllowance;
+      }
+    }
+
+    return box;
   }
 
   const element = svg("svg", {
@@ -420,6 +474,7 @@ export function analogClock({
   const labelsLayer = svg("g", { "data-testid": "floating-labels-layer" });
   let currentShowSeconds = showSeconds;
   let currentShowDurations = showDurations;
+  let currentShowElapsedFloatingLabels = showElapsedFloatingLabels;
   let currentPreviewMode = previewMode;
   let currentOnExitPreview = onExitPreview;
   let face = clockFace({
@@ -484,8 +539,10 @@ export function analogClock({
     const anchors = panelAnchors?.() ?? null;
     renderedAnchorsKey = panelAnchorsKey(anchors);
 
-    const clockBox = layoutBox();
-    const locus = currentLocus();
+    const clockBox = layoutBox(gutterPanelEdgeX(anchors !== null && anchors.size > 0));
+    const loci = sideLoci(clockBox);
+    const locusForAngle = (angle: number): number =>
+      sideForAngle(angle) === "left" ? loci.left : loci.right;
 
     // The origin is the angle origin only — it never moves the window, which rolls continuously
     // with the time (#25) rather than jumping at a period boundary. Both come from the scale
@@ -595,6 +652,7 @@ export function analogClock({
         (fullDurationDegrees > 0 && fullDurationDegrees < EMOJI_MIN_SPAN_DEGREES);
       const isOverflow = (isDeepCluster || layout.fit.didOverflow) && eligibleForOverflow;
 
+      const isElapsed = elapsed.has(event.id);
       arcsLayer.append(
         eventArc({
           event,
@@ -604,7 +662,7 @@ export function analogClock({
           outerRadius: ringOuterRadius,
           layout,
           forceHideTitle: isOverflow || isDeepCluster,
-          isElapsed: elapsed.has(event.id),
+          isElapsed,
           bandThickness: arcThickness,
           nowAngle,
           showDuration: currentShowDurations,
@@ -613,7 +671,7 @@ export function analogClock({
         })
       );
 
-      if (isOverflow) {
+      if (isOverflow && (currentShowElapsedFloatingLabels || !isElapsed)) {
         overflowing.push({
           startAngle: event.startAngle,
           params: {
@@ -621,7 +679,7 @@ export function analogClock({
             text: displayTitle,
             anchorAngle: (event.startAngle + event.endAngle) / 2,
             anchorRadius: ringOuterRadius,
-            labelRadius: locus,
+            labelRadius: locusForAngle((event.startAngle + event.endAngle) / 2),
             color: event.color,
             cx,
             cy,
@@ -698,20 +756,32 @@ export function analogClock({
         const placedParams = indices.map((index) => ({ ...overflowing[index].params }));
 
         if (labelPlacement === "sides" && placedParams.length > 0) {
-          const cardAngles = sideCardAngles(
-            placedParams.map((params, position) => {
-              const targetAngle = sectorTarget(params.anchorAngle, params.anchorRadius, locus);
-              return {
-                anchorAngle: params.anchorAngle,
-                anchorRadius: params.anchorRadius,
-                cardHeight: geometryFor(indices[position], params, targetAngle).rect.height,
-              };
-            }),
-            locus
-          );
-          placedParams.forEach((params, position) => {
-            params.cardAngle = cardAngles[position];
-          });
+          const assignSide = (side: "right" | "left", sideRadius: number) => {
+            const members = placedParams
+              .map((params, position) => ({ params, position }))
+              .filter(({ params }) => sideForAngle(params.anchorAngle) === side);
+            if (members.length === 0) return;
+            const angles = sideCardAngles(
+              members.map(({ params, position }) => {
+                const targetAngle = sectorTarget(
+                  params.anchorAngle,
+                  params.anchorRadius,
+                  sideRadius
+                );
+                return {
+                  anchorAngle: params.anchorAngle,
+                  anchorRadius: params.anchorRadius,
+                  cardHeight: geometryFor(indices[position], params, targetAngle).rect.height,
+                };
+              }),
+              sideRadius
+            );
+            members.forEach(({ position }, idx) => {
+              placedParams[position].cardAngle = angles[idx];
+            });
+          };
+          assignSide("right", loci.right);
+          assignSide("left", loci.left);
         }
 
         const titleOnly: FloatingLabelParams[] = placedParams.map((params) => ({
@@ -881,6 +951,13 @@ export function analogClock({
     setShowDurations(next: boolean): void {
       if (next === currentShowDurations) return;
       currentShowDurations = next;
+      renderEvents();
+      describe();
+    },
+
+    setShowElapsedFloatingLabels(next: boolean): void {
+      if (next === currentShowElapsedFloatingLabels) return;
+      currentShowElapsedFloatingLabels = next;
       renderEvents();
       describe();
     },

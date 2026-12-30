@@ -225,7 +225,7 @@ export function teacherBar({
 
   const agendaGroup = buildSegmentedSwitch({
     groupClass: "agenda-mode-switch",
-    ariaLabel: "Agenda mode",
+    ariaLabel: "Schedule scope",
     datasetKey: "agendaMode",
     inputName: AGENDA_MODE_INPUT_NAME,
     options: AGENDA_MODE_OPTIONS,

@@ -5,6 +5,7 @@ import {
   LABEL_MARGIN_KNEE_UNITS,
   ONE_HOUR_SCALE,
   PANEL_CARD_STROKE,
+  PANEL_LABEL_GUTTER_UNITS,
   TITLE_EDGE_CLEARANCE,
   agendaUpcomingMidpointAngles,
   chooseAgendaSide,
@@ -2662,5 +2663,249 @@ describe("analogClock panelYOffset and refreshLeaders (#268 L1)", () => {
     clock.refreshLeaders();
     expect(clock.element.querySelector('[data-testid="agenda-leader-long-1"]')).toBeNull();
     expect(clock.element.querySelector('[data-testid="floating-label-rect-long-1"]')).not.toBeNull();
+  });
+});
+
+describe("analogClock panel-facing floating label gutter (#294)", () => {
+  const halfStroke = cardStrokeWidth(OUTER_RADIUS * 0.06) / 2;
+  const SWEEP = Array.from({ length: 16 }, (_unused, index) =>
+    input(`g${index}`, 1 + index * 0.5, 1 + index * 0.5 + 20 / 60, { title: LONG_TITLE })
+  );
+
+  it.each([
+    ["1920x1080 wide right", 208.11, "right" as const, 600 + 208.11],
+    ["1920x1080 wide left", 208.11, "left" as const, -208.11],
+    ["1920x1200 narrow right", 173.5, "right" as const, 600 + 173.5],
+    ["1920x1200 narrow left", 173.5, "left" as const, -173.5],
+  ])(
+    "keeps every card including half-stroke clear of panelEdgeX by >= PANEL_LABEL_GUTTER_UNITS on %s",
+    (_label, labelMargin, agendaSide, panelEdgeX) => {
+      const { element } = analogClock({
+        events: SWEEP,
+        time: MORNING,
+        labelMargin,
+        agendaSide,
+        panelEdgeX,
+      });
+      const rects = [...element.querySelectorAll('[data-testid^="floating-label-rect-"]')].map(
+        (rect) => ({
+          x: Number(rect.getAttribute("x")),
+          width: Number(rect.getAttribute("width")),
+          y: Number(rect.getAttribute("y")),
+          height: Number(rect.getAttribute("height")),
+        })
+      );
+      expect(rects.length).toBeGreaterThan(4);
+
+      for (const rect of rects) {
+        if (agendaSide === "right") {
+          expect(panelEdgeX - (rect.x + rect.width + halfStroke)).toBeGreaterThanOrEqual(
+            PANEL_LABEL_GUTTER_UNITS - 1e-6
+          );
+        } else {
+          expect(rect.x - halfStroke - panelEdgeX).toBeGreaterThanOrEqual(
+            PANEL_LABEL_GUTTER_UNITS - 1e-6
+          );
+        }
+        // Band-clearing invariant stays intact on both sides.
+        const dist = Math.hypot(
+          Math.max(rect.x - CX, CX - (rect.x + rect.width), 0),
+          Math.max(rect.y - CY, CY - (rect.y + rect.height), 0)
+        );
+        expect(dist).toBeGreaterThanOrEqual(OUTER_RADIUS - 1e-6);
+      }
+    }
+  );
+
+  it("leaves outer side width unchanged and applies no gutter when panelEdgeX is null", () => {
+    const labelMargin = 208.11;
+    const base = analogClock({
+      events: SWEEP,
+      time: MORNING,
+      labelMargin,
+      agendaSide: "right",
+      panelEdgeX: null,
+    }).element;
+    const withRightPanel = analogClock({
+      events: SWEEP,
+      time: MORNING,
+      labelMargin,
+      agendaSide: "right",
+      panelEdgeX: 600 + labelMargin,
+    }).element;
+
+    const readBySide = (el: SVGSVGElement) => {
+      const rects = [...el.querySelectorAll('[data-testid^="floating-label-rect-"]')].map((r) => ({
+        id: r.getAttribute("data-testid")!,
+        x: Number(r.getAttribute("x")),
+        width: Number(r.getAttribute("width")),
+      }));
+      return {
+        left: rects.filter((r) => r.x + r.width / 2 < CX),
+        right: rects.filter((r) => r.x + r.width / 2 >= CX),
+      };
+    };
+
+    const baseSides = readBySide(base);
+    const panelSides = readBySide(withRightPanel);
+    expect(panelSides.left).toEqual(baseSides.left);
+    expect(Math.max(...panelSides.right.map((r) => r.x + r.width + halfStroke))).toBeLessThanOrEqual(
+      600 + labelMargin - PANEL_LABEL_GUTTER_UNITS + 1e-6
+    );
+    expect(Math.max(...baseSides.right.map((r) => r.x + r.width))).toBeGreaterThan(
+      600 + labelMargin - PANEL_LABEL_GUTTER_UNITS
+    );
+  });
+
+  it("dynamically shifts the gutter when setAgendaLayout flips side or hides the panel", () => {
+    const labelMargin = 208.11;
+    const clock = analogClock({
+      events: SWEEP,
+      time: MORNING,
+      labelMargin,
+      agendaSide: "right",
+      panelEdgeX: 600 + labelMargin,
+    });
+    const maxRight = () =>
+      Math.max(
+        ...[...clock.element.querySelectorAll('[data-testid^="floating-label-rect-"]')].map(
+          (r) => Number(r.getAttribute("x")) + Number(r.getAttribute("width")) + halfStroke
+        )
+      );
+    const minLeft = () =>
+      Math.min(
+        ...[...clock.element.querySelectorAll('[data-testid^="floating-label-rect-"]')].map(
+          (r) => Number(r.getAttribute("x")) - halfStroke
+        )
+      );
+
+    expect(600 + labelMargin - maxRight()).toBeGreaterThanOrEqual(PANEL_LABEL_GUTTER_UNITS - 1e-6);
+
+    clock.setAgendaLayout("left", -labelMargin, 0);
+    expect(minLeft() - -labelMargin).toBeGreaterThanOrEqual(PANEL_LABEL_GUTTER_UNITS - 1e-6);
+
+    clock.setAgendaLayout("left", null, 0);
+    expect(minLeft()).toBeLessThan(-labelMargin + PANEL_LABEL_GUTTER_UNITS);
+  });
+});
+
+describe("analogClock showElapsedFloatingLabels (#295)", () => {
+  it("suppresses elapsed overflowing cards and leaders when false while keeping arcs and hit targets", () => {
+    const events = [
+      input("past-overflow", 1, 1.3, { title: LONG_TITLE }),
+      input("active-overflow", 3.75, 4.25, { title: LONG_TITLE }),
+    ];
+    const clock = analogClock({
+      events,
+      time: MORNING,
+      labelMargin: 208.11,
+      showElapsedFloatingLabels: false,
+      interactive: true,
+    });
+
+    expect(clock.element.querySelector('[data-testid="floating-label-past-overflow"]')).toBeNull();
+    expect(
+      clock.element.querySelector('[data-testid="floating-label-active-overflow"]')
+    ).not.toBeNull();
+
+    const pastArc = clock.element.querySelector('[data-testid="event-arc-past-overflow"]');
+    expect(pastArc).not.toBeNull();
+    expect(pastArc?.closest('[data-event-id="past-overflow"][role="button"]')).not.toBeNull();
+
+    clock.setShowElapsedFloatingLabels(true);
+    expect(
+      clock.element.querySelector('[data-testid="floating-label-past-overflow"]')
+    ).not.toBeNull();
+
+    clock.setShowElapsedFloatingLabels(false);
+    expect(clock.element.querySelector('[data-testid="floating-label-past-overflow"]')).toBeNull();
+  });
+
+  it("drops an active event's floating card on tick when it becomes elapsed in Upcoming mode", () => {
+    const events = [
+      input("ending-soon", 2.5, 3.01, {
+        title: LONG_TITLE,
+        endDate: new Date(2026, 7, 15, 3, 0, 36).toISOString(),
+      }),
+    ];
+    const clock = analogClock({
+      events,
+      time: new Date(2026, 7, 15, 3, 0, 0),
+      labelMargin: 208.11,
+      showElapsedFloatingLabels: false,
+    });
+
+    expect(
+      clock.element.querySelector('[data-testid="floating-label-ending-soon"]')
+    ).not.toBeNull();
+
+    // Advance past 03:00:36 so the event finishes mid-minute; elapsedChanged rebuilds immediately.
+    clock.setTime(new Date(2026, 7, 15, 3, 0, 37));
+    expect(clock.element.querySelector('[data-testid="floating-label-ending-soon"]')).toBeNull();
+    expect(clock.element.querySelector('[data-testid="event-arc-ending-soon"]')).not.toBeNull();
+  });
+
+  it("unblocks an active event's agenda leader when blocking elapsed cards are suppressed in Upcoming mode", () => {
+    const at = new Date(2026, 7, 15, 3, 0, 0, 0);
+    // Elapsed event sits directly between the active event's ray and its panel anchor.
+    const events = [
+      input("blocking-elapsed", 2.0, 2.5, { title: LONG_TITLE }),
+      input("active-target", 3.1, 3.35, { title: LONG_TITLE }),
+    ];
+    const anchors = new Map<string, AgendaCardAnchor>([
+      ["blocking-elapsed", { x: 0.85, y: 120, width: 250, height: 60, panelWidth: 252 }],
+      ["active-target", { x: 0.85, y: 270, width: 250, height: 60, panelWidth: 252 }],
+    ]);
+
+    const clock = analogClock({
+      events,
+      time: at,
+      labelMargin: 208.11,
+      agendaSide: "right",
+      panelEdgeX: 600 + 208.11,
+      panelAnchors: () => anchors,
+      showElapsedFloatingLabels: false,
+    });
+
+    expect(clock.element.querySelector('[data-testid="floating-label-blocking-elapsed"]')).toBeNull();
+    expect(clock.element.querySelector('[data-testid="agenda-leader-blocking-elapsed"]')).toBeNull();
+    expect(clock.element.querySelector('[data-testid="agenda-leader-active-target"]')).not.toBeNull();
+    expect(clock.element.querySelector('[data-testid="floating-label-active-target"]')).toBeNull();
+  });
+
+  it("suppresses elapsed cluster cards at 04:15 in Upcoming mode while keeping Staff Debrief un-orphaned", () => {
+    const at = new Date(2026, 7, 18, 4, 15, 0, 0);
+    const events = sampleEvents(fixtureAnchor({ origin: at, frozen: true, displaced: true }, at));
+    const panel = agendaPanel({ events, time: at, mode: "wide", agendaMode: "scrolling" });
+    panel.setAgendaSide("right");
+    const labelMargin = 208.11;
+
+    const clock = analogClock({
+      events,
+      time: at,
+      labelMargin,
+      agendaSide: "right",
+      panelEdgeX: 600 + labelMargin,
+      panelAnchors: () => panel.cardAnchors(),
+      showElapsedFloatingLabels: false,
+    });
+
+    // Elapsed cluster cards are suppressed in Upcoming mode.
+    expect(clock.element.querySelector('[data-testid="floating-label-n"]')).toBeNull();
+    expect(clock.element.querySelector('[data-testid="agenda-leader-n"]')).toBeNull();
+    // Staff Debrief ("w") sits at 4:15 while the post-#268 top-anchored panel places it at the top,
+    // so its ray fails clearsTangentWindow and it remains cleanly shown as a floating card (not orphaned).
+    expect(
+      clock.element.querySelector('[data-testid="floating-label-w"]') ??
+        clock.element.querySelector('[data-testid="agenda-leader-w"]')
+    ).not.toBeNull();
+
+    // Full day restores elapsed overflowing cards/leaders.
+    panel.setAgendaMode("day");
+    clock.setShowElapsedFloatingLabels(true);
+    expect(
+      clock.element.querySelector('[data-testid="floating-label-n"]') ??
+        clock.element.querySelector('[data-testid="agenda-leader-n"]')
+    ).not.toBeNull();
   });
 });

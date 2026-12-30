@@ -868,6 +868,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     panelEdgeX: null,
     labelPlacement,
     labelLocus,
+    showElapsedFloatingLabels: currentAgendaMode === "day",
     interactive: true,
   });
   dial.append(clock.element);
@@ -1764,6 +1765,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     panel?.setAgendaMode(next);
     lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
     updateAgendaSide(lastTickAt);
+    clock.setShowElapsedFloatingLabels(next === "day");
     clock.setTime(lastTickAt);
   }
 

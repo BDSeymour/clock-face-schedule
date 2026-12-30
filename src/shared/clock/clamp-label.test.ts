@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   type ClockBox,
+  PANEL_LABEL_GUTTER_UNITS,
   clampLabelPosition,
   faceClearanceLimit,
   labelWidthLimit
@@ -230,5 +231,92 @@ describe('faceClearanceLimit', () => {
     const tall = faceClearanceLimit(upperLeft, CX, CY, FACE_RADIUS, 79.6);
 
     expect(tall).toBeLessThan(short);
+  });
+});
+
+describe('asymmetric panel-facing label allowances (#294)', () => {
+  const LOCUS = 440.7;
+  const OUTER_ALLOWANCE = 216.11;
+  const GUTTER_INSET = PANEL_LABEL_GUTTER_UNITS + 0.7;
+  const PANEL_ALLOWANCE = OUTER_ALLOWANCE - GUTTER_INSET;
+
+  it('exports PANEL_LABEL_GUTTER_UNITS in the 12–16 viewBox unit range', () => {
+    expect(PANEL_LABEL_GUTTER_UNITS).toBeGreaterThanOrEqual(12);
+    expect(PANEL_LABEL_GUTTER_UNITS).toBeLessThanOrEqual(16);
+  });
+
+  it('restricts only the panel-facing side without shrinking the outer side', () => {
+    const rightPanel: ClockBox = {
+      ...DIAL,
+      labelAllowance: OUTER_ALLOWANCE,
+      rightLabelAllowance: PANEL_ALLOWANCE
+    };
+    expect(clampLabelPosition({ x: -9999, y: CY }, rightPanel).x).toBeCloseTo(
+      DIAL.left - OUTER_ALLOWANCE,
+      4
+    );
+    expect(clampLabelPosition({ x: 9999, y: CY }, rightPanel).x).toBeCloseTo(
+      DIAL.right + PANEL_ALLOWANCE,
+      4
+    );
+    expect(labelWidthLimit(CX - 200, rightPanel)).toBeCloseTo(
+      labelWidthLimit(CX - 200, { ...DIAL, labelAllowance: OUTER_ALLOWANCE }),
+      4
+    );
+    expect(labelWidthLimit(CX + 200, rightPanel)).toBeCloseTo(
+      labelWidthLimit(CX + 200, { ...DIAL, labelAllowance: OUTER_ALLOWANCE }) - 2 * GUTTER_INSET,
+      4
+    );
+
+    const leftPanel: ClockBox = {
+      ...DIAL,
+      labelAllowance: OUTER_ALLOWANCE,
+      leftLabelAllowance: PANEL_ALLOWANCE
+    };
+    expect(clampLabelPosition({ x: -9999, y: CY }, leftPanel).x).toBeCloseTo(
+      DIAL.left - PANEL_ALLOWANCE,
+      4
+    );
+    expect(clampLabelPosition({ x: 9999, y: CY }, leftPanel).x).toBeCloseTo(
+      DIAL.right + OUTER_ALLOWANCE,
+      4
+    );
+    expect(labelWidthLimit(CX + 200, leftPanel)).toBeCloseTo(
+      labelWidthLimit(CX + 200, { ...DIAL, labelAllowance: OUTER_ALLOWANCE }),
+      4
+    );
+    expect(labelWidthLimit(CX - 200, leftPanel)).toBeCloseTo(
+      labelWidthLimit(CX - 200, { ...DIAL, labelAllowance: OUTER_ALLOWANCE }) - 2 * GUTTER_INSET,
+      4
+    );
+  });
+
+  it('keeps sizing-to-the-limit a no-op for clampLabelPosition across every angle on both panel sides', () => {
+    for (const box of [
+      { ...DIAL, labelAllowance: OUTER_ALLOWANCE, rightLabelAllowance: PANEL_ALLOWANCE },
+      { ...DIAL, labelAllowance: OUTER_ALLOWANCE, leftLabelAllowance: PANEL_ALLOWANCE }
+    ]) {
+      for (let degrees = 0; degrees < 360; degrees += 15) {
+        const radians = (degrees * Math.PI) / 180;
+        const position = {
+          x: CX + LOCUS * Math.sin(radians),
+          y: CY - LOCUS * Math.cos(radians)
+        };
+        const width = labelWidthLimit(position.x, box);
+        expect(clampLabelPosition(position, box, width / 2).x).toBeCloseTo(position.x, 4);
+      }
+    }
+  });
+
+  it('floors per-side allowances against the inherited 10% allowance', () => {
+    const scarce: ClockBox = {
+      ...DIAL,
+      labelAllowance: 10,
+      leftLabelAllowance: 0,
+      rightLabelAllowance: 5
+    };
+    const inherited = DIAL.width * 0.1;
+    expect(clampLabelPosition({ x: -9999, y: CY }, scarce).x).toBeCloseTo(DIAL.left - inherited, 4);
+    expect(clampLabelPosition({ x: 9999, y: CY }, scarce).x).toBeCloseTo(DIAL.right + inherited, 4);
   });
 });
