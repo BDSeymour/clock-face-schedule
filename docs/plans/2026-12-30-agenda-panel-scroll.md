@@ -1,6 +1,6 @@
 # Full-Height Touch-Scrollable Agenda Panel (#268)
 
-**Status:** in progress — implementing #268
+**Status:** done — shipped in #297
 **Issue:** #268
 **Docs:** docs/DESIGN.md (ADR 0009), docs/plans/artifacts/decision-5-agenda-scroll.html
 

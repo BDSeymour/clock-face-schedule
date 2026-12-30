@@ -639,6 +639,7 @@ export function trackBoardLayout({
           }
         }
       } else {
+        panelHost.style.removeProperty("--panel-units");
         panelHost.style.removeProperty("--panel-width-px");
       }
     }
@@ -880,6 +881,15 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     dial.parentElement?.insertBefore(timerHost, dial.nextSibling);
   }
 
+  function syncClockAgendaLayout(side: ResolvedAgendaSide): void {
+    const isBottom = board instanceof HTMLElement && board.dataset["panelMode"] === "bottom";
+    clock.setAgendaLayout(
+      side,
+      isBottom ? null : measurePanelEdgeX(dial, panelHost, side),
+      isBottom ? 0 : measurePanelYOffset(dial, panelHost)
+    );
+  }
+
   panel = panelHost
     ? agendaPanel({
         events: [],
@@ -892,15 +902,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         interactive: true,
         onScroll: () => {
           if (disposed) return;
-          const isBottom = board instanceof HTMLElement && board.dataset["panelMode"] === "bottom";
-          if (!isBottom) {
-            clock.setAgendaLayout(
-              currentAgendaSide,
-              measurePanelEdgeX(dial, panelHost, currentAgendaSide),
-              measurePanelYOffset(dial, panelHost)
-            );
-            clock.refreshLeaders();
-          }
+          if (board instanceof HTMLElement && board.dataset["panelMode"] === "bottom") return;
+          syncClockAgendaLayout(currentAgendaSide);
+          clock.refreshLeaders();
         },
       })
     : null;
@@ -929,12 +933,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     if (board instanceof HTMLElement && board.dataset["agendaSide"] !== nextSide) {
       board.dataset["agendaSide"] = nextSide;
     }
-    const isBottom = board instanceof HTMLElement && board.dataset["panelMode"] === "bottom";
-    clock.setAgendaLayout(
-      nextSide,
-      isBottom ? null : measurePanelEdgeX(dial, panelHost, nextSide),
-      isBottom ? 0 : measurePanelYOffset(dial, panelHost)
-    );
+    syncClockAgendaLayout(nextSide);
   }
 
   function applyEvents(events: ClockEventInput[], at: Date): void {
@@ -1583,6 +1582,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
 
   function handlePanelPointerCancel(): void {
     panelPointerStart = null;
+    suppressNextPanelClick = false;
   }
 
   function handlePanelClick(event: Event): void {

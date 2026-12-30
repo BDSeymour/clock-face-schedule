@@ -2014,12 +2014,13 @@ describe("bootDisplay coordinator (#156)", () => {
       expect(fixtures.panel.style.getPropertyValue("--panel-units")).toBe("252");
       expect(fixtures.panel.style.getPropertyValue("--panel-width-px")).toBe("350.18px");
 
-      // Bottom mode (1024x768 -> 7.3vmin = 56.06px) removes --panel-width-px, and returning restores wide symmetrically.
+      // Bottom mode (1024x768 -> 7.3vmin = 56.06px) clears --panel-units and --panel-width-px, and returning restores wide symmetrically.
       framePx = 56.06;
       boardW = 911.87;
       boardH = 705.02;
       triggerResize();
       expect(fixtures.board.dataset["panelMode"]).toBe("bottom");
+      expect(fixtures.panel.style.getPropertyValue("--panel-units")).toBe("");
       expect(fixtures.panel.style.getPropertyValue("--panel-width-px")).toBe("");
 
       framePx = 78.84;
@@ -2046,6 +2047,15 @@ describe("bootDisplay coordinator (#156)", () => {
       fixtures.panel.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10 }));
       sp.scrollTop = 10;
       card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(document.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+
+      // Cancelled drag clears suppression so a subsequent clean tap still opens Event Details.
+      fixtures.panel.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10 }));
+      fixtures.panel.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 25 }));
+      fixtures.panel.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+      card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(document.querySelector('[data-testid="event-details-dialog"]')).not.toBeNull();
+      (document.querySelector('[data-testid="event-details-close"]') as HTMLButtonElement).click();
       expect(document.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
 
       // Clean tap opens Event Details modal.
