@@ -255,3 +255,105 @@ describe('packLines with emoji in the text', () => {
     expect(reached).toBeGreaterThan(0);
   });
 });
+
+describe('CJK width estimation, wrapping, punctuation, and accented capitals (#281)', () => {
+  it('orders proportional buckets narrow < normal < uppercase < wide < cjk < emoji', () => {
+    expect(PROPORTIONAL_WIDTH_EM.wide).toBeLessThan(PROPORTIONAL_WIDTH_EM.cjk);
+    expect(PROPORTIONAL_WIDTH_EM.cjk).toBe(1.0);
+    expect(PROPORTIONAL_WIDTH_EM.cjk).toBeLessThan(PROPORTIONAL_WIDTH_EM.emoji);
+
+    expect(proportionalTextWidth('语文阅读与写作', 100)).toBeCloseTo(700, 6);
+    expect(proportionalTextWidth('（》，。）', 100)).toBeCloseTo(500, 6);
+    expect(proportionalTextWidth('Ａ１', 100)).toBeCloseTo(200, 6);
+  });
+
+  it('routes Spanish accented capitals to uppercase width without misclassifying CJK', () => {
+    for (const ch of ['Á', 'É', 'Í', 'Ó', 'Ú', 'Ü', 'Ñ', 'Ế']) {
+      expect(proportionalTextWidth(ch, 100)).toBeCloseTo(PROPORTIONAL_WIDTH_EM.uppercase * 100, 6);
+    }
+    expect(proportionalTextWidth('语文', 100)).toBeCloseTo(200, 6);
+    expect(proportionalTextWidth('ÁÉÍÓÚÜÑ', 20)).toBeCloseTo(7 * 0.68 * 20, 6);
+  });
+
+  it('wraps unspaced Mandarin titles cleanly to two lines without spurious ASCII spaces', () => {
+    // Width mode: 4 CJK glyphs fit per line (4 × 20 = 80u).
+    expect(packLines('语文阅读与写作', 80, 2, { fontSize: 20 })).toEqual({
+      lines: ['语文阅读', '与写作'],
+      didOverflow: false
+    });
+
+    // Overflow past line 2 emits ellipsis.
+    const overflow = packLines('语文阅读与写作课外活动', 80, 2, { fontSize: 20 });
+    expect(overflow.didOverflow).toBe(true);
+    expect(overflow.lines).toHaveLength(2);
+    expect(overflow.lines[0]).toBe('语文阅读');
+    expect(overflow.lines[1].endsWith('...')).toBe(true);
+
+    // Char mode (curved arcs): budget 7 holds 4 CJK glyphs (4 × 5/3 = 6.6667 <= 7).
+    expect(packLines('语文阅读与写作', 7, 2)).toEqual({
+      lines: ['语文阅读', '与写作'],
+      didOverflow: false
+    });
+  });
+
+  it('avoids orphan opening punctuation at line end and closing punctuation at line start', () => {
+    // Line 1 budget 100u = 5 CJK glyphs; 《 glues to 红 so line 1 stops at 语文阅读 rather than 语文阅读《.
+    const opening = packLines('语文阅读《红楼梦》', 100, 2, { fontSize: 20 });
+    expect(opening.lines[0]).toBe('语文阅读');
+    expect(opening.lines[1]).toBe('《红楼梦》');
+    expect(opening.didOverflow).toBe(false);
+
+    // Closing comma clings to preceding ideograph rather than leading line 2.
+    const closing = packLines('语文阅读，写作练习', 80, 3, { fontSize: 20 });
+    expect(closing.lines[0]).toBe('语文阅');
+    expect(closing.lines[1].startsWith('，')).toBe(false);
+    expect(closing.lines[1]).toBe('读，写作');
+    expect(closing.lines[2]).toBe('练习');
+
+    // Smart quotes and corner brackets obey the same rules: `：` clings to `文`, `“` glues to `阅`.
+    const quotes = packLines('语文：“阅读”', 60, 3, { fontSize: 20 });
+    expect(quotes.lines[0]).not.toMatch(/“$/);
+    expect(quotes.lines[1]).not.toMatch(/^[：”]/);
+  });
+
+  it('breaks at CJK/Latin transitions while keeping Latin words intact', () => {
+    // 语文 (40u), ABCD (54.4u), 阅读 (40u) -> breaks cleanly at both CJK/Latin transitions.
+    expect(packLines('语文ABCD阅读', 60, 3, { fontSize: 20 })).toEqual({
+      lines: ['语文', 'ABCD', '阅读'],
+      didOverflow: false
+    });
+    expect(packLines('语文ab阅读', 65, 2, { fontSize: 20 })).toEqual({
+      lines: ['语文ab', '阅读'],
+      didOverflow: false
+    });
+
+    // Pure Latin single word still refuses to split.
+    expect(packLines('supercalifragilistic', 80, 2, { fontSize: 20 })).toEqual({
+      lines: ['superc...'],
+      didOverflow: true
+    });
+  });
+
+  it('handles mixed Emoji + Mandarin titles with MAX_UNBROKEN_EMOJI preserved', () => {
+    const BEAR = '\u{1F9F8}';
+    const BALL = '\u{1FA80}';
+    const BALLOON = '\u{1F388}';
+    const CAKE = '\u{1F382}';
+    const PLATE = '\u{1F37D}\uFE0F';
+
+    expect(packLines(`${PLATE} 语文阅读与写作`, 100, 2, { fontSize: 20 })).toEqual({
+      lines: [`${PLATE} 语文阅`, '读与写作'],
+      didOverflow: false
+    });
+
+    // Unspaced run of 2 emoji stays glued before Mandarin; run of 4 breaks freely.
+    expect(packLines(`${BEAR}${BALL}语文`, 60, 2, { fontSize: 20 })).toEqual({
+      lines: [`${BEAR}${BALL}`, '语文'],
+      didOverflow: false
+    });
+    expect(packLines(`${BEAR}${BALL}${BALLOON}${CAKE}语文`, 90, 2, { fontSize: 20 })).toEqual({
+      lines: [`${BEAR}${BALL}${BALLOON}`, `${CAKE}语文`],
+      didOverflow: false
+    });
+  });
+});
