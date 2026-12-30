@@ -218,9 +218,9 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "webapp-url=$url" >> "$GITHUB_OUTPUT"
 
-      # clasp reports what it asked for; this reads back what the project now says. Cheap, and it
-      # is the only step that can tell a successful-looking redeploy of the wrong slot from a
-      # correct one.
+      # clasp reports what it asked for; this reads back what the project now says. Apps Script's
+      # `deployments.list` is eventually consistent after an update, so stale version reads retry
+      # with backoff while missing deployments or API errors fail immediately. See ADR 0010.
       - name: Confirm the slot moved
         shell: bash
         env:
@@ -229,21 +229,40 @@ jobs:
           VERSION: ${{ steps.redeploy.outputs.version }}
           WEBAPP_URL: ${{ steps.redeploy.outputs.webapp-url }}
         run: |
-          npx clasp deployments --json > "$RUNNER_TEMP/deployments.json"
-          node -e '
-            const fs = require("fs");
-            const id = process.env.DEPLOYMENT_ID;
-            const want = process.env.VERSION;
-            const all = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/deployments.json", "utf8"));
-            const slot = all.find((d) => d.deploymentId === id);
-            if (!slot) {
-              throw new Error(`Deployment ${id} is not one of this project deployments`);
-            }
-            if (String(slot.versionNumber) !== want) {
-              throw new Error(`Slot is on version ${slot.versionNumber}, expected ${want}`);
-            }
-            console.log(`Confirmed: ${id} is on version ${slot.versionNumber} — "${slot.description}"`);
-          '
+          if [[ ! "$VERSION" =~ ^[0-9]+$ ]]; then
+            echo "Invalid expected version: '$VERSION'" >&2
+            exit 1
+          fi
+          delays=(2 4 8 16)
+          max_attempts=$((${#delays[@]} + 1))
+          for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
+            npx clasp deployments --json > "$RUNNER_TEMP/deployments.json"
+            status=0
+            node -e '
+              const fs = require("fs");
+              const id = process.env.DEPLOYMENT_ID;
+              const want = process.env.VERSION;
+              const all = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/deployments.json", "utf8"));
+              const slot = all.find((d) => d.deploymentId === id);
+              if (!slot) {
+                console.error(`Deployment ${id} is not one of this project deployments`);
+                process.exit(2);
+              }
+              if (String(slot.versionNumber) !== want) {
+                console.error(`Slot is on version ${slot.versionNumber}, expected ${want}`);
+                process.exit(3);
+              }
+              console.log(`Confirmed: ${id} is on version ${slot.versionNumber} — "${slot.description}"`);
+            ' || status=$?
+            if (( status == 0 )); then
+              break
+            elif (( status != 3 || attempt == max_attempts )); then
+              exit "$status"
+            fi
+            delay="${delays[attempt-1]}"
+            echo "Attempt $attempt/$max_attempts: waiting ${delay}s for Apps Script deployments list to catch up..."
+            sleep "$delay"
+          done
           {
             echo "### Deployed to \`$SLOT\`"
             echo

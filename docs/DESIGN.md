@@ -733,6 +733,12 @@ move what production is pinned to. It also keeps `SCRIPT_ID` and the manifest si
   keeps `deploy` at `contents: read` (isolating `CLASPRC_JSON` from `contents: write`), while
   workflow-level `concurrency` serialises both jobs under `deploy-staging` so consecutive merges see
   the tag just created.
+- **Post-redeploy confirmation retries stale version reads with backoff.** Apps Script's
+  `projects.deployments.list` is eventually consistent after `projects.deployments.update`: 4 of 8
+  runs between versions 70 and 76 (including `v11.0.0`) read the *previous* version ~2 s after
+  `clasp redeploy` returned the new one. `Confirm the slot moved` therefore polls up to 5 times
+  with 2/4/8/16 s backoff on a version mismatch (`exit 3`), while failing immediately on a missing
+  deployment (`exit 2`) or API error.
 - **A release deploys its tag, not the event's commit.** The checkout names
   `github.event.release.tag_name`, so what reaches production is what the release points at even
   when a release is cut from an older commit — which makes republishing an older tag a rollback.
