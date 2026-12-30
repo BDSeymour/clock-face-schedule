@@ -231,6 +231,10 @@ export interface AnalogClockParams {
   labelLocus?: LabelLocus;
   /** Opt-in interactive hit targets on event arcs and floating labels (#231). */
   interactive?: boolean;
+  /** UI-initiated frozen preview mode (#277). */
+  previewMode?: boolean;
+  /** Called when the user activates the preview exit button (`⏩`) on the clock face. */
+  onExitPreview?: () => void;
 }
 
 /** #138's fork, as something a render can be asked for. */
@@ -281,6 +285,8 @@ export interface AnalogClockHandle {
   setShowSeconds(show: boolean): void;
   /** Toggle duration text on arcs and floating cards in place (#275). */
   setShowDurations(show: boolean): void;
+  /** Toggle UI-initiated Bright Fuchsia F4 preview mode in place (#277). */
+  setPreviewMode(active: boolean, onExitPreview?: () => void): void;
 }
 
 export function analogClock({
@@ -298,6 +304,8 @@ export function analogClock({
   labelPlacement = "sides",
   labelLocus = labelPlacement === "sides" ? "clear" : null,
   interactive = false,
+  previewMode = false,
+  onExitPreview,
 }: AnalogClockParams): AnalogClockHandle {
   /**
    * Both re-bound by `setScale`, so the parameter is the dial's opening scale rather than its
@@ -395,7 +403,33 @@ export function analogClock({
   const labelsLayer = svg("g", { "data-testid": "floating-labels-layer" });
   let currentShowSeconds = showSeconds;
   let currentShowDurations = showDurations;
-  let face = clockFace({ faceRadius, cx, cy, time, showSeconds: currentShowSeconds, scale: scaleId });
+  let currentPreviewMode = previewMode;
+  let currentOnExitPreview = onExitPreview;
+  let face = clockFace({
+    faceRadius,
+    cx,
+    cy,
+    time,
+    showSeconds: currentShowSeconds,
+    scale: scaleId,
+    previewMode: currentPreviewMode,
+    onExitPreview: currentOnExitPreview,
+  });
+
+  function rebuildFace(): void {
+    const replacement = clockFace({
+      faceRadius,
+      cx,
+      cy,
+      time: currentTime,
+      showSeconds: currentShowSeconds,
+      scale: scaleId,
+      previewMode: currentPreviewMode,
+      onExitPreview: currentOnExitPreview,
+    });
+    element.replaceChild(replacement.element, face.element);
+    face = replacement;
+  }
 
   // Leaders sit behind floating labels and face; face paints last so hands cover any bleed.
   element.append(arcsLayer, leadersLayer, labelsLayer, face.element);
@@ -788,16 +822,7 @@ export function analogClock({
       // `clockFace` resolves its numerals, its two rings and both hand lengths at construction, so
       // the face is rebuilt rather than re-pointed — and built at `currentTime`, not at the `time`
       // this dial opened on, or the hands would jump back to the load frame.
-      const replacement = clockFace({
-        faceRadius,
-        cx,
-        cy,
-        time: currentTime,
-        showSeconds: currentShowSeconds,
-        scale: scaleId,
-      });
-      element.replaceChild(replacement.element, face.element);
-      face = replacement;
+      rebuildFace();
 
       // `replaceChild` keeps the face last, which is the order that matters: the hands paint over
       // any label bleeding toward the centre.
@@ -824,16 +849,7 @@ export function analogClock({
     setShowSeconds(next: boolean): void {
       if (next === currentShowSeconds) return;
       currentShowSeconds = next;
-      const replacement = clockFace({
-        faceRadius,
-        cx,
-        cy,
-        time: currentTime,
-        showSeconds: currentShowSeconds,
-        scale: scaleId,
-      });
-      element.replaceChild(replacement.element, face.element);
-      face = replacement;
+      rebuildFace();
     },
 
     setShowDurations(next: boolean): void {
@@ -841,6 +857,13 @@ export function analogClock({
       currentShowDurations = next;
       renderEvents();
       describe();
+    },
+
+    setPreviewMode(active: boolean, nextOnExitPreview?: () => void): void {
+      if (active === currentPreviewMode && nextOnExitPreview === currentOnExitPreview) return;
+      currentPreviewMode = active;
+      currentOnExitPreview = nextOnExitPreview;
+      rebuildFace();
     },
   };
 }

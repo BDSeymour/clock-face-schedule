@@ -82,6 +82,11 @@ export interface TeacherBarParams {
    * button is rendered so existing callers without drawer wiring keep an unchanged toolbar DOM.
    */
   onMenuClick?(): void;
+  /**
+   * Called when the top-bar schedule preview pill (`data-testid="preview-bar-pill"`) is pressed
+   * to return immediately to live time (#277).
+   */
+  onExitPreview?(): void;
 }
 
 export interface TeacherBarHandle {
@@ -90,6 +95,7 @@ export interface TeacherBarHandle {
   setTimerPopoverOpen(open: boolean): void;
   setMenuOpen(open: boolean): void;
   setScale(scale: DialScaleId): void;
+  setPreviewLabel(label: string | null): void;
 }
 
 interface SegmentedSwitchConfig<T extends string> {
@@ -172,7 +178,8 @@ export function teacherBar({
   onAgendaModeChange,
   timerState = { active: false },
   onTimerClick,
-  onMenuClick
+  onMenuClick,
+  onExitPreview
 }: TeacherBarParams): TeacherBarHandle {
   // `role="toolbar"` now that ADR 0008's bar carries multiple controls rather than a single
   // radiogroup.
@@ -329,6 +336,67 @@ export function teacherBar({
     menuButton.setAttribute("aria-expanded", String(open));
   }
 
+  let previewPill: HTMLButtonElement | null = null;
+  let previewLabelEl: HTMLSpanElement | null = null;
+
+  function ensurePreviewPill(): HTMLButtonElement {
+    if (previewPill) return previewPill;
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "preview-bar-pill";
+    pill.dataset["testid"] = "preview-bar-pill";
+
+    const icon = svg(
+      "svg",
+      {
+        width: 18,
+        height: 14,
+        viewBox: "0 0 18 14",
+        fill: "currentColor",
+        "aria-hidden": "true",
+        class: "preview-bar-pill-icon"
+      },
+      [svg("path", { d: "M1 1 L9 7 L1 13 Z M9 1 L17 7 L9 13 Z" })]
+    );
+
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "preview-bar-pill-label";
+
+    const chip = document.createElement("span");
+    chip.className = "preview-bar-pill-chip";
+    chip.textContent = "Return to live";
+
+    pill.append(icon, labelSpan, chip);
+    pill.addEventListener("click", () => {
+      onExitPreview?.();
+    });
+
+    if (menuButton) {
+      element.insertBefore(pill, menuButton.nextSibling);
+    } else {
+      element.insertBefore(pill, agendaGroup);
+    }
+
+    previewPill = pill;
+    previewLabelEl = labelSpan;
+    return pill;
+  }
+
+  function setPreviewLabel(label: string | null): void {
+    if (label === null) {
+      element.removeAttribute("data-preview-active");
+      if (previewPill) {
+        previewPill.toggleAttribute("hidden", true);
+      }
+      return;
+    }
+    const pill = ensurePreviewPill();
+    if (previewLabelEl) previewLabelEl.textContent = label;
+    pill.setAttribute("aria-label", `${label} — return to live time`);
+    pill.toggleAttribute("hidden", false);
+    element.dataset["previewActive"] = "true";
+  }
+
   function setScale(next: DialScaleId): void {
     scaleGroup.dataset["scale"] = next;
     for (const input of scaleGroup.querySelectorAll("input")) {
@@ -341,6 +409,7 @@ export function teacherBar({
     setTimerState,
     setTimerPopoverOpen,
     setMenuOpen,
-    setScale
+    setScale,
+    setPreviewLabel
   };
 }

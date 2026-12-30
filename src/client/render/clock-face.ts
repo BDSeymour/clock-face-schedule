@@ -211,6 +211,14 @@ export interface ClockFaceParams {
    * ring, and which hand is the quiet one.
    */
   scale?: DialScaleId;
+  /**
+   * UI-initiated frozen preview mode (#277). Tints the clock face with Bright Fuchsia F4 tokens
+   * and mounts the clickable `⏩` return-to-live button above the centre dot when `onExitPreview`
+   * is provided. Kept false for URL `?now=` diagnostic pins so they render the live dark theme.
+   */
+  previewMode?: boolean;
+  /** Called when the teacher activates the `⏩` return-to-live button in preview mode. */
+  onExitPreview?: () => void;
 }
 
 export interface ClockFaceHandle {
@@ -237,9 +245,15 @@ export function clockFace({
   time,
   showSeconds = false,
   scale = "12h",
+  previewMode = false,
+  onExitPreview,
 }: ClockFaceParams): ClockFaceHandle {
   const rotateAbout = (angle: number) => `rotate(${roundCoord(angle)}, ${cx}, ${cy})`;
   const stroke = (ratio: number) => roundCoord(faceRadius * ratio);
+
+  const fgColor = previewMode ? "var(--preview-fg)" : "var(--card-foreground)";
+  const mutedColor = previewMode ? "var(--preview-muted)" : "var(--muted-foreground)";
+  const borderColor = previewMode ? "var(--preview-border)" : "var(--border)";
 
   /**
    * On the 1-hour scale the band runs at 6° per minute, so the outer numerals become the minute
@@ -249,7 +263,10 @@ export function clockFace({
    */
   const isMinuteScale = scale === "1h";
 
-  const element = svg("g", { "data-testid": "clock-face" });
+  const element = svg("g", {
+    "data-testid": "clock-face",
+    ...(previewMode ? { "data-preview-mode": "true" } : {}),
+  });
 
   // The numerals are held back from the append order their markers use so they can mount between
   // the halos and the hands (#112) — see the append site for why.
@@ -262,7 +279,7 @@ export function clockFace({
       cy,
       r: roundCoord(faceRadius),
       fill: "var(--card)",
-      stroke: "var(--border)",
+      stroke: borderColor,
       "stroke-width": stroke(STROKE.face),
     })
   );
@@ -278,7 +295,7 @@ export function clockFace({
         y1: outer.y,
         x2: inner.x,
         y2: inner.y,
-        stroke: "var(--border)",
+        stroke: borderColor,
         "stroke-width": stroke(STROKE.minuteTick),
       })
     );
@@ -308,7 +325,7 @@ export function clockFace({
         y1: outer.y,
         x2: inner.x,
         y2: inner.y,
-        stroke: "var(--card-foreground)",
+        stroke: fgColor,
         "stroke-width": stroke(isQuarter ? STROKE.quarterMarker : STROKE.hourMarker),
         "stroke-linecap": "round",
       })
@@ -327,7 +344,7 @@ export function clockFace({
           "dominant-baseline": "central",
           "font-size": roundCoord(faceRadius * SCALE.numeral),
           "font-weight": isQuarter ? 700 : 500,
-          fill: "var(--card-foreground)",
+          fill: fgColor,
           "font-family": FONT_STACK,
         },
         // 0, 5, 10 … 55 — the twelve position carries 0 rather than 60, so the minute hand reads
@@ -350,9 +367,9 @@ export function clockFace({
             "dominant-baseline": "central",
             "font-size": roundCoord(faceRadius * SCALE.hourNumeralInner),
             "font-weight": isQuarter ? 700 : 500,
-            // The same grey as the hour hand, which is the point: sharing one colour is what says
-            // the hand and these numbers are one scale, and the outer ring and minute hand another.
-            fill: "var(--muted-foreground)",
+            // The same muted tone as the hour hand, which is the point: sharing one colour is what
+            // says the hand and these numbers are one scale, and the outer ring and minute hand another.
+            fill: mutedColor,
             "font-family": FONT_STACK,
           },
           [String(hour)]
@@ -440,7 +457,7 @@ export function clockFace({
       "dominant-baseline": "central",
       "font-size": roundCoord(faceRadius * SCALE.periodIndicator),
       "font-weight": 600,
-      fill: "var(--muted-foreground)",
+      fill: mutedColor,
       "font-family": FONT_STACK,
     },
     [periodText(time)]
@@ -498,8 +515,8 @@ export function clockFace({
    * usefully read the band against.
    */
   const emphasis = {
-    hour: isMinuteScale ? "var(--muted-foreground)" : "var(--card-foreground)",
-    minute: isMinuteScale ? "var(--card-foreground)" : "var(--muted-foreground)",
+    hour: isMinuteScale ? mutedColor : fgColor,
+    minute: isMinuteScale ? fgColor : mutedColor,
   };
 
   const [hourHalo, hourHand] = handWithHalo(
@@ -558,13 +575,93 @@ export function clockFace({
       cx,
       cy,
       r: roundCoord(faceRadius * RADIUS.centreDot),
-      fill: "var(--card-foreground)",
+      fill: fgColor,
     })
   );
 
   // Last of everything on the face, so nothing drawn here can cover it — including whatever the
   // timer eventually draws inside this radius (#48).
   element.append(periodHaloBlur, periodIndicatorHalo, periodIndicator);
+
+  // Clickable fast-forward return-to-live button, mounted last in preview mode at the exact
+  // vertical mirror of AM/PM so hands near 12 o'clock never erase it (#277).
+  if (previewMode && onExitPreview) {
+    const ffY = roundCoord(cy - faceRadius * RADIUS.periodIndicator);
+    const halfH = faceRadius * 0.0315;
+    const triW = faceRadius * 0.044;
+    const xLeft = roundCoord(cx - triW);
+    const xMid = roundCoord(cx);
+    const xRight = roundCoord(cx + triW);
+    const yTop = roundCoord(ffY - halfH);
+    const yBot = roundCoord(ffY + halfH);
+    const ffPathD = `M ${xLeft} ${yTop} L ${xMid} ${ffY} L ${xLeft} ${yBot} Z M ${xMid} ${yTop} L ${xRight} ${ffY} L ${xMid} ${yBot} Z`;
+
+    const exitHoverHalo = svg("rect", {
+      class: "clock-preview-exit-hover",
+      x: roundCoord(cx - faceRadius * 0.09),
+      y: roundCoord(ffY - faceRadius * 0.068),
+      width: roundCoord(faceRadius * 0.18),
+      height: roundCoord(faceRadius * 0.136),
+      rx: roundCoord(faceRadius * 0.04),
+      fill: "var(--preview-fg)",
+      "aria-hidden": "true",
+    });
+
+    const exitIconHalo = svg("path", {
+      "data-testid": "clock-preview-exit-halo",
+      d: ffPathD,
+      fill: "var(--card)",
+      stroke: "var(--card)",
+      "stroke-width": roundCoord(2 * PERIOD_HALO_MULTIPLE * faceRadius * HAND_HALO_RATIO),
+      "stroke-linejoin": "round",
+      filter: `url(#${PERIOD_HALO_BLUR_ID})`,
+      "aria-hidden": "true",
+    });
+
+    const exitIcon = svg("path", {
+      "data-testid": "clock-preview-exit-icon",
+      d: ffPathD,
+      fill: "var(--preview-fg)",
+      "aria-hidden": "true",
+    });
+
+    const exitHitTarget = svg("rect", {
+      "data-testid": "clock-preview-exit-target",
+      x: roundCoord(cx - faceRadius * 0.1),
+      y: roundCoord(ffY - faceRadius * 0.08),
+      width: roundCoord(faceRadius * 0.2),
+      height: roundCoord(faceRadius * 0.16),
+      rx: roundCoord(faceRadius * 0.04),
+      fill: "transparent",
+    });
+
+    const exitButton = svg(
+      "g",
+      {
+        "data-testid": "clock-preview-exit",
+        class: "clock-preview-exit",
+        role: "button",
+        tabindex: "0",
+        "aria-label": "Preview mode — return to live time",
+      },
+      [exitHoverHalo, exitIconHalo, exitIcon, exitHitTarget]
+    );
+
+    const handleExitActivate = (event: Event): void => {
+      event.stopPropagation();
+      onExitPreview();
+    };
+    exitButton.addEventListener("click", handleExitActivate);
+    exitButton.addEventListener("keydown", (event) => {
+      const key = (event as KeyboardEvent).key;
+      if (key !== "Enter" && key !== " ") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onExitPreview();
+    });
+
+    element.append(exitButton);
+  }
 
   return {
     element,

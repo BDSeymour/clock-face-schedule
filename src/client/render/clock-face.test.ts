@@ -840,3 +840,126 @@ describe("clockFace at the 12-hour scale", () => {
     }
   });
 });
+
+describe("clockFace in UI preview mode (#277)", () => {
+  it("keeps unstyled dark-theme tokens and omits the exit button by default", () => {
+    const { element } = build(at(10, 10), true, "1h");
+
+    expect(element.hasAttribute("data-preview-mode")).toBe(false);
+    expect(find(element, "clock-preview-exit")).toBeNull();
+    expect(find(element, "clock-face-bg")?.getAttribute("stroke")).toBe("var(--border)");
+    expect(find(element, "hour-number-12")?.getAttribute("fill")).toBe("var(--card-foreground)");
+    expect(find(element, "hour-number-inner-12")?.getAttribute("fill")).toBe(
+      "var(--muted-foreground)"
+    );
+    expect(find(element, "period-indicator")?.getAttribute("fill")).toBe("var(--muted-foreground)");
+    expect(find(element, "second-hand")?.getAttribute("stroke")).toBe("var(--destructive)");
+  });
+
+  it("applies Bright Fuchsia F4 palette tokens while keeping the second hand untouched", () => {
+    const onExitPreview = () => undefined;
+    const twelve = clockFace({
+      faceRadius: 204.4,
+      cx: CX,
+      cy: CY,
+      time: at(10, 10, 30),
+      showSeconds: true,
+      scale: "12h",
+      previewMode: true,
+      onExitPreview,
+    }).element;
+
+    expect(twelve.getAttribute("data-preview-mode")).toBe("true");
+    expect(find(twelve, "clock-face-bg")?.getAttribute("stroke")).toBe("var(--preview-border)");
+    expect(find(twelve, "clock-face-bg")?.getAttribute("fill")).toBe("var(--card)");
+    expect(
+      [...twelve.querySelectorAll("line:not([data-testid])")].every(
+        (line) => line.getAttribute("stroke") === "var(--preview-border)"
+      )
+    ).toBe(true);
+    expect(find(twelve, "hour-marker-3")?.getAttribute("stroke")).toBe("var(--preview-fg)");
+    expect(find(twelve, "hour-number-12")?.getAttribute("fill")).toBe("var(--preview-fg)");
+    expect(find(twelve, "hour-hand")?.getAttribute("stroke")).toBe("var(--preview-fg)");
+    expect(find(twelve, "minute-hand")?.getAttribute("stroke")).toBe("var(--preview-muted)");
+    expect(find(twelve, "clock-center-dot")?.getAttribute("fill")).toBe("var(--preview-fg)");
+    expect(find(twelve, "period-indicator")?.getAttribute("fill")).toBe("var(--preview-muted)");
+    expect(find(twelve, "second-hand")?.getAttribute("stroke")).toBe("var(--destructive)");
+
+    const oneHour = clockFace({
+      faceRadius: 204.4,
+      cx: CX,
+      cy: CY,
+      time: at(10, 10, 30),
+      showSeconds: true,
+      scale: "1h",
+      previewMode: true,
+      onExitPreview,
+    }).element;
+
+    expect(find(oneHour, "hour-number-inner-12")?.getAttribute("fill")).toBe("var(--preview-muted)");
+    expect(find(oneHour, "hour-hand")?.getAttribute("stroke")).toBe("var(--preview-muted)");
+    expect(find(oneHour, "minute-hand")?.getAttribute("stroke")).toBe("var(--preview-fg)");
+    expect(find(oneHour, "second-hand")?.getAttribute("stroke")).toBe("var(--destructive)");
+  });
+
+  it("mounts the clickable fast-forward exit button last, mirrored to AM/PM, with halo and keyboard activation", () => {
+    let exits = 0;
+    const { element } = clockFace({
+      faceRadius: 204.4,
+      cx: CX,
+      cy: CY,
+      time: at(12, 0, 0),
+      showSeconds: true,
+      scale: "1h",
+      previewMode: true,
+      onExitPreview: () => {
+        exits += 1;
+      },
+    });
+
+    const exitBtn = find(element, "clock-preview-exit")!;
+    expect(exitBtn).not.toBeNull();
+    expect(element.lastElementChild).toBe(exitBtn);
+    expect(exitBtn.getAttribute("role")).toBe("button");
+    expect(exitBtn.getAttribute("tabindex")).toBe("0");
+    expect(exitBtn.getAttribute("aria-label")).toBe("Preview mode — return to live time");
+
+    const halo = find(element, "clock-preview-exit-halo")!;
+    const icon = find(element, "clock-preview-exit-icon")!;
+    const target = find(element, "clock-preview-exit-target")!;
+
+    expect(halo.getAttribute("fill")).toBe("var(--card)");
+    expect(halo.getAttribute("stroke")).toBe("var(--card)");
+    expect(halo.getAttribute("filter")).toBe("url(#period-indicator-halo-blur)");
+    expect(icon.getAttribute("fill")).toBe("var(--preview-fg)");
+
+    // Vertically mirrored to AM/PM around CY = 300.
+    const targetY = Number(target.getAttribute("y"));
+    const targetH = Number(target.getAttribute("height"));
+    const targetW = Number(target.getAttribute("width"));
+    const targetCenterY = targetY + targetH / 2;
+    const periodY = Number(find(element, "period-indicator")?.getAttribute("y"));
+    expect(targetCenterY).toBeCloseTo(2 * CY - periodY, 1);
+    expect(targetW).toBeCloseTo(204.4 * 0.2, 2);
+    expect(targetH).toBeCloseTo(204.4 * 0.16, 2);
+
+    // Click, Enter, and Space all invoke onExitPreview.
+    exitBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(exits).toBe(1);
+
+    const enter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true });
+    exitBtn.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(exits).toBe(2);
+
+    const space = new KeyboardEvent("keydown", { key: " ", cancelable: true, bubbles: true });
+    exitBtn.dispatchEvent(space);
+    expect(space.defaultPrevented).toBe(true);
+    expect(exits).toBe(3);
+
+    const ignored = new KeyboardEvent("keydown", { key: "Tab", cancelable: true, bubbles: true });
+    exitBtn.dispatchEvent(ignored);
+    expect(ignored.defaultPrevented).toBe(false);
+    expect(exits).toBe(3);
+  });
+});

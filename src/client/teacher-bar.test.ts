@@ -339,3 +339,54 @@ describe("the left-side hamburger menu button and setScale (#275)", () => {
     expect(onScaleChange).not.toHaveBeenCalled();
   });
 });
+
+describe("the top-bar preview pill (#277)", () => {
+  beforeEach(() => {
+    document.body.textContent = "";
+  });
+
+  it("omits the preview pill until setPreviewLabel is called with text, places it beside the menu button, and exits on click", () => {
+    const onExitPreview = vi.fn();
+    const bar = teacherBar({
+      scale: "12h",
+      onScaleChange: vi.fn(),
+      onMenuClick: vi.fn(),
+      onExitPreview,
+    });
+    document.body.append(bar.element);
+
+    expect(bar.element.querySelector('[data-testid="preview-bar-pill"]')).toBeNull();
+    expect(bar.element.hasAttribute("data-preview-active")).toBe(false);
+
+    bar.setPreviewLabel("Preview: Thu, Jan 4 · 9:15 AM");
+
+    const menuBtn = bar.element.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement;
+    const pill = bar.element.querySelector('[data-testid="preview-bar-pill"]') as HTMLButtonElement;
+    expect(pill).not.toBeNull();
+    expect(bar.element.firstElementChild).toBe(menuBtn);
+    expect(menuBtn.nextElementSibling).toBe(pill);
+    expect(bar.element.dataset["previewActive"]).toBe("true");
+    expect(pill.hasAttribute("hidden")).toBe(false);
+    expect(pill.querySelector(".preview-bar-pill-label")?.textContent).toBe(
+      "Preview: Thu, Jan 4 · 9:15 AM"
+    );
+    expect(pill.querySelector(".preview-bar-pill-chip")?.textContent).toBe("Return to live");
+    expect(pill.getAttribute("aria-label")).toBe(
+      "Preview: Thu, Jan 4 · 9:15 AM — return to live time"
+    );
+
+    // Re-formatting label (e.g. toggling 12h <-> 24h) updates in place.
+    bar.setPreviewLabel("Preview: Thu, Jan 4 · 09:15");
+    expect(pill.querySelector(".preview-bar-pill-label")?.textContent).toBe(
+      "Preview: Thu, Jan 4 · 09:15"
+    );
+
+    pill.click();
+    expect(onExitPreview).toHaveBeenCalledTimes(1);
+
+    // Clearing hides pill and removes data-preview-active.
+    bar.setPreviewLabel(null);
+    expect(pill.hasAttribute("hidden")).toBe(true);
+    expect(bar.element.hasAttribute("data-preview-active")).toBe(false);
+  });
+});
