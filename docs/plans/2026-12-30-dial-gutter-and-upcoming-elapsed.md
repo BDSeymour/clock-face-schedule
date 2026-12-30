@@ -1,6 +1,6 @@
 # Panel-facing floating label gutter and elapsed-card scoping (#294, #295)
 
-**Status:** in progress — tracked in #294, #295
+**Status:** done — shipped in #300
 **Issue:** #294, #295
 **Docs:** ADR 0008, ADR 0009, #138, #172, #267, #268
 

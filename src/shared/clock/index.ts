@@ -71,6 +71,7 @@ export {
   PANEL_LABEL_GUTTER_UNITS,
   clampLabelPosition,
   faceClearanceLimit,
+  horizontalAllowance,
   labelVerticalBand,
   labelWidthLimit,
   type ClockBox

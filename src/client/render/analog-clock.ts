@@ -27,6 +27,7 @@ import {
   filterEventsForPeriod,
   formatEventDuration,
   hasEventInProgress,
+  horizontalAllowance,
   labelVerticalBand,
   planAgendaLeaders,
   planOptionalLines,
@@ -365,10 +366,9 @@ export function analogClock({
   function sideLoci(clockBox: ClockBox): { left: number; right: number } {
     if (typeof labelLocus === "number") return { left: labelLocus, right: labelLocus };
     if (labelLocus === "clear" && grantedMargin !== null) {
-      const floor = clockBox.width * 0.1;
       const cardHeight = maxLabelCardHeight(labelFontSize);
-      const solveSide = (allowance: number | undefined): number => {
-        const effectiveMargin = Math.max(floor, allowance ?? clockBox.labelAllowance ?? 0) - EDGE_MARGIN;
+      const solveSide = (side: "left" | "right"): number => {
+        const effectiveMargin = Math.max(0, horizontalAllowance(clockBox, side) - EDGE_MARGIN);
         return (
           bandClearingLocus({
             bandOuterRadius: outerRadius,
@@ -379,8 +379,8 @@ export function analogClock({
         );
       };
       return {
-        left: solveSide(clockBox.leftLabelAllowance),
-        right: solveSide(clockBox.rightLabelAllowance),
+        left: solveSide("left"),
+        right: solveSide("right"),
       };
     }
     if (labelLocus === "wide" && grantedMargin !== null) {

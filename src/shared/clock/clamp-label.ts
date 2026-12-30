@@ -70,18 +70,9 @@ function clamp(value: number, lower: number, upper: number): number {
  * page already pays for either way: `--label-frame: 7.3vmin` is 51.29 units on every viewport,
  * against the 50.4 past the viewBox this allowance permits.
  */
-function leftHorizontalAllowance(clockBox: ClockBox): number {
-  return Math.max(
-    clockBox.width * OVERFLOW_RATIO,
-    clockBox.leftLabelAllowance ?? clockBox.labelAllowance ?? 0
-  );
-}
-
-function rightHorizontalAllowance(clockBox: ClockBox): number {
-  return Math.max(
-    clockBox.width * OVERFLOW_RATIO,
-    clockBox.rightLabelAllowance ?? clockBox.labelAllowance ?? 0
-  );
+export function horizontalAllowance(clockBox: ClockBox, side: 'left' | 'right'): number {
+  const override = side === 'left' ? clockBox.leftLabelAllowance : clockBox.rightLabelAllowance;
+  return Math.max(clockBox.width * OVERFLOW_RATIO, override ?? clockBox.labelAllowance ?? 0);
 }
 
 /**
@@ -116,8 +107,8 @@ export function clampLabelPosition(
     clockBox.bottom + verticalAllowance
   );
 
-  const leftLimit = clockBox.left - leftHorizontalAllowance(clockBox) + halfWidth;
-  const rightLimit = clockBox.right + rightHorizontalAllowance(clockBox) - halfWidth;
+  const leftLimit = clockBox.left - horizontalAllowance(clockBox, 'left') + halfWidth;
+  const rightLimit = clockBox.right + horizontalAllowance(clockBox, 'right') - halfWidth;
 
   // A card wider than the whole allowance band cannot satisfy both edges. Centring it spills
   // evenly on both sides, which reads far better than pinning it hard against one.
@@ -144,8 +135,8 @@ export function clampLabelPosition(
  */
 export function labelWidthLimit(x: number, clockBox: ClockBox): number {
   const room = Math.min(
-    x - (clockBox.left - leftHorizontalAllowance(clockBox)),
-    clockBox.right + rightHorizontalAllowance(clockBox) - x
+    x - (clockBox.left - horizontalAllowance(clockBox, 'left')),
+    clockBox.right + horizontalAllowance(clockBox, 'right') - x
   );
   return Math.max(0, room * 2);
 }
