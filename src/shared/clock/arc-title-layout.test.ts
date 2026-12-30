@@ -619,5 +619,62 @@ describe('fitDurationLine', () => {
         fitInlineDuration({ ...loneArc, lineText: 'Lesson', durationMinutes: 0, arcSpan: 60 })
       ).toBeUndefined();
     });
+
+    it('budgets CJK titles at fullwidth ems in fitDurationLine and fitInlineDuration (#281)', () => {
+      // 7 CJK glyphs at 21.2576u need 148.8u (11.67 budget units); 30° inner radius = ~125.9u
+      // (9.87 budget units) — must suppress duration rather than overrunning as 7 ASCII units would.
+      expect(
+        fitDurationLine({
+          ...loneArc,
+          titleLine: '语文阅读与写作',
+          durationMinutes: 60,
+          arcSpan: 30
+        })
+      ).toBeUndefined();
+
+      expect(
+        fitDurationLine({
+          ...loneArc,
+          titleLine: '语文阅读',
+          durationMinutes: 60,
+          arcSpan: 30
+        })
+      ).toBe('1 hr');
+
+      // fitInlineDuration uses proportionalTextWidth: 4 CJK glyphs + " · 1 hr" overflows 30°
+      // inner circumference (~126u) even though 4 ASCII chars would fit.
+      expect(
+        fitInlineDuration({
+          ...loneArc,
+          lineText: '阅读写作',
+          durationMinutes: 60,
+          arcSpan: 30
+        })
+      ).toBeUndefined();
+      expect(
+        fitInlineDuration({
+          ...loneArc,
+          lineText: 'aaaa',
+          durationMinutes: 60,
+          arcSpan: 30
+        })
+      ).toBe('1 hr');
+    });
+
+    it('re-packs wrapped 2-line titles at the tighter inner displaced radius to prevent overrun (#281)', () => {
+      // Fixture arc `g` (37.5° lone ring): centre radius 254.04u yields budget 13 (fitting
+      // "🎂 音乐美术《春" at 13.0 units), but line 1 renders at 240.22u (arcLen 157.23u, budget 12),
+      // where actual SVG text length was 162.61u (+5.38u overrun). Packing at inner radius fixes both.
+      const layout = computeArcTitleLayout({
+        title: '🎂 音乐美术《春天》',
+        arcSpan: 37.5,
+        innerRadius: loneArc.innerRadius,
+        outerRadius: loneArc.outerRadius,
+        edgeStrokeWidth: loneArc.edgeStrokeWidth
+      });
+
+      expect(layout.fit.didOverflow).toBe(false);
+      expect(layout.fit.lines).toEqual(['🎂 音乐美术', '《春天》']);
+    });
   });
 });

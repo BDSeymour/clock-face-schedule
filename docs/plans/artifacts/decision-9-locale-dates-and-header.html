@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Decision #9 — Locale-Aware Dates &amp; Shared Above-Dial Header Slot (#283 + #298)</title>
+<style>
+  :root {
+    --page: #0c0e12;
+    --card: #16181d;
+    --card-foreground: #f2f4f8;
+    --muted-foreground: #9aa3b2;
+    --border: #6b7280;
+    --accent: #38bdf8;
+    --good: #4ade80;
+    --warn: #fbbf24;
+    --preview-fg: #f0abfc;
+    --preview-border: #d946ef;
+    --preview-pill-bg: #2f1438;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 24px 28px 46px;
+    background: var(--page);
+    color: var(--card-foreground);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    line-height: 1.5;
+  }
+  h1 { margin: 0 0 6px; font-size: 1.58rem; letter-spacing: -0.01em; }
+  .subtitle { color: var(--muted-foreground); margin: 0 0 20px; font-size: 0.94rem; max-width: 1020px; }
+  h2 { margin: 26px 0 10px; font-size: 1.15rem; color: #fff; border-bottom: 1px solid rgba(107,114,128,0.35); padding-bottom: 6px; }
+  h3 { margin: 0 0 6px; font-size: 0.97rem; color: #fff; }
+  code { background: rgba(255,255,255,0.07); padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
+  .tag {
+    display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem;
+    font-weight: 700; vertical-align: middle; margin-left: 6px;
+  }
+  .tag.blue { background: rgba(56,189,248,0.16); color: var(--accent); border: 1px solid rgba(56,189,248,0.45); }
+  .tag.green { background: rgba(74,222,128,0.15); color: var(--good); border: 1px solid rgba(74,222,128,0.45); }
+  .tag.f4 { background: var(--preview-pill-bg); color: var(--preview-fg); border: 1px solid var(--preview-border); }
+
+  .playground {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.45);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 22px;
+  }
+  .controls-bar {
+    display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center;
+    margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid rgba(107,114,128,0.3);
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 7px; font-size: 0.83rem; color: var(--muted-foreground); }
+  .ctrl-group label { font-weight: 700; color: var(--card-foreground); }
+  .seg {
+    display: inline-flex; background: var(--page); border: 1px solid rgba(107,114,128,0.55);
+    border-radius: 999px; padding: 2px; gap: 2px;
+  }
+  .seg button {
+    border: none; background: transparent; color: var(--muted-foreground);
+    padding: 5px 11px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .seg button.active { background: var(--accent); color: var(--page); }
+  .seg button.f4-active { background: var(--preview-border); color: #fff; }
+
+  /* Scaled 1920x1080 Upper-Board Mockup */
+  .sim-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(290px, 0.85fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 1040px) { .sim-grid { grid-template-columns: 1fr; } }
+
+  .board-top-mock {
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.5);
+    border-radius: 12px;
+    padding: 12px 22px 16px;
+    overflow: hidden;
+  }
+  .mock-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding-bottom: 10px; border-bottom: 1px dashed rgba(107,114,128,0.28);
+  }
+  .mock-btn {
+    height: 36px; padding: 0 13px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--border);
+    color: var(--card-foreground); font-size: 0.82rem; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .mock-btn.icon { width: 36px; padding: 0; justify-content: center; }
+  .mock-btn.lock { border-color: #fbbf24; color: #fbbf24; }
+  .mock-spacer { margin-right: auto; }
+
+  .dial-zone {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 8px;
+  }
+  .upper-frame-band {
+    width: 100%;
+    height: 62px; /* scaled 78.8px upper --label-frame */
+    border-top: 1px dashed rgba(56,189,248,0.3);
+    border-bottom: 1px dashed rgba(56,189,248,0.3);
+    background: repeating-linear-gradient(-45deg, rgba(56,189,248,0.04), rgba(56,189,248,0.04) 6px, transparent 6px, transparent 12px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+  .frame-caption {
+    position: absolute;
+    left: 6px;
+    top: 4px;
+    font-size: 0.7rem;
+    color: rgba(56,189,248,0.75);
+    font-weight: 600;
+  }
+  .live-date-readout {
+    font-size: 1.4rem;
+    font-weight: 600;
+    color: var(--card-foreground);
+    letter-spacing: -0.01em;
+    padding: 4px 16px;
+    border-radius: 999px;
+    background: rgba(12, 14, 18, 0.85);
+  }
+  .f4-header-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 0 7px 0 15px;
+    border-radius: 999px;
+    background: var(--preview-pill-bg);
+    border: 1.5px solid var(--preview-border);
+    color: var(--preview-fg);
+    font-size: 0.96rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .f4-header-pill .chip {
+    background: var(--preview-fg);
+    color: var(--page);
+    border-radius: 999px;
+    padding: 4px 11px;
+    font-size: 0.82rem;
+    font-weight: 700;
+  }
+
+  .dial-crown {
+    width: 100%;
+    height: 170px;
+    position: relative;
+    display: flex;
+    justify-content: center;
+  }
+
+  /* Right column: #277 Picker Live Readout + Notices */
+  .side-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .drawer-card {
+    background: var(--page);
+    border: 1px solid rgba(217,70,239,0.5);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .drawer-input {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+    color-scheme: dark;
+    font-size: 0.9rem;
+  }
+  .live-preview-echo {
+    font-size: 0.84rem;
+    color: var(--preview-fg);
+    background: var(--preview-pill-bg);
+    border: 1px solid rgba(217,70,239,0.4);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-weight: 600;
+  }
+  .notice-box {
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.38);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 0.84rem;
+  }
+  .notice-line {
+    margin-top: 6px;
+    color: var(--muted-foreground);
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    background: var(--card);
+    padding: 7px 9px;
+    border-radius: 6px;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+    gap: 14px;
+    margin-top: 10px;
+  }
+  .opt-card {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.4);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .opt-card.rec {
+    border-color: rgba(74,222,128,0.55);
+    box-shadow: inset 0 0 0 1px rgba(74,222,128,0.16);
+  }
+  .opt-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.86rem; color: #d8dde6; }
+  .opt-card li { margin-bottom: 5px; }
+
+  table {
+    width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.84rem;
+    background: var(--card); border-radius: 10px; overflow: hidden;
+  }
+  th, td {
+    text-align: left; padding: 8px 11px; border-bottom: 1px solid rgba(107,114,128,0.25);
+    font-variant-numeric: tabular-nums;
+  }
+  th { background: rgba(255,255,255,0.03); color: var(--muted-foreground); font-weight: 700; }
+  tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+  <h1>Decision #9 — Locale-Aware Dates &amp; Shared Above-Dial Header Slot <span class="tag blue">#283</span> <span class="tag f4">#298</span></h1>
+  <p class="subtitle">
+    Unifies locale-aware date formatting (<code>en</code> MDY · <code>es</code> DMY · <code>zhHans</code> YMD) with your Decision #7 ruling: moving <code>#277</code>'s F4 Preview pill out of <code>#bar</code> into <code>#dial</code>'s upper vertical <code>--label-frame</code> margin, shared with today's localized date when live.
+  </p>
+
+  <div class="playground">
+    <div class="controls-bar">
+      <div class="ctrl-group">
+        <label>Locale:</label>
+        <div class="seg" data-group="locale">
+          <button data-val="en" class="active">English (en-US · MDY)</button>
+          <button data-val="es">Español (es-US · DMY)</button>
+          <button data-val="zhHans">中文简体 (zh-Hans · YMD)</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Header Slot State:</label>
+        <div class="seg" data-group="slotMode">
+          <button data-val="live" class="active">Live Mode (Today's Date)</button>
+          <button data-val="preview">Preview Mode (#277 F4 Pill)</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Date Verbosity (DT2):</label>
+        <div class="seg" data-group="dateStyle">
+          <button data-val="full" class="active">DT2-A Full Classroom Weekday/Month</button>
+          <button data-val="compact">DT2-B Compact Abbreviated</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>ZH Weekday (DT4):</label>
+        <div class="seg" data-group="zhWeek">
+          <button data-val="xingqi" class="active">DT4-A 星期二 (Classroom)</button>
+          <button data-val="zhou">DT4-B 周二 (Compact)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sim-grid">
+      <!-- Left: Top of 1920x1080 Board showing clean #bar + shared above-dial header slot -->
+      <div class="board-top-mock" id="boardMock">
+        <div class="mock-bar">
+          <span class="mock-btn icon">☰</span>
+          <span class="mock-btn icon lock">🔒</span>
+          <div class="mock-spacer"></div>
+          <span class="mock-btn">Upcoming | Full day</span>
+          <span class="mock-btn">12h | 1h</span>
+          <span class="mock-btn">⏱ Timer</span>
+        </div>
+
+        <div class="dial-zone">
+          <div class="upper-frame-band">
+            <span class="frame-caption">#dial upper --label-frame (78.8 px / 56.7u on 1920×1080 · 0 px dial loss)</span>
+            <div id="liveDateEl" class="live-date-readout"></div>
+            <div id="f4PillEl" class="f4-header-pill" hidden></div>
+          </div>
+
+          <div class="dial-crown">
+            <svg viewBox="0 0 680 175" width="100%" height="175" style="overflow:visible;">
+              <!-- Top arc of dial showing 12:00 clearance and side-sector card (Breakfast Club) -->
+              <circle cx="340" cy="210" r="196" fill="none" stroke="rgba(107,114,128,0.22)" stroke-width="50" />
+              <path d="M 340 14 A 196 196 0 0 1 460 56 L 429 95 A 146 146 0 0 0 340 64 Z" fill="#16a34a" opacity="0.88" />
+              <circle cx="340" cy="210" r="146" fill="#16181d" stroke="#6b7280" stroke-width="2.5" id="crownRim" />
+              <text x="340" y="96" fill="#f2f4f8" font-size="24" font-weight="700" text-anchor="middle" id="crown12">12</text>
+              <text x="415" y="118" fill="#f2f4f8" font-size="21" font-weight="500" text-anchor="middle" id="crown1">1</text>
+              <text x="265" y="118" fill="#f2f4f8" font-size="21" font-weight="500" text-anchor="middle" id="crown11">11</text>
+              <!-- 12:00-ish side-sector floating label sitting clear to the right -->
+              <line x1="378" y1="18" x2="500" y2="28" stroke="#9aa3b2" stroke-width="1.8" />
+              <rect x="500" y="8" width="142" height="40" rx="7" fill="#16181d" stroke="#9aa3b2" stroke-width="2" />
+              <text x="512" y="25" fill="#f2f4f8" font-size="13" font-weight="700">Breakfast Club</text>
+              <text x="512" y="40" fill="#9aa3b2" font-size="11">1 hr 10</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: #277 Drawer Picker Live Readout + #status notice sample -->
+      <div class="side-stack">
+        <div class="drawer-card">
+          <h3 style="margin:0;font-size:0.92rem;">Drawer Picker (#277) — Option DT3-A</h3>
+          <div style="font-size:0.78rem;color:var(--muted-foreground);">Native <code>&lt;input type="datetime-local"&gt;</code> + live target-locale echo below:</div>
+          <input id="pickerInput" type="datetime-local" class="drawer-input" value="2026-09-15T09:15">
+          <div id="pickerEcho" class="live-preview-echo"></div>
+        </div>
+
+        <div class="notice-box">
+          <h3 style="margin:0;font-size:0.92rem;">Locale-Aware Notices &amp; Event Details</h3>
+          <div style="font-size:0.78rem;color:var(--muted-foreground);margin-top:4px;">Eliminates bare OS-locale <code>toLocaleDateString()</code> / <code>toLocaleTimeString()</code>:</div>
+          <div id="noticeSample" class="notice-line"></div>
+          <div id="numericSample" class="notice-line"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>1. Measured Upper-Frame Clearance &amp; Format Matrix (Ground: <code>--page #0c0e12</code>)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Board</th>
+        <th><code>#dial</code> Upper <code>--label-frame</code></th>
+        <th>44 px F4 Preview Pill Clearance to Rim</th>
+        <th>34 px Live Date Clearance to Rim</th>
+        <th>12:00 Floating-Label Guard</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1920×1080</strong> (16:9)</td>
+        <td><code>78.8 px</code> (<code>56.7u</code>)</td>
+        <td><strong><code>46.0 px</code></strong> clear above outer rim</td>
+        <td><strong><code>56.0 px</code></strong> clear above outer rim</td>
+        <td>Reserve top-center band so 12:00 cards never brush pill</td>
+      </tr>
+      <tr>
+        <td><strong>1920×1200</strong> (16:10)</td>
+        <td><code>87.6 px</code> (<code>56.7u</code>)</td>
+        <td><strong><code>56.0 px</code></strong> clear above outer rim</td>
+        <td><strong><code>66.0 px</code></strong> clear above outer rim</td>
+        <td>Same centered slot (0.0 px dial height loss)</td>
+      </tr>
+      <tr>
+        <td><strong>1366×768</strong> (16:9)</td>
+        <td><code>56.1 px</code> (<code>56.7u</code>)</td>
+        <td><strong><code>20.0 px</code></strong> clear above outer rim</td>
+        <td><strong><code>30.0 px</code></strong> clear above outer rim</td>
+        <td>Fits cleanly even on compact 768p laptops</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>2. Four Open Decisions to Lock for #283 + #298</h2>
+  <div class="grid-2">
+    <div class="opt-card rec">
+      <h3>DT1. Shared Above-Dial Header Slot &amp; <code>showDate</code> Default <span class="tag green">Rec: DT1-A</span></h3>
+      <ul>
+        <li><strong>DT1-A (Recommended):</strong> Mount one centered header slot inside <code>#dial</code>'s upper <code>--label-frame</code> margin (0.0 px dial loss; clears <code>#bar</code> for <code>☰</code> + <code>🔒</code>). Shows the F4 Preview pill when Preview mode is active, and today's localized date when live &amp; <code>showDate</code> is enabled (persisted in <code>PREFERENCES.showDate</code>, default <strong><code>true</code></strong>, toggleable in <code>#275</code> drawer).</li>
+        <li><strong>DT1-B:</strong> Same shared above-dial slot, but <code>showDate</code> defaults to <strong><code>false</code></strong> (opt-in from drawer).</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>DT2. Live Date Verbosity Above the Dial <span class="tag green">Rec: DT2-A</span></h3>
+      <ul>
+        <li><strong>DT2-A (Recommended — Full Classroom Weekday &amp; Month):</strong> Uses the generous horizontal width above the dial for natural classroom reading — <code>Tuesday, September 15</code> · <code>martes, 15 de septiembre</code> · <code>9月15日 星期二</code> (contrast <code>--card-foreground #f2f4f8</code> on <code>--page #0c0e12</code> = <strong>17.54:1 AAA</strong>). Preview pill uses compact form (<code>Tue, Sep 15</code> / <code>mar, 15 de sept</code> / <code>9月15日 星期二</code>) alongside the time &amp; <code>Return to live</code> chip.</li>
+        <li><strong>DT2-B (Compact everywhere):</strong> Abbreviated <code>Tue, Sep 15</code> / <code>mar, 15 de sept</code> in both live date and preview pill.</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>DT3. <code>#277</code> Picker Locale UX <span class="tag green">Rec: DT3-A</span></h3>
+      <ul>
+        <li><strong>DT3-A (Recommended):</strong> Keep native <code>&lt;input type="datetime-local"&gt;</code> and show a live target-locale formatted echo right below it in the drawer card so teachers immediately verify MDY / DMY / YMD + weekday before pressing <code>Preview time</code>.</li>
+        <li><strong>DT3-B:</strong> Replace native <code>datetime-local</code> with custom locale-ordered MDY / DMY / YMD inputs.</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>DT4. Mandarin Spacing &amp; Weekday Style (<code>zh-Hans</code>) <span class="tag green">Rec: DT4-A</span></h3>
+      <ul>
+        <li><strong>DT4-A (Recommended):</strong> Space before weekday + elementary classroom form <strong><code>星期</code></strong> — <code>9月15日 星期二</code> (full: <code>2026年9月15日 星期二</code>), matching Decision #8's natural classroom Mandarin ruling (<code>45分钟</code> / <code>1小时30分</code>).</li>
+        <li><strong>DT4-B:</strong> Compact <code>周</code> form — <code>9月15日 周二</code> everywhere.</li>
+      </ul>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const state = {
+    locale: "en",
+    slotMode: "live",
+    dateStyle: "full",
+    zhWeek: "xingqi",
+  };
+
+  const boardMock = document.getElementById("boardMock");
+  const liveDateEl = document.getElementById("liveDateEl");
+  const f4PillEl = document.getElementById("f4PillEl");
+  const pickerInput = document.getElementById("pickerInput");
+  const pickerEcho = document.getElementById("pickerEcho");
+  const noticeSample = document.getElementById("noticeSample");
+  const numericSample = document.getElementById("numericSample");
+  const crownRim = document.getElementById("crownRim");
+  const crown12 = document.getElementById("crown12");
+  const crown1 = document.getElementById("crown1");
+  const crown11 = document.getElementById("crown11");
+
+  const ZH_DAYS_XQ = ["星期日","星期一","星期二","星期三","星期四","星期五","星期六"];
+  const ZH_DAYS_Z = ["周日","周一","周二","周三","周四","周五","周六"];
+
+  function parseInputDate() {
+    const v = pickerInput.value || "2026-09-15T09:15";
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? new Date(2026, 8, 15, 9, 15) : d;
+  }
+
+  function formatDate(d, loc, style) {
+    if (loc === "en") {
+      return new Intl.DateTimeFormat("en-US", {
+        weekday: style === "full" ? "long" : "short",
+        month: style === "full" ? "long" : "short",
+        day: "numeric",
+      }).format(d);
+    }
+    if (loc === "es") {
+      return new Intl.DateTimeFormat("es-US", {
+        weekday: style === "full" ? "long" : "short",
+        month: style === "full" ? "long" : "short",
+        day: "numeric",
+      }).format(d);
+    }
+    const wd = (state.zhWeek === "xingqi" ? ZH_DAYS_XQ : ZH_DAYS_Z)[d.getDay()];
+    return `${d.getMonth() + 1}月${d.getDate()}日 ${wd}`;
+  }
+
+  function formatNumeric(d, loc) {
+    if (loc === "en") return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+    if (loc === "es") return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+    return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  function formatTime(d, loc) {
+    const h = d.getHours(), m = String(d.getMinutes()).padStart(2, "0");
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    if (loc === "en") return `${h12}:${m} ${h < 12 ? "AM" : "PM"}`;
+    if (loc === "es") return `${h12}:${m} ${h < 12 ? "a. m." : "p. m."}`;
+    return `${h < 12 ? "上午" : "下午"}${h12}:${m}`;
+  }
+
+  function render() {
+    const d = parseInputDate();
+    const loc = state.locale;
+    boardMock.setAttribute("lang", loc === "zhHans" ? "zh-Hans" : loc === "es" ? "es-US" : "en-US");
+
+    const liveText = formatDate(d, loc, state.dateStyle);
+    const pillDate = formatDate(d, loc, "compact");
+    const pillTime = formatTime(d, loc);
+    const isPrev = state.slotMode === "preview";
+
+    liveDateEl.hidden = isPrev;
+    liveDateEl.textContent = liveText;
+
+    f4PillEl.hidden = !isPrev;
+    const prevLabel = loc === "es" ? "Vista previa" : loc === "zhHans" ? "预览" : "Preview";
+    const retLabel = loc === "es" ? "Volver en vivo" : loc === "zhHans" ? "返回实时" : "Return to live";
+    f4PillEl.innerHTML = `⏩ ${prevLabel}: ${pillDate} · ${pillTime} <span class="chip">${retLabel}</span>`;
+
+    // Tint crown rim & numerals F4 fuchsia when Preview is active
+    crownRim.setAttribute("stroke", isPrev ? "#d946ef" : "#6b7280");
+    const fg = isPrev ? "#f0abfc" : "#f2f4f8";
+    crown12.setAttribute("fill", fg);
+    crown1.setAttribute("fill", fg);
+    crown11.setAttribute("fill", fg);
+
+    const yrPrefix = loc === "zhHans" ? `${d.getFullYear()}年` : "";
+    pickerEcho.textContent = `${yrPrefix}${formatDate(d, loc, "full")} · ${pillTime}`;
+
+    noticeSample.textContent = loc === "es"
+      ? `Pin: ${formatNumeric(d, "es")} ${pillTime}`
+      : loc === "zhHans"
+        ? `固定时间: ${formatNumeric(d, "zhHans")} ${pillTime}`
+        : `Clock frozen at ${formatNumeric(d, "en")} ${pillTime}`;
+    numericSample.textContent = `Short numeric (${loc === "en" ? "MDY" : loc === "es" ? "DMY" : "YMD"}): ${formatNumeric(d, loc)}`;
+  }
+
+  document.querySelectorAll(".seg").forEach((seg) => {
+    const group = seg.dataset.group;
+    seg.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        seg.querySelectorAll("button").forEach((b) => b.classList.remove("active", "f4-active"));
+        btn.classList.add(btn.dataset.val === "preview" ? "f4-active" : "active");
+        state[group] = btn.dataset.val;
+        render();
+      });
+    });
+  });
+
+  pickerInput.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

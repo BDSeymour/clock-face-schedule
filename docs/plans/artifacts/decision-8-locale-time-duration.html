@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Decision #8 — Display Locale: Times, Period Indicator &amp; Durations (#282)</title>
+<style>
+  :root {
+    --page: #0c0e12;
+    --card: #16181d;
+    --card-foreground: #f2f4f8;
+    --muted-foreground: #9aa3b2;
+    --border: #6b7280;
+    --accent: #38bdf8;
+    --good: #4ade80;
+    --warn: #fbbf24;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 24px 28px 46px;
+    background: var(--page);
+    color: var(--card-foreground);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    line-height: 1.5;
+  }
+  h1 { margin: 0 0 6px; font-size: 1.58rem; letter-spacing: -0.01em; }
+  .subtitle { color: var(--muted-foreground); margin: 0 0 20px; font-size: 0.94rem; max-width: 1020px; }
+  h2 { margin: 26px 0 10px; font-size: 1.15rem; color: #fff; border-bottom: 1px solid rgba(107,114,128,0.35); padding-bottom: 6px; }
+  h3 { margin: 0 0 6px; font-size: 0.97rem; color: #fff; }
+  code { background: rgba(255,255,255,0.07); padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
+  .tag {
+    display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem;
+    font-weight: 700; vertical-align: middle; margin-left: 6px;
+  }
+  .tag.blue { background: rgba(56,189,248,0.16); color: var(--accent); border: 1px solid rgba(56,189,248,0.45); }
+  .tag.green { background: rgba(74,222,128,0.15); color: var(--good); border: 1px solid rgba(74,222,128,0.45); }
+  .tag.bad { background: rgba(248,113,113,0.15); color: var(--bad); border: 1px solid rgba(248,113,113,0.45); }
+
+  .playground {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.45);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 22px;
+  }
+  .controls-bar {
+    display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center;
+    margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid rgba(107,114,128,0.3);
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 7px; font-size: 0.83rem; color: var(--muted-foreground); }
+  .ctrl-group label { font-weight: 700; color: var(--card-foreground); }
+  .seg {
+    display: inline-flex; background: var(--page); border: 1px solid rgba(107,114,128,0.55);
+    border-radius: 999px; padding: 2px; gap: 2px;
+  }
+  .seg button {
+    border: none; background: transparent; color: var(--muted-foreground);
+    padding: 5px 11px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .seg button.active { background: var(--accent); color: var(--page); }
+
+  .locale-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(260px, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 980px) { .locale-grid { grid-template-columns: 1fr; } }
+
+  .locale-col {
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.38);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: center;
+  }
+  .locale-head {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid rgba(107,114,128,0.22);
+    padding-bottom: 8px;
+  }
+  .locale-name { font-weight: 700; font-size: 1rem; }
+  .locale-code { font-size: 0.78rem; color: var(--accent); font-family: ui-monospace, monospace; }
+
+  .budget-note {
+    width: 100%;
+    font-size: 0.78rem;
+    color: var(--muted-foreground);
+    display: flex;
+    justify-content: space-between;
+    font-variant-numeric: tabular-nums;
+  }
+  .fit-ok { color: var(--good); font-weight: 700; }
+  .fit-bad { color: var(--bad); font-weight: 700; }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 14px;
+    margin-top: 10px;
+  }
+  .opt-card {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.4);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .opt-card.rec {
+    border-color: rgba(74,222,128,0.55);
+    box-shadow: inset 0 0 0 1px rgba(74,222,128,0.16);
+  }
+  .opt-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.86rem; color: #d8dde6; }
+  .opt-card li { margin-bottom: 5px; }
+
+  table {
+    width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.84rem;
+    background: var(--card); border-radius: 10px; overflow: hidden;
+  }
+  th, td {
+    text-align: left; padding: 8px 11px; border-bottom: 1px solid rgba(107,114,128,0.25);
+    font-variant-numeric: tabular-nums;
+  }
+  th { background: rgba(255,255,255,0.03); color: var(--muted-foreground); font-weight: 700; }
+  tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+  <h1>Decision #8 — Display Locale: Times, Period Indicator &amp; Durations <span class="tag blue">#282</span></h1>
+  <p class="subtitle">
+    Side-by-side 1× visual comparison of English (<code>en</code>), Spanish (<code>es</code>), and Simplified Mandarin (<code>zhHans</code>) rendered at true <code>1920×1080</code> proportions (<code>1.3896 px/u</code>) on concurrent agenda cards, clock-face period indicators, and curved `#269` arcs.
+  </p>
+
+  <div class="playground">
+    <div class="controls-bar">
+      <div class="ctrl-group">
+        <label>Card Width:</label>
+        <div class="seg" data-group="cardWidth">
+          <button data-val="narrow" class="active">Narrow 183u Concurrent (155.3u text)</button>
+          <button data-val="wide">Wide 252u Concurrent (224.3u text)</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Time Format:</label>
+        <div class="seg" data-group="timeFmt">
+          <button data-val="12h" class="active">12h (Cross-Noon 11:30–12:15)</button>
+          <button data-val="24h">24h (14:30–15:15)</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>12h Compact Style (L3):</label>
+        <div class="seg" data-group="compact12h">
+          <button data-val="compact" class="active">L3-A ES ᵃ/ᵖ + ZH 0.65× Prefix (Fits All)</button>
+          <button data-val="full">L3-B Full RAE / Full ZH (Overflows 183u)</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>24h Center Indicator (L4):</label>
+        <div class="seg" data-group="center24h">
+          <button data-val="hide" class="active">L4-A Hide in 24h</button>
+          <button data-val="keep">L4-B Keep Period Marker</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>ZH Durations (L5):</label>
+        <div class="seg" data-group="zhDur">
+          <button data-val="natural" class="active">L5-A Natural (45分钟 / 1小时30分)</button>
+          <button data-val="compact">L5-B Ultra-Compact (45分 / 1时30分)</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="localeGrid" class="locale-grid"></div>
+  </div>
+
+  <h2>1. Measured Widths vs. Card Text Budgets (Ground: <code>--card #16181d</code> · <code>PANEL_CARD_FONT_SIZE = 21.2576u</code>)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Format Sample</th>
+        <th>Measured Width</th>
+        <th>Narrow 183u Concurrent (<code>155.3u</code>)</th>
+        <th>Wide 252u Concurrent (<code>224.3u</code>)</th>
+        <th>Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>EN 12h cross: <code>11:30ᴬ–12:15ᴾ</code></td>
+        <td><code>111.3u</code></td>
+        <td><strong style="color:#4ade80;">Fits</strong> (+44.0u)</td>
+        <td><strong style="color:#4ade80;">Fits</strong></td>
+        <td>Shipped baseline</td>
+      </tr>
+      <tr>
+        <td>24h universal: <code>14:30–15:15</code></td>
+        <td><code>99.9u</code></td>
+        <td><strong style="color:#4ade80;">Fits</strong> (+55.4u)</td>
+        <td><strong style="color:#4ade80;">Fits</strong></td>
+        <td>Native in <code>zh-Hans</code> &amp; <code>es-ES</code></td>
+      </tr>
+      <tr>
+        <td>ES 12h full: <code>11:30 a. m.–12:15 p. m.</code></td>
+        <td><code>190.0u</code></td>
+        <td><strong style="color:#f87171;">Overflows (−34.7u)</strong></td>
+        <td><strong style="color:#4ade80;">Fits</strong> (+34.3u)</td>
+        <td>Silently dropped on narrow 183u cards if forced</td>
+      </tr>
+      <tr>
+        <td>ES 12h superscript: <code>11:30ᵃ–12:15ᵖ</code></td>
+        <td><code>107.5u</code></td>
+        <td><strong style="color:#4ade80;">Fits</strong> (+47.8u)</td>
+        <td><strong style="color:#4ade80;">Fits</strong></td>
+        <td>Lowercase RAE-aligned superscripts</td>
+      </tr>
+      <tr>
+        <td>ZH 12h full: <code>上午11:30–下午12:15</code></td>
+        <td><code>179.8u</code></td>
+        <td><strong style="color:#f87171;">Overflows (−24.5u)</strong></td>
+        <td><strong style="color:#4ade80;">Fits</strong> (+44.5u)</td>
+        <td>Mandarin period markers always precede digits</td>
+      </tr>
+      <tr>
+        <td>ZH 12h <code>0.65×</code> prefix: <code>上午11:30–下午12:15</code></td>
+        <td><code>150.7u</code></td>
+        <td><strong style="color:#4ade80;">Fits</strong> (+4.6u)</td>
+        <td><strong style="color:#4ade80;">Fits</strong></td>
+        <td>Prefix = <code>13.82u</code> (<code>19.2 px</code> on <code>1920×1080</code>) — crisp CJK strokes</td>
+      </tr>
+      <tr>
+        <td>Clock-face center chord (1h inner ring)</td>
+        <td><code>26.0u</code> / <code>37.1u</code> / <code>38.3u</code></td>
+        <td colspan="2"><strong style="color:#4ade80;">All 3 fit</strong> inside <code>113.8u</code> safe chord (<code>AM/PM</code>, <code>a. m./p. m.</code>, <code>上午/下午</code>)</td>
+        <td>Preserves <code>#107</code> 6:00 hand stub clearance</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>2. Five Open Decisions to Lock for #282</h2>
+  <div class="grid-2">
+    <div class="opt-card rec">
+      <h3>L1. Supported Pilot Locales <span class="tag green">Rec: L1-A</span></h3>
+      <ul>
+        <li><strong>L1-A (Recommended):</strong> Ship 3 clean alphanumeric wire presets — <code>en</code> (US English), <code>es</code> (Spanish), <code>zhHans</code> (Simplified Mandarin) — keeping <code>preferences.ts</code>'s <code>[A-Za-z0-9;=]</code> wire invariant intact and setting <code>&lt;html lang&gt;</code> dynamically (<code>en-US</code> / <code>es-US</code> / <code>zh-Hans</code> so Chromium selects Simplified Chinese glyphs instead of Japanese Han fallbacks).</li>
+        <li><strong>L1-B:</strong> Also ship <code>zhHant</code> (Traditional Mandarin) and split <code>esUS</code> vs <code>esES</code> in v1.</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>L2. Interaction with <code>timeFormat</code> (<code>12h</code> / <code>24h</code>) <span class="tag green">Rec: L2-A</span></h3>
+      <ul>
+        <li><strong>L2-A (Recommended):</strong> Keep <code>locale</code> strictly <strong>orthogonal</strong> to <code>timeFormat</code> (teacher picks Language and <code>12h / 24h</code> independently in the <code>#275</code> drawer — zero surprise format flips when testing languages, matches how US Mandarin immersion rooms often teach 12h analog clocks alongside Mandarin labels).</li>
+        <li><strong>L2-B:</strong> Add an <code>"auto"</code> 3rd option to <code>timeFormat</code> so <code>zhHans</code> defaults to <code>24h</code> while <code>en</code>/<code>es</code> default to <code>12h</code>.</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>L3. Narrow <code>183u</code> 12h Cross-Noon Formatting <span class="tag green">Rec: L3-A</span></h3>
+      <ul>
+        <li><strong>L3-A (Recommended):</strong> Use uniform compact forms that never drop on <code>183u</code> concurrent cards — Spanish superscript <code>11:30ᵃ–12:15ᵖ</code> (<code>107.5u</code>) and Mandarin <code>0.65×</code> prefix <code>上午11:30–下午12:15</code> (<code>150.7u</code>, <code>19.2 px</code> at <code>1920×1080</code>).</li>
+        <li><strong>L3-B:</strong> Use full <code>a. m.</code>/<code>p. m.</code> and <code>1.0×</code> <code>上午</code>/<code>下午</code> on wide <code>252u</code> cards, falling back to compact forms on narrow <code>183u</code> cards.</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>L4. Clock-Face Center Indicator in <code>24h</code> Mode <span class="tag green">Rec: L4-A</span></h3>
+      <ul>
+        <li><strong>L4-A (Recommended):</strong> Hide the center <code>AM/PM</code> indicator when <code>timeFormat === "24h"</code> across all locales (24h digital times are already unambiguous; avoids redundant clutter), and render localized <code>AM</code>/<code>PM</code> · <code>a. m.</code>/<code>p. m.</code> · <code>上午</code>/<code>下午</code> in <code>12h</code> mode.</li>
+        <li><strong>L4-B:</strong> Keep a localized period marker on the dial even in <code>24h</code> mode (optionally Mandarin 5-period <code>凌晨/上午/中午/下午/晚上</code>).</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>L5. Mandarin Duration Verbosity (Cards &amp; <code>#269</code> Arcs) <span class="tag green">Rec: L5-A</span></h3>
+      <ul>
+        <li><strong>L5-A (Recommended):</strong> Natural elementary-classroom Mandarin — <code>45分钟</code> (<code>45.8u</code> card / <code>15.6°</code> on <code>#269</code> <code>0.7×</code> lone arc), <code>1小时30分</code> (<code>65.2u</code> / <code>22.2°</code>), remaining <code>剩45分</code> / <code>剩&lt;1分</code> (and Spanish <code>45 min</code>, <code>1 h 30</code>, <code>Quedan 45 min</code>).</li>
+        <li><strong>L5-B:</strong> Ultra-compact timetable form — <code>45分</code> / <code>1时30分</code> (saves ~15–20u, but unnatural for young immersion students).</li>
+      </ul>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const state = {
+    cardWidth: "narrow",
+    timeFmt: "12h",
+    compact12h: "compact",
+    center24h: "hide",
+    zhDur: "natural",
+  };
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs = {}, text = null) => {
+    const n = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    if (text !== null) n.textContent = text;
+    return n;
+  };
+
+  const grid = document.getElementById("localeGrid");
+
+  function render() {
+    grid.textContent = "";
+    const isNarrow = state.cardWidth === "narrow";
+    const cardW = isNarrow ? 173 : 242; // concurrent card width (panel - stroke - 8u spine gutter)
+    const budget = isNarrow ? 155.3 : 224.3;
+    const scalePx = 1.3896; // exact 1920x1080 scale!
+
+    const locales = [
+      {
+        code: "en (en-US)",
+        lang: "en-US",
+        name: "English",
+        title: "🍽️ Lunch & Yard",
+        activeTitle: "📖 Morning Reading",
+        period12: "AM",
+        period24: "AM",
+        dur45: "45 min",
+        dur90: "1 hr 30",
+        rem: "14m left",
+        time12: { type: "en-sup", w: 111.3 },
+        time24: { text: "14:30–15:15", w: 99.9 },
+      },
+      {
+        code: "es (es-US)",
+        lang: "es-US",
+        name: "Español",
+        title: "🍽️ Almuerzo",
+        activeTitle: "📖 Lectura matutina",
+        period12: "a. m.",
+        period24: "a. m.",
+        dur45: "45 min",
+        dur90: "1 h 30",
+        rem: "Quedan 14 min",
+        time12: state.compact12h === "compact"
+          ? { type: "es-sup", w: 107.5 }
+          : { text: "11:30 a. m.–12:15 p. m.", w: 190.0 },
+        time24: { text: "14:30–15:15", w: 99.9 },
+      },
+      {
+        code: "zhHans (zh-Hans)",
+        lang: "zh-Hans",
+        name: "中文 (简体)",
+        title: "🍽️ 午餐和操场",
+        activeTitle: "📖 晨读时间",
+        period12: "上午",
+        period24: "上午",
+        dur45: state.zhDur === "natural" ? "45分钟" : "45分",
+        dur90: state.zhDur === "natural" ? "1小时30分" : "1时30分",
+        rem: state.zhDur === "natural" ? "剩14分钟" : "剩14分",
+        time12: state.compact12h === "compact"
+          ? { type: "zh-pre", w: 150.7 }
+          : { text: "上午11:30–下午12:15", w: 179.8 },
+        time24: { text: "14:30–15:15", w: 99.9 },
+      },
+    ];
+
+    for (const loc of locales) {
+      const col = document.createElement("div");
+      col.className = "locale-col";
+      col.setAttribute("lang", loc.lang);
+
+      const head = document.createElement("div");
+      head.className = "locale-head";
+      head.innerHTML = `<span class="locale-name">${loc.name}</span><span class="locale-code">${loc.code}</span>`;
+      col.append(head);
+
+      // 1. Mini Clock Face (Period Indicator check)
+      const faceSvg = el("svg", { viewBox: "0 0 220 120", width: 220, height: 120 });
+      faceSvg.append(
+        el("circle", { cx: 110, cy: 50, r: 96, fill: "#16181d", stroke: "#6b7280", "stroke-width": 2 }),
+        el("line", { x1: 110, y1: 50, x2: 72, y2: 26, stroke: "#f2f4f8", "stroke-width": 6, "stroke-linecap": "round" }),
+        el("line", { x1: 110, y1: 50, x2: 155, y2: 20, stroke: "#9aa3b2", "stroke-width": 4, "stroke-linecap": "round" }),
+        el("circle", { cx: 110, cy: 50, r: 4.5, fill: "#f2f4f8" })
+      );
+      const showCenter = state.timeFmt === "12h" || state.center24h === "keep";
+      if (showCenter) {
+        faceSvg.append(
+          el("text", {
+            x: 110, y: 84, fill: "#9aa3b2", "font-size": 15, "font-weight": 600,
+            "text-anchor": "middle", "dominant-baseline": "central"
+          }, state.timeFmt === "12h" ? loc.period12 : loc.period24)
+        );
+      } else {
+        faceSvg.append(
+          el("text", {
+            x: 110, y: 84, fill: "rgba(154,163,178,0.35)", "font-size": 11,
+            "text-anchor": "middle", "dominant-baseline": "central"
+          }, "(hidden in 24h)")
+        );
+      }
+      // Curved arc snippet showing #269 inline duration at 0.7x
+      faceSvg.append(
+        el("rect", { x: 10, y: 98, width: 200, height: 20, rx: 6, fill: "#2563eb" }),
+        el("text", {
+          x: 110, y: 108.5, fill: "#ffffff", "text-anchor": "middle", "dominant-baseline": "central"
+        })
+      );
+      const arcText = faceSvg.lastChild;
+      arcText.append(
+        el("tspan", { "font-size": 13, "font-weight": 700 }, loc.title),
+        el("tspan", { "font-size": 10.5, "font-weight": 600, opacity: 0.92 }, ` · ${loc.dur90}`)
+      );
+      col.append(faceSvg);
+
+      // 2. Real-Scale Concurrent Agenda Card (at 1.15x readability preview of exact viewBox ratios)
+      const tSpec = state.timeFmt === "12h" ? loc.time12 : loc.time24;
+      const overflows = tSpec.w > budget;
+      const cardH = isNarrow ? 94 : 74;
+      const svgW = Math.round(cardW * 1.15);
+      const svgH = Math.round((cardH + 4) * 1.15);
+      const cardSvg = el("svg", { viewBox: `0 0 ${cardW + 4} ${cardH + 4}`, width: svgW, height: svgH });
+      cardSvg.append(
+        el("rect", {
+          x: 2, y: 2, width: cardW, height: cardH, rx: 7,
+          fill: "#16181d", stroke: overflows ? "#f87171" : "#2563eb", "stroke-width": 2
+        }),
+        el("rect", { x: 9, y: 9, width: 8, height: cardH - 18, rx: 2.5, fill: "#2563eb" }),
+        el("text", {
+          x: 23, y: 22, fill: "#f2f4f8", "font-size": 20, "font-weight": 700, "dominant-baseline": "central"
+        }, loc.title)
+      );
+
+      // Time line
+      const timeEl = el("text", {
+        x: 23, y: 50, fill: overflows ? "#f87171" : "#d8dde6", "font-size": 20, "font-weight": 500, "dominant-baseline": "central"
+      });
+      if (tSpec.type === "en-sup") {
+        timeEl.append(
+          el("tspan", {}, "11:30"),
+          el("tspan", { "font-size": 11, dy: -6, "font-weight": 600 }, "A"),
+          el("tspan", { dy: 6 }, "–12:15"),
+          el("tspan", { "font-size": 11, dy: -6, "font-weight": 600 }, "P")
+        );
+      } else if (tSpec.type === "es-sup") {
+        timeEl.append(
+          el("tspan", {}, "11:30"),
+          el("tspan", { "font-size": 11, dy: -6, "font-weight": 600 }, "a"),
+          el("tspan", { dy: 6 }, "–12:15"),
+          el("tspan", { "font-size": 11, dy: -6, "font-weight": 600 }, "p")
+        );
+      } else if (tSpec.type === "zh-pre") {
+        timeEl.append(
+          el("tspan", { "font-size": 13.5, "font-weight": 600 }, "上午"),
+          el("tspan", {}, "11:30–"),
+          el("tspan", { "font-size": 13.5, "font-weight": 600 }, "下午"),
+          el("tspan", {}, "12:15")
+        );
+      } else {
+        timeEl.textContent = tSpec.text;
+      }
+
+      if (!isNarrow && !overflows) {
+        timeEl.append(el("tspan", { "font-size": 14.8, fill: "#9aa3b2" }, `  ${loc.dur45}`));
+      }
+      cardSvg.append(timeEl);
+
+      if (isNarrow) {
+        cardSvg.append(
+          el("text", {
+            x: 23, y: 76, fill: "#9aa3b2", "font-size": 14.8, "font-weight": 500, "dominant-baseline": "central"
+          }, loc.rem)
+        );
+      }
+      col.append(cardSvg);
+
+      const bNote = document.createElement("div");
+      bNote.className = "budget-note";
+      bNote.innerHTML = `<span>Time width: <strong>${tSpec.w.toFixed(1)}u</strong> / ${budget}u</span>` +
+        `<span class="${overflows ? "fit-bad" : "fit-ok"}">${overflows ? "OVERFLOWS" : "FITS ✓"}</span>`;
+      col.append(bNote);
+
+      grid.append(col);
+    }
+  }
+
+  document.querySelectorAll(".seg").forEach((seg) => {
+    const group = seg.dataset.group;
+    seg.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        seg.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state[group] = btn.dataset.val;
+        render();
+      });
+    });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

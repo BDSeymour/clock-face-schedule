@@ -12,6 +12,44 @@
 export const EMOJI_WIDTH_UNITS = 2;
 
 /**
+ * Fullwidth CJK glyphs render at ~1.0 em against `CHAR_WIDTH_RATIO = 0.6`, i.e. `1 / 0.6`
+ * (`≈ 1.6667`) character-budget units (#281). Written as the IEEE-754 literal rather than `1 / 0.6`
+ * because esbuild retains a top-level division in `build/Code.gs` (ADR 0003); `emoji.test.ts`
+ * asserts it matches `1 / 0.6`.
+ */
+export const CJK_WIDTH_UNITS = 1.6666666666666667;
+
+/** Tolerance for floating-point accumulation when summing fractional glyph widths. */
+export const WIDTH_EPSILON = 1e-6;
+
+/**
+ * Classify CJK ideographs, CJK symbols/punctuation, and true fullwidth forms by numeric
+ * code-point range (#281). Narrows `U+FF00–U+FFEF` to the fullwidth sub-ranges so halfwidth
+ * Katakana/Hangul/punctuation (`U+FF61–U+FFDC`, `U+FFE8–U+FFEE`) are not over-budgeted as 1.0 em.
+ * Avoids a module-scope RegExp so esbuild tree-shakes it cleanly out of `build/Code.gs` (ADR 0003).
+ */
+export function isCjkOrFullwidthCodePoint(codePoint: number): boolean {
+  return (
+    (codePoint >= 0x3000 && codePoint <= 0x303f) || // CJK Symbols and Punctuation
+    (codePoint >= 0x3400 && codePoint <= 0x4dbf) || // CJK Unified Ideographs Extension A
+    (codePoint >= 0x4e00 && codePoint <= 0x9fff) || // CJK Unified Ideographs
+    (codePoint >= 0xf900 && codePoint <= 0xfaff) || // CJK Compatibility Ideographs
+    (codePoint >= 0xff01 && codePoint <= 0xff60) || // Fullwidth ASCII variants and symbols
+    (codePoint >= 0xffe0 && codePoint <= 0xffe6) // Fullwidth currency and sign variants
+  );
+}
+
+/** True when `char` is a CJK ideograph, CJK symbol/punctuation, or fullwidth form (#281). */
+export function isCjkOrFullwidth(char: string): boolean {
+  const codePoint = char.codePointAt(0);
+  return codePoint !== undefined && isCjkOrFullwidthCodePoint(codePoint);
+}
+
+function plainGlyph(char: string): Glyph {
+  return { text: char, width: isCjkOrFullwidth(char) ? CJK_WIDTH_UNITS : 1 };
+}
+
+/**
  * One whole emoji, however many code points it spends.
  *
  * Composed as a list so each alternative can say what it is, and assembled with `new RegExp` so
@@ -80,11 +118,11 @@ function emojiScanner(): RegExp {
 
 export interface Glyph {
   text: string;
-  /** 1 for a plain character, `EMOJI_WIDTH_UNITS` for a whole emoji — never split mid-sequence. */
+  /** 1 for plain Latin/ASCII, `CJK_WIDTH_UNITS` for CJK/fullwidth, `EMOJI_WIDTH_UNITS` for emoji. */
   width: number;
 }
 
-/** Split `text` into plain characters and whole emoji glyphs, each carrying its own width. */
+/** Split `text` into plain characters, fullwidth CJK glyphs, and whole emoji glyphs. */
 export function toGlyphs(text: string): Glyph[] {
   const emoji = emojiScanner();
   const glyphs: Glyph[] = [];
@@ -94,16 +132,16 @@ export function toGlyphs(text: string): Glyph[] {
   // The cached pattern is stateful, so rewind it; nothing re-enters this mid-scan.
   emoji.lastIndex = 0;
   while ((match = emoji.exec(text)) !== null) {
-    for (const char of text.slice(cursor, match.index)) glyphs.push({ text: char, width: 1 });
+    for (const char of text.slice(cursor, match.index)) glyphs.push(plainGlyph(char));
     glyphs.push({ text: match[0], width: EMOJI_WIDTH_UNITS });
     cursor = match.index + match[0].length;
   }
-  for (const char of text.slice(cursor)) glyphs.push({ text: char, width: 1 });
+  for (const char of text.slice(cursor)) glyphs.push(plainGlyph(char));
 
   return glyphs;
 }
 
-/** Width of `text` in the units `charBudget` counts — 1 per character, 2 per emoji. */
+/** Width of `text` in `charBudget` units — 1 plain, `1 / 0.6` CJK/fullwidth, 2 per emoji. */
 export function visualWidth(text: string): number {
   return toGlyphs(text).reduce((total, glyph) => total + glyph.width, 0);
 }
@@ -115,7 +153,7 @@ export function sliceToWidth(text: string, maxWidth: number): string {
   let width = 0;
   let result = '';
   for (const glyph of toGlyphs(text)) {
-    if (width + glyph.width > maxWidth) break;
+    if (width + glyph.width > maxWidth + WIDTH_EPSILON) break;
     width += glyph.width;
     result += glyph.text;
   }

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { emojiRunLength, leadingEmoji, sliceToWidth, visualWidth } from './emoji';
+import {
+  CJK_WIDTH_UNITS,
+  emojiRunLength,
+  isCjkOrFullwidth,
+  isCjkOrFullwidthCodePoint,
+  leadingEmoji,
+  sliceToWidth,
+  visualWidth
+} from './emoji';
 
 /** Composite emoji, each drawn as a single glyph out of several code points. */
 const TEACHER = '\u{1F469}‍\u{1F3EB}';
@@ -60,11 +68,42 @@ describe('visualWidth', () => {
     // shrink the budget of every title carrying a time or a room number.
     expect(visualWidth(text)).toBe(1);
   });
+
+  it('classifies all five CJK/fullwidth ranges and charges 1/0.6 units per glyph (#281)', () => {
+    expect(CJK_WIDTH_UNITS).toBeCloseTo(1 / 0.6, 6);
+    expect(isCjkOrFullwidthCodePoint(0x3002)).toBe(true); // 。
+    expect(isCjkOrFullwidthCodePoint(0x3400)).toBe(true); // Extension A
+    expect(isCjkOrFullwidthCodePoint(0x4e00)).toBe(true); // Unified Ideographs start
+    expect(isCjkOrFullwidthCodePoint(0x9fff)).toBe(true); // Unified Ideographs end
+    expect(isCjkOrFullwidthCodePoint(0xf900)).toBe(true); // Compatibility Ideographs
+    expect(isCjkOrFullwidthCodePoint(0xff08)).toBe(true); // （
+    expect(isCjkOrFullwidthCodePoint(0xff60)).toBe(true); // Fullwidth right white parenthesis
+    expect(isCjkOrFullwidthCodePoint(0xff71)).toBe(false); // ｱ halfwidth katakana
+    expect(isCjkOrFullwidthCodePoint(0xffe5)).toBe(true); // ￥ fullwidth yen sign
+    expect(isCjkOrFullwidthCodePoint(0xffe9)).toBe(false); // ￩ halfwidth arrow
+    expect(isCjkOrFullwidthCodePoint(0x0041)).toBe(false); // A
+    expect(isCjkOrFullwidthCodePoint(0x00c1)).toBe(false); // Á
+    expect(isCjkOrFullwidth('语')).toBe(true);
+    expect(isCjkOrFullwidth('Á')).toBe(false);
+
+    expect(visualWidth('语')).toBeCloseTo(CJK_WIDTH_UNITS, 6);
+    expect(visualWidth('语文阅读与写作')).toBeCloseTo(7 * CJK_WIDTH_UNITS, 6);
+    expect(visualWidth('语文，。')).toBeCloseTo(4 * CJK_WIDTH_UNITS, 6);
+    expect(visualWidth('Ａ１＋')).toBeCloseTo(3 * CJK_WIDTH_UNITS, 6);
+    expect(visualWidth('\u{1F4DA} 语文')).toBeCloseTo(2 + 1 + 2 * CJK_WIDTH_UNITS, 6);
+    expect(emojiRunLength('语文')).toBe(0);
+  });
 });
 
 describe('sliceToWidth', () => {
   it('cuts plain text at the requested width', () => {
     expect(sliceToWidth('Lunchtime', 5)).toBe('Lunch');
+  });
+
+  it('slices CJK text cleanly at whole glyph boundaries using fullwidth budgets (#281)', () => {
+    expect(sliceToWidth('语文阅读', 5)).toBe('语文阅');
+    expect(sliceToWidth('语文阅读', 4)).toBe('语文');
+    expect(sliceToWidth('语文阅读', 1)).toBe('');
   });
 
   it('drops an emoji it cannot fit whole rather than half of it', () => {

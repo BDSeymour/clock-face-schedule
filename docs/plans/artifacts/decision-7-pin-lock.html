@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Decision #7 — Configurable Classroom PIN Lock Mode (#293)</title>
+<style>
+  :root {
+    --page: #0c0e12;
+    --card: #16181d;
+    --card-foreground: #f2f4f8;
+    --muted-foreground: #9aa3b2;
+    --border: #6b7280;
+    --destructive: #ef4444;
+    --accent: #38bdf8;
+    --locked: #fbbf24;
+    --unlocked: #4ade80;
+    --preview-fg: #f0abfc;
+    --preview-border: #d946ef;
+    --preview-pill-bg: #2f1438;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 24px 28px 46px;
+    background: var(--page);
+    color: var(--card-foreground);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    line-height: 1.5;
+  }
+  h1 { margin: 0 0 6px; font-size: 1.6rem; letter-spacing: -0.01em; }
+  .subtitle { color: var(--muted-foreground); margin: 0 0 20px; font-size: 0.95rem; max-width: 1020px; }
+  h2 { margin: 26px 0 10px; font-size: 1.15rem; color: #fff; border-bottom: 1px solid rgba(107,114,128,0.35); padding-bottom: 6px; }
+  h3 { margin: 0 0 6px; font-size: 0.98rem; color: #fff; }
+  code { background: rgba(255,255,255,0.07); padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
+  .tag {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    vertical-align: middle;
+    margin-left: 6px;
+  }
+  .tag.blue { background: rgba(56,189,248,0.16); color: var(--accent); border: 1px solid rgba(56,189,248,0.45); }
+  .tag.green { background: rgba(74,222,128,0.15); color: var(--unlocked); border: 1px solid rgba(74,222,128,0.45); }
+  .tag.amber { background: rgba(251,191,36,0.15); color: var(--locked); border: 1px solid rgba(251,191,36,0.45); }
+
+  .playground {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.45);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 22px;
+  }
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    align-items: center;
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid rgba(107,114,128,0.3);
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 7px; font-size: 0.84rem; color: var(--muted-foreground); }
+  .ctrl-group label { font-weight: 700; color: var(--card-foreground); }
+  .seg {
+    display: inline-flex;
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.55);
+    border-radius: 999px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground);
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg button.active { background: var(--accent); color: var(--page); }
+
+  /* Interactive 1920x1080 Top Bar Mockup */
+  .bar-demo-shell {
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.5);
+    border-radius: 10px;
+    padding: 12px 18px;
+    margin-bottom: 16px;
+  }
+  .bar-demo-label {
+    font-size: 0.78rem;
+    color: var(--muted-foreground);
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .sim-bar {
+    width: 100%;
+    min-height: 54px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .bar-btn {
+    min-width: 48px;
+    min-height: 48px;
+    padding: 0 16px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--card-foreground);
+    font-size: 0.92rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    white-space: nowrap;
+    transition: border-color 140ms ease, opacity 140ms ease;
+  }
+  .bar-btn.icon-only { padding: 0; width: 48px; }
+  .bar-btn.blocked { opacity: 0.56; }
+  .bar-btn.preview-pill {
+    background: var(--preview-pill-bg);
+    border-color: var(--preview-border);
+    color: var(--preview-fg);
+    padding: 0 8px 0 14px;
+    font-size: 0.86rem;
+  }
+  .bar-btn.preview-pill .chip {
+    background: var(--preview-fg);
+    color: var(--page);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-weight: 700;
+    font-size: 0.8rem;
+  }
+  .bar-spacer { margin-right: auto; }
+  .lock-btn {
+    min-width: 48px;
+    min-height: 48px;
+    padding: 0 12px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 2px solid var(--locked);
+    color: var(--locked);
+    font-size: 1.05rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .lock-btn.unlocked {
+    border-color: var(--unlocked);
+    color: var(--unlocked);
+  }
+  .lock-btn.hidden { display: none; }
+
+  @keyframes lock-jiggle {
+    0%, 100% { transform: translateX(0) rotate(0deg); }
+    18% { transform: translateX(-5px) rotate(-8deg); }
+    36% { transform: translateX(5px) rotate(8deg); }
+    54% { transform: translateX(-4px) rotate(-5deg); }
+    72% { transform: translateX(3px) rotate(4deg); }
+  }
+  .lock-btn.jiggle {
+    animation: lock-jiggle 420ms ease;
+    box-shadow: 0 0 0 3px var(--destructive);
+  }
+  .lock-btn.pulse-rm {
+    box-shadow: 0 0 0 4px var(--destructive);
+  }
+
+  .feedback-strip {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(107,114,128,0.28);
+    font-size: 0.84rem;
+    color: #dbeafe;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+
+  /* Two-column interactive Keypad + Event Details preview */
+  .sim-lower {
+    display: grid;
+    grid-template-columns: minmax(310px, 380px) minmax(300px, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 900px) { .sim-lower { grid-template-columns: 1fr; } }
+
+  .pin-modal-card {
+    background: var(--page);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px;
+    box-shadow: 0 18px 44px rgba(0,0,0,0.55);
+  }
+  .pin-dots {
+    display: flex;
+    justify-content: center;
+    gap: 14px;
+    margin: 12px 0 14px;
+    min-height: 22px;
+    align-items: center;
+  }
+  .pin-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    background: transparent;
+    transition: background 100ms ease, border-color 100ms ease;
+  }
+  .pin-dot.filled {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .pin-dot.err {
+    background: var(--destructive);
+    border-color: var(--destructive);
+  }
+  .pin-status {
+    text-align: center;
+    font-size: 0.82rem;
+    min-height: 20px;
+    margin-bottom: 10px;
+    color: var(--muted-foreground);
+  }
+  .pin-status.error { color: #fca5a5; font-weight: 600; }
+  .pin-status.ok { color: var(--unlocked); font-weight: 700; }
+
+  .keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .key-btn {
+    min-height: 54px;
+    border-radius: 12px;
+    border: 1px solid rgba(107,114,128,0.55);
+    background: var(--card);
+    color: var(--card-foreground);
+    font-size: 1.35rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+  .key-btn:hover { background: #20242d; }
+  .key-btn.action { font-size: 0.92rem; color: var(--muted-foreground); }
+  .pin-submit-row {
+    margin-top: 10px;
+    display: flex;
+    gap: 8px;
+  }
+  .pin-submit-btn {
+    flex: 1;
+    min-height: 46px;
+    border-radius: 999px;
+    border: none;
+    background: var(--accent);
+    color: var(--page);
+    font-size: 0.95rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .pin-submit-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* Right side: Total Mode Event Details & Expired Timer preview */
+  .preview-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .mini-dialog {
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.5);
+    border-radius: 12px;
+    padding: 14px 16px;
+    border-left: 6px solid #2563eb;
+  }
+  .mini-dialog-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .mini-dialog-meta { font-size: 0.86rem; color: var(--muted-foreground); margin: 4px 0 10px; }
+  .mini-action-btn {
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 10px;
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: var(--page);
+    font-weight: 700;
+    font-size: 0.88rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .mini-action-btn.blocked {
+    background: var(--card);
+    border-color: var(--border);
+    color: var(--muted-foreground);
+  }
+  .mini-action-btn.dismiss {
+    background: var(--destructive);
+    border-color: var(--destructive);
+    color: #fff;
+  }
+
+  /* Decision Grid & Table */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 14px;
+    margin-top: 10px;
+  }
+  .opt-card {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.4);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .opt-card.rec {
+    border-color: rgba(74,222,128,0.55);
+    box-shadow: inset 0 0 0 1px rgba(74,222,128,0.16);
+  }
+  .opt-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.86rem; color: #d8dde6; }
+  .opt-card li { margin-bottom: 5px; }
+  .pro { color: var(--unlocked); font-weight: 700; }
+  .con { color: #f87171; font-weight: 700; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    font-size: 0.85rem;
+    background: var(--card);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 11px;
+    border-bottom: 1px solid rgba(107,114,128,0.25);
+    font-variant-numeric: tabular-nums;
+  }
+  th { background: rgba(255,255,255,0.03); color: var(--muted-foreground); font-weight: 700; }
+  tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+  <h1>Decision #7 — Configurable Classroom PIN Lock Mode <span class="tag blue">#293</span> <span class="tag amber">ADR 0008</span></h1>
+  <p class="subtitle">
+    Test toolbar placement, non-disruptive jiggle feedback on blocked taps (no disruptive modal popup over the clock face!), smartboard PIN keypad ergonomics (demo PIN: <code>1234</code>), and <code>Preferences</code> vs <code>Total</code> lockdown boundaries.
+  </p>
+
+  <div class="playground">
+    <div class="controls-bar">
+      <div class="ctrl-group">
+        <label>Lock Placement:</label>
+        <div class="seg" data-group="placement">
+          <button data-val="left" class="active">D6-A Left beside ☰</button>
+          <button data-val="right">D6-B Right beside Timer</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Level:</label>
+        <div class="seg" data-group="level">
+          <button data-val="preferences" class="active">Preferences</button>
+          <button data-val="total">Total</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>PIN Entry:</label>
+        <div class="seg" data-group="pinMode">
+          <button data-val="fixed4">D5-A Fixed 4-digit</button>
+          <button data-val="var46" class="active">D5-B 4–6 digits (no empty dots) ✓</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Preview Pill (#277):</label>
+        <div class="seg" data-group="preview">
+          <button data-val="off" class="active">Off</button>
+          <button data-val="on">On (F4 Fuchsia)</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Motion:</label>
+        <div class="seg" data-group="motion">
+          <button data-val="normal" class="active">Jiggle</button>
+          <button data-val="reduced">Reduced-Motion Ring</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Interactive Top Bar -->
+    <div class="bar-demo-shell">
+      <div class="bar-demo-label">
+        <span><strong>Interactive <code>#bar</code> (8.2vh, 0 px dial height cost)</strong> — click any control below to test blocked vs allowed behavior</span>
+        <span id="statePill" style="font-weight:700;color:var(--locked);">🔒 LOCKED (Preferences mode)</span>
+      </div>
+      <div id="simBar" class="sim-bar"></div>
+      <div class="feedback-strip">
+        <span id="fbText">Try tapping <strong>☰ Menu</strong> (blocked in Preferences &amp; Total) — watch <strong>🔒</strong> jiggle silently instead of interrupting the clock! Tap <strong>🔒</strong> to unlock with <code>1234</code>.</span>
+        <button id="relockBtn" class="bar-btn" style="min-height:32px;padding:0 12px;font-size:0.78rem;" hidden>Re-lock now</button>
+      </div>
+    </div>
+
+    <!-- Interactive Keypad + Total-mode cards -->
+    <div class="sim-lower">
+      <div class="pin-modal-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3 style="margin:0;">Enter Teacher PIN</h3>
+          <span style="font-size:0.78rem;color:var(--muted-foreground);">Demo PIN: <code>1234</code></span>
+        </div>
+        <div id="pinDots" class="pin-dots"></div>
+        <div id="pinStatus" class="pin-status">56×54 px touch targets · masked digits</div>
+        <div id="keypad" class="keypad"></div>
+        <div id="pinSubmitRow" class="pin-submit-row" hidden>
+          <button id="pinUnlockBtn" class="pin-submit-btn" disabled>Unlock Display</button>
+        </div>
+      </div>
+
+      <div class="preview-stack">
+        <div class="mini-dialog">
+          <div class="mini-dialog-head">
+            <h3 style="margin:0;">📖 Morning Reading <span class="tag blue">Event Details (D1)</span></h3>
+            <span style="font-size:0.78rem;color:var(--muted-foreground);">8:30–9:15ᴬ · 45 min</span>
+          </div>
+          <div class="mini-dialog-meta">
+            Under <strong>D1-A (Recommended)</strong>, students can still tap an arc/card to read full untruncated titles in <code>Total</code> mode, while action buttons below are locked and jiggle <code>🔒</code>.
+          </div>
+          <button id="startTimerAction" class="mini-action-btn">⏱ Start Timer Until Event Ends (30m)</button>
+        </div>
+
+        <div class="mini-dialog" style="border-left-color: var(--destructive);">
+          <div class="mini-dialog-head">
+            <h3 style="margin:0;">🔔 Class Timer Finished <span class="tag amber">Expired Chime (D2)</span></h3>
+            <span style="font-size:0.78rem;color:#fca5a5;">00:00</span>
+          </div>
+          <div class="mini-dialog-meta">
+            A 20-minute timer often expires after the 5-minute auto-lock re-engages. Under <strong>D2-A (Recommended)</strong>, silencing the repeating chime stays 1-tap without requiring PIN entry.
+          </div>
+          <button id="dismissChimeAction" class="mini-action-btn dismiss">Dismiss Chime</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>1. Measured Contrast Ratios &amp; Toolbar Width Budget (Ground: <code>--card #16181d</code> / <code>--page #0c0e12</code>)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Element / State</th>
+        <th>Foreground / Accent</th>
+        <th>Ground</th>
+        <th>Measured Ratio</th>
+        <th>WCAG / Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Locked button <code>🔒</code></td>
+        <td><code>#fbbf24</code> (Amber)</td>
+        <td><code>--card #16181d</code></td>
+        <td><strong>10.64:1</strong> (11.57:1 on <code>--page</code>)</td>
+        <td>AAA — high-visibility warm lock cue</td>
+      </tr>
+      <tr>
+        <td>Unlocked button <code>🔓</code></td>
+        <td><code>#4ade80</code> (Green)</td>
+        <td><code>--card #16181d</code></td>
+        <td><strong>10.19:1</strong></td>
+        <td>AAA — clear unlocked / tap-to-relock signal</td>
+      </tr>
+      <tr>
+        <td>Blocked jiggle / reduced-motion ring</td>
+        <td><code>#ef4444</code> (<code>--destructive</code>)</td>
+        <td><code>--card #16181d</code></td>
+        <td><strong>4.72:1</strong></td>
+        <td>AA graphical/focus ring (matches repo focus token)</td>
+      </tr>
+      <tr>
+        <td>Keypad digits (54+ px touch targets)</td>
+        <td><code>#f2f4f8</code> (<code>--card-foreground</code>)</td>
+        <td><code>--page #0c0e12</code></td>
+        <td><strong>17.54:1</strong></td>
+        <td>AAA — avoids OS keyboard popup on smartboards</td>
+      </tr>
+      <tr>
+        <td>Wrong PIN / cooldown message</td>
+        <td><code>#fca5a5</code></td>
+        <td><code>--card #16181d</code></td>
+        <td><strong>9.36:1</strong></td>
+        <td>AAA — 5 failed tries → 30 s cooldown</td>
+      </tr>
+      <tr>
+        <td>Worst-case <code>#bar</code> width (<code>1366×768</code>)</td>
+        <td><code>☰ + 🔒 + F4 Preview + Switches + Timer</code></td>
+        <td><code>1253.9 px</code> bar width</td>
+        <td><strong>~1,016 px</strong> (+238 px spare)</td>
+        <td>0.0 px dial height cost; zero wrap on all target boards</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>2. Six Open Decisions to Lock for #293</h2>
+  <div class="grid-2">
+    <div class="opt-card rec">
+      <h3>D1. <code>Total</code> Mode &amp; Event Details Card <span class="tag green">Rec: D1-A</span></h3>
+      <ul>
+        <li><strong>D1-A (Recommended):</strong> Allow tapping an arc/card to read full title/times/duration (read-only), while blocking action buttons (<code>Start Timer</code>, <code>▾</code>, future <code>✏️</code> #290) and jiggling <code>🔒</code>.</li>
+        <li><strong>D1-B:</strong> Block opening the Event Details Card entirely in <code>Total</code> mode (prevents even reading long ellipsized titles).</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>D2. <code>Total</code> Mode &amp; Expired Timer Chime <span class="tag green">Rec: D2-A</span></h3>
+      <ul>
+        <li><strong>D2-A (Recommended):</strong> Keep expired timer <code>Dismiss</code> tappable while locked (so a 20-min timer expiring after the 5-min auto-lock can be silenced immediately), while locking <code>Pause</code> / <code>Stop</code> / starting new timers.</li>
+        <li><strong>D2-B:</strong> Require PIN unlock even to silence an expired timer chime.</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>D3. PIN Verification Path <span class="tag green">Rec: D3-A</span></h3>
+      <ul>
+        <li><strong>D3-A (Recommended):</strong> Server-side <code>verifyLockPin</code> via <code>google.script.run</code> with salted SHA-256 (<code>Utilities.computeDigest</code>) in <code>UserProperties</code> (<code>lock.*</code> namespace). Never templates PIN or hash into HTML; respects cross-device PIN changes; ~0.5–1.5 s round trip (demo mode uses local in-memory verification).</li>
+        <li><strong>D3-B:</strong> Client-side verification against a templated hash — instant &amp; offline, but a 4-digit PIN (10,000 combos) in DOM is trivially crackable in &lt;10 ms via DevTools.</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>D4. Forgot-PIN Recovery <span class="tag green">Rec: D4-A</span></h3>
+      <ul>
+        <li><strong>D4-A (Recommended):</strong> Documented Apps Script <code>clearLockPin()</code> helper <em>plus</em> a non-obvious URL recovery path (<code>?resetPin=1</code> gated by a modal requiring the user to type <code>RESET</code>) — unreachable by students on a wall display without keyboard/URL bar, yet self-service from the teacher's own logged-in laptop.</li>
+        <li><strong>D4-B:</strong> Apps Script editor <code>clearLockPin()</code> only (zero in-app recovery; blocks non-deployer teachers on shared deployments).</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>D5. PIN Length &amp; Auto-Relock Timeouts <span class="tag green">Rec: D5-A</span></h3>
+      <ul>
+        <li><strong>D5-A (Recommended):</strong> Fixed <strong>4-digit PIN</strong> (auto-submits on 4th tap — fastest on a classroom smartboard) + timeout presets <code>1 min</code>, <code>2 min</code>, <code>5 min</code> (default), <code>10 min</code>, <code>15 min</code> (no "Manual only" so walls cannot stay unlocked all day).</li>
+        <li><strong>D5-B:</strong> Variable 4–6 digit PIN with explicit <code>Unlock</code> button + optional <code>Manual only</code> timeout.</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>D6. Toolbar Placement of <code>🔒</code> / <code>🔓</code> <span class="tag green">Rec: D6-A</span></h3>
+      <ul>
+        <li><strong>D6-A (Recommended):</strong> Left side immediately beside <code>☰</code> — visually paired with the drawer it guards in <code>Preferences</code> mode, stays stationary even when the F4 preview pill or right-side timer countdown expands/contracts, and renders <strong>zero</strong> chrome when lock is <code>off</code>.</li>
+        <li><strong>D6-B:</strong> Right side beside <code>⏱ Timer</code> — shifts horizontally whenever active timer countdown text widens/shrinks.</li>
+      </ul>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const state = {
+    placement: "left",
+    level: "preferences",
+    pinMode: "var46",
+    preview: "off",
+    motion: "normal",
+    unlocked: false,
+    entered: "",
+    fails: 0,
+  };
+
+  const simBar = document.getElementById("simBar");
+  const statePill = document.getElementById("statePill");
+  const fbText = document.getElementById("fbText");
+  const relockBtn = document.getElementById("relockBtn");
+  const pinDots = document.getElementById("pinDots");
+  const pinStatus = document.getElementById("pinStatus");
+  const keypad = document.getElementById("keypad");
+  const pinSubmitRow = document.getElementById("pinSubmitRow");
+  const pinUnlockBtn = document.getElementById("pinUnlockBtn");
+  const startTimerAction = document.getElementById("startTimerAction");
+  const dismissChimeAction = document.getElementById("dismissChimeAction");
+
+  let lockBtnEl = null;
+
+  function triggerBlocked(controlName) {
+    fbText.innerHTML = `<strong>Blocked (${state.level} mode):</strong> "${controlName}" ignored silently — watch <strong>🔒</strong> ${state.motion === "reduced" ? "pulse with red ring" : "jiggle"} instead of popping a modal over the clock!`;
+    if (!lockBtnEl) return;
+    lockBtnEl.classList.remove("jiggle", "pulse-rm");
+    void lockBtnEl.offsetWidth;
+    lockBtnEl.classList.add(state.motion === "reduced" ? "pulse-rm" : "jiggle");
+    setTimeout(() => lockBtnEl && lockBtnEl.classList.remove("jiggle", "pulse-rm"), 480);
+  }
+
+  function renderBar() {
+    simBar.textContent = "";
+    const makeBtn = (label, cls, onClick) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = cls;
+      b.innerHTML = label;
+      b.addEventListener("click", onClick);
+      return b;
+    };
+
+    const lockedPrefs = !state.unlocked;
+    const lockedTotal = !state.unlocked && state.level === "total";
+
+    const menuBtn = makeBtn("☰", "bar-btn icon-only" + (lockedPrefs ? " blocked" : ""), () => {
+      if (lockedPrefs) triggerBlocked("☰ Drawer menu");
+      else fbText.innerHTML = "<strong>Allowed:</strong> Drawer opened (Display preferences, Schedule preview, Sync, PIN Lock settings).";
+    });
+
+    lockBtnEl = makeBtn(
+      state.unlocked ? "🔓" : "🔒",
+      "lock-btn" + (state.unlocked ? " unlocked" : ""),
+      () => {
+        if (state.unlocked) {
+          state.unlocked = false;
+          fbText.innerHTML = "<strong>Re-locked immediately:</strong> 🔓 → 🔒 without waiting for the 5-min auto-relock timer.";
+          renderAll();
+        } else {
+          fbText.innerHTML = "<strong>PIN Modal active:</strong> Tap <code>1234</code> on the keypad below to unlock.";
+        }
+      }
+    );
+
+    const previewPill = makeBtn(
+      '⏩ Preview: Thu, Jan 4 · 9:15 AM <span class="chip">Return to live</span>',
+      "bar-btn preview-pill" + (lockedPrefs ? " blocked" : ""),
+      () => {
+        if (lockedPrefs) triggerBlocked("Preview pill");
+        else fbText.innerHTML = "<strong>Allowed:</strong> Exited preview mode back to live time.";
+      }
+    );
+
+    const agendaSwitch = makeBtn("Upcoming | Full day", "bar-btn" + (lockedTotal ? " blocked" : ""), () => {
+      if (lockedTotal) triggerBlocked("Upcoming / Full day switch");
+      else fbText.innerHTML = "<strong>Allowed:</strong> Switched agenda mode (interactive in Preferences mode).";
+    });
+
+    const scaleSwitch = makeBtn("12 hours | 1 hour", "bar-btn" + (lockedTotal ? " blocked" : ""), () => {
+      if (lockedTotal) triggerBlocked("12h / 1h scale switch");
+      else fbText.innerHTML = "<strong>Allowed:</strong> Switched dial scale (interactive in Preferences mode).";
+    });
+
+    const timerBtn = makeBtn("⏱ Timer", "bar-btn" + (lockedTotal ? " blocked" : ""), () => {
+      if (lockedTotal) triggerBlocked("⏱ Timer");
+      else fbText.innerHTML = "<strong>Allowed:</strong> Opened Timer setup popover.";
+    });
+
+    const spacer = document.createElement("div");
+    spacer.className = "bar-spacer";
+
+    simBar.append(menuBtn);
+    if (state.placement === "left") simBar.append(lockBtnEl);
+    if (state.preview === "on") simBar.append(previewPill);
+    simBar.append(spacer, agendaSwitch, scaleSwitch, timerBtn);
+    if (state.placement === "right") simBar.append(lockBtnEl);
+
+    statePill.textContent = state.unlocked
+      ? "🔓 UNLOCKED (auto-relocks in 5 min)"
+      : `🔒 LOCKED (${state.level === "total" ? "Total" : "Preferences"} mode)`;
+    statePill.style.color = state.unlocked ? "var(--unlocked)" : "var(--locked)";
+    relockBtn.hidden = !state.unlocked;
+
+    startTimerAction.className = "mini-action-btn" + (lockedTotal ? " blocked" : "");
+    startTimerAction.textContent = lockedTotal
+      ? "🔒 Start Timer Until Event Ends (blocked in Total)"
+      : "⏱ Start Timer Until Event Ends (30m)";
+  }
+
+  function renderKeypad() {
+    const maxLen = state.pinMode === "fixed4" ? 4 : 6;
+    pinDots.textContent = "";
+    if (state.pinMode === "var46") {
+      // Locked D5-B: show only entered dots — zero empty placeholder dots before typing
+      for (let i = 0; i < state.entered.length; i++) {
+        const d = document.createElement("span");
+        d.className = "pin-dot filled";
+        pinDots.append(d);
+      }
+      if (state.entered.length === 0) {
+        const hint = document.createElement("span");
+        hint.style.cssText = "font-size:0.8rem;color:var(--muted-foreground);";
+        hint.textContent = "Enter 4–6 digit PIN";
+        pinDots.append(hint);
+      }
+    } else {
+      for (let i = 0; i < maxLen; i++) {
+        const d = document.createElement("span");
+        d.className = "pin-dot" + (i < state.entered.length ? " filled" : "");
+        pinDots.append(d);
+      }
+    }
+    pinSubmitRow.hidden = state.pinMode === "fixed4";
+    pinUnlockBtn.disabled = state.entered.length < 4;
+
+    if (keypad.childElementCount === 0) {
+      const keys = ["1","2","3","4","5","6","7","8","9","Clear","0","⌫"];
+      for (const k of keys) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "key-btn" + (k === "Clear" || k === "⌫" ? " action" : "");
+        b.textContent = k;
+        b.addEventListener("click", () => handleKey(k));
+        keypad.append(b);
+      }
+    }
+  }
+
+  function submitPin() {
+    if (state.entered === "1234") {
+      state.unlocked = true;
+      state.entered = "";
+      state.fails = 0;
+      pinStatus.textContent = "Unlocked! Auto-relocks after 5 min idle.";
+      pinStatus.className = "pin-status ok";
+      fbText.innerHTML = "<strong>Unlocked via server verifyLockPin (salted SHA-256):</strong> Controls are now active; tap <strong>🔓</strong> when done to lock immediately.";
+      renderAll();
+    } else {
+      state.fails += 1;
+      state.entered = "";
+      pinStatus.textContent = state.fails >= 5
+        ? "Too many attempts — wait 30 s cooldown."
+        : `Incorrect PIN (demo PIN is 1234 · attempt ${state.fails}/5)`;
+      pinStatus.className = "pin-status error";
+      renderKeypad();
+    }
+  }
+
+  function handleKey(k) {
+    const maxLen = state.pinMode === "fixed4" ? 4 : 6;
+    if (k === "Clear") {
+      state.entered = "";
+      pinStatus.textContent = "56×54 px touch targets · masked digits";
+      pinStatus.className = "pin-status";
+    } else if (k === "⌫") {
+      state.entered = state.entered.slice(0, -1);
+    } else if (state.entered.length < maxLen) {
+      state.entered += k;
+      if (state.pinMode === "fixed4" && state.entered.length === 4) {
+        renderKeypad();
+        setTimeout(submitPin, 120);
+        return;
+      }
+    }
+    renderKeypad();
+  }
+
+  pinUnlockBtn.addEventListener("click", submitPin);
+  relockBtn.addEventListener("click", () => { state.unlocked = false; renderAll(); });
+  startTimerAction.addEventListener("click", () => {
+    if (!state.unlocked && state.level === "total") triggerBlocked("Event Details: Start Timer");
+    else fbText.innerHTML = "<strong>Allowed:</strong> Started class timer from Event Details Card.";
+  });
+  dismissChimeAction.addEventListener("click", () => {
+    fbText.innerHTML = "<strong>Allowed (D2-A):</strong> Silenced repeating expired timer chime without requiring PIN entry.";
+  });
+
+  document.querySelectorAll(".seg").forEach((seg) => {
+    const group = seg.dataset.group;
+    seg.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        seg.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state[group] = btn.dataset.val;
+        state.entered = "";
+        renderAll();
+      });
+    });
+  });
+
+  function renderAll() {
+    renderBar();
+    renderKeypad();
+  }
+  renderAll();
+})();
+</script>
+</body>
+</html>
