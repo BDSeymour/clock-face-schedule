@@ -1408,4 +1408,189 @@ describe("bootDisplay coordinator (#156)", () => {
     ).toHaveLength(0);
     expect(mutedBtn.textContent).toBe("Dismiss");
   });
+
+  it("opens the side drawer, live-applies preference edits without interrupting an active timer, clears URL overrides, and syncs all surfaces on 2-tap Reset (#275)", async () => {
+    const fixtures = createDomFixtures({
+      demo: true,
+      wire: "dialScale=1h;showSeconds=0;showEventDurations=1;timeFormat=12h;showAgendaPanel=1;showDigitalTimes=1;agendaSide=right",
+      deploymentWire: "",
+      attrs: {
+        "data-durations": "0",
+        "data-time-format": "24h",
+        "data-panel": "1",
+        "data-times": "1",
+        "data-agenda-side": "left",
+        "data-scale": "1h",
+      },
+    });
+    mockBox(fixtures.board, () => makeRect(0, 0, 1920, 1000));
+    mockBox(fixtures.dial, () => makeRect(0, 0, 1400, 1000));
+    mockBox(fixtures.panel, () => makeRect(1400, 0, 420, 1000));
+
+    const timers = createManualTimers();
+    const savedWires: string[] = [];
+    const resetWires: string[] = [];
+    let currentSearch =
+      "?demo=1&now=04:15&freeze=1&scale=1h&durations=0&timeFormat=24h&panel=1&times=1&agendaSide=left";
+    const replacedUrls: string[] = [];
+
+    const handle = bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(2026, 11, 28, 4, 15, 0, 0),
+      clockPin: null,
+      callServer: async <T>(name: string, wire?: unknown): Promise<T> => {
+        if (name === "savePreferences") savedWires.push(String(wire ?? ""));
+        if (name === "resetPreferences") resetWires.push(String(wire ?? ""));
+        return "" as unknown as T;
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: () => currentSearch,
+      replaceUrl: (next) => {
+        currentSearch = next;
+        replacedUrls.push(next);
+      },
+      reducedMotion: () => true,
+    });
+
+    // Initial overrides apply: scale=1h, showSeconds=0, durations=0, timeFormat=24h, agendaSide=left.
+    expect(fixtures.dial.querySelector('[data-testid="second-hand"]')).toBeNull();
+    expect(fixtures.board.dataset["agendaSide"]).toBe("left");
+    expect(fixtures.panel.hasAttribute("hidden")).toBe(false);
+
+    // Start a timer first — drawer toggles & reset must NOT interrupt it.
+    const timerBtn = fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    timerBtn.click();
+    (fixtures.display.querySelector('[data-preset-minutes="5"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    expect(timerBtn.dataset["timerState"]).toBe("running");
+
+    // Open menu drawer -> closes popover/details if any, sets aria-expanded="true".
+    const menuBtn = fixtures.bar.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement;
+    menuBtn.click();
+    expect(menuBtn.getAttribute("aria-expanded")).toBe("true");
+    const drawer = fixtures.display.querySelector('[data-testid="side-drawer-backdrop"]') as HTMLElement;
+    expect(drawer.hasAttribute("hidden")).toBe(false);
+
+    // Toggle Second hand ON -> immediate live clock-face update.
+    (drawer.querySelector('[data-testid="pref-show-seconds"]') as HTMLButtonElement).click();
+    expect(fixtures.dial.querySelector('[data-testid="second-hand"]')).not.toBeNull();
+
+    // Toggle Event durations ON -> clears conflicting ?durations=0 & data-durations.
+    (drawer.querySelector('[data-testid="pref-show-event-durations"]') as HTMLButtonElement).click();
+    expect(fixtures.dial.dataset["durations"]).toBeUndefined();
+    expect(currentSearch).not.toContain("durations=");
+    expect(currentSearch).toContain("now=04:15");
+
+    // Toggle Time format to 12h -> clears conflicting ?timeFormat=24h & data-time-format.
+    (drawer.querySelector('[data-testid="pref-time-format-12h"]') as HTMLInputElement).click();
+    expect(fixtures.dial.dataset["timeFormat"]).toBeUndefined();
+    expect(currentSearch).not.toContain("timeFormat=");
+
+    // Toggle Agenda side to right -> board flips right, clears ?agendaSide=left.
+    (drawer.querySelector('[data-testid="pref-agenda-side-right"]') as HTMLInputElement).click();
+    expect(fixtures.board.dataset["agendaSide"]).toBe("right");
+    expect(currentSearch).not.toContain("agendaSide=");
+
+    // Toggle Agenda panel OFF -> panel hides, dependent controls dim, clears ?panel=1.
+    (drawer.querySelector('[data-testid="pref-show-agenda-panel"]') as HTMLButtonElement).click();
+    expect(fixtures.panel.hasAttribute("hidden")).toBe(true);
+    expect(currentSearch).not.toContain("panel=");
+    expect(
+      (drawer.querySelector('[data-testid="pref-show-digital-times"]') as HTMLButtonElement).disabled
+    ).toBe(true);
+
+    // Active timer was never interrupted by live preference edits.
+    expect(timerBtn.dataset["timerState"]).toBe("running");
+
+    // Confirm 2-tap Reset -> calls preferences.reset, clears remaining URL overrides, syncs scale switch back to 12h, re-shows panel, re-enables controls.
+    (drawer.querySelector('[data-testid="pref-reset-button"]') as HTMLButtonElement).click();
+    expect(resetWires).toHaveLength(0);
+    (drawer.querySelector('[data-testid="pref-reset-confirm"]') as HTMLButtonElement).click();
+    // Flush the single-flight preference queue so the preceding in-flight save settles before reset sends.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resetWires).toHaveLength(1);
+    expect(currentSearch).not.toContain("scale=");
+    expect(currentSearch).not.toContain("times=");
+    expect(currentSearch).toContain("now=04:15");
+    expect(fixtures.panel.hasAttribute("hidden")).toBe(false);
+    expect(
+      (fixtures.bar.querySelector('.scale-switch') as HTMLElement).dataset["scale"]
+    ).toBe("12h");
+    expect(
+      (drawer.querySelector('[data-testid="pref-show-digital-times"]') as HTMLButtonElement).disabled
+    ).toBe(false);
+    expect(
+      drawer.querySelector('[data-testid="pref-show-seconds"]')?.getAttribute("aria-checked")
+    ).toBe("true");
+    expect(timerBtn.dataset["timerState"]).toBe("running");
+
+    // Escape closes drawer and restores focus to hamburger button.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(drawer.hasAttribute("hidden")).toBe(true);
+    expect(menuBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(menuBtn);
+
+    // stop() cleans up the drawer DOM and listeners.
+    menuBtn.click();
+    expect(drawer.hasAttribute("hidden")).toBe(false);
+    handle.stop();
+    expect(drawer.isConnected).toBe(false);
+    expect(replacedUrls.length).toBeGreaterThan(0);
+    expect(savedWires.length).toBeGreaterThan(0);
+  });
+
+  it("closes an open drawer when opening the timer setup popover or event details card (#275)", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(2026, 11, 28, 4, 15, 0, 0),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>() => "" as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+
+    const menuBtn = fixtures.bar.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement;
+    const timerBtn = fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    const drawer = fixtures.display.querySelector('[data-testid="side-drawer-backdrop"]') as HTMLElement;
+
+    // Opening timer popover closes open drawer.
+    menuBtn.click();
+    expect(drawer.hasAttribute("hidden")).toBe(false);
+    timerBtn.click();
+    expect(drawer.hasAttribute("hidden")).toBe(true);
+    expect(menuBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(fixtures.display.querySelector('[data-testid="timer-setup-popover"]')).not.toBeNull();
+
+    // Opening drawer closes open timer popover.
+    menuBtn.click();
+    expect(drawer.hasAttribute("hidden")).toBe(false);
+    expect(fixtures.display.querySelector('[data-testid="timer-setup-popover"]')).toBeNull();
+
+    // Opening event details closes open drawer.
+    const eventTarget = fixtures.dial.querySelector("[data-event-id]") as Element;
+    eventTarget.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(drawer.hasAttribute("hidden")).toBe(true);
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).not.toBeNull();
+
+    // Opening drawer closes open event details.
+    menuBtn.click();
+    expect(drawer.hasAttribute("hidden")).toBe(false);
+    expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+  });
 });

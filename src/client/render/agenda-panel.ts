@@ -123,6 +123,12 @@ export interface AgendaPanelHandle {
   setAgendaSide(side: ResolvedAgendaSide): void;
   /** Switch between `"scrolling"` and whole-day `"day"` agenda modes (#41). */
   setAgendaMode(mode: AgendaMode): void;
+  /** Toggle duration text on timed agenda cards in place (#275). */
+  setShowDurations(show: boolean): void;
+  /** Toggle clock time ranges on timed agenda cards in place (#275). */
+  setShowDigitalTimes(show: boolean): void;
+  /** Switch between `"12h"` and `"24h"` clock time formatting in place (#275). */
+  setTimeFormat(format: TimeFormat): void;
   /**
    * The event ids the column is currently naming (#172), excluding synthetic gap cards.
    */
@@ -214,6 +220,9 @@ export function agendaPanel({
   let currentMode: PanelMode = mode;
   let currentAgendaSide: ResolvedAgendaSide = agendaSide;
   let currentAgendaMode: AgendaMode = agendaMode;
+  let currentShowDurations = showDurations;
+  let currentShowDigitalTimes = showDigitalTimes;
+  let currentTimeFormat: TimeFormat = timeFormat;
   let currentWidth =
     currentMode === "bottom"
       ? bottomWidth && Number.isFinite(bottomWidth) && bottomWidth > 0
@@ -277,10 +286,10 @@ export function agendaPanel({
     const baseEntries = agendaEntries(
       currentEvents,
       currentTime,
-      showDurations,
-      timeFormat,
+      currentShowDurations,
+      currentTimeFormat,
       currentAgendaMode,
-      showDigitalTimes
+      currentShowDigitalTimes
     );
     const gapEntry =
       currentAgendaMode === "scrolling" ? eventGapEntry(currentEvents, currentTime) : null;
@@ -592,6 +601,21 @@ export function agendaPanel({
     setAgendaMode(next: AgendaMode): void {
       if (next === currentAgendaMode) return;
       currentAgendaMode = next;
+      invalidateAndRender();
+    },
+    setShowDurations(next: boolean): void {
+      if (next === currentShowDurations) return;
+      currentShowDurations = next;
+      invalidateAndRender();
+    },
+    setShowDigitalTimes(next: boolean): void {
+      if (next === currentShowDigitalTimes) return;
+      currentShowDigitalTimes = next;
+      invalidateAndRender();
+    },
+    setTimeFormat(next: TimeFormat): void {
+      if (next === currentTimeFormat) return;
+      currentTimeFormat = next;
       invalidateAndRender();
     },
     namedIds(): Set<string> {

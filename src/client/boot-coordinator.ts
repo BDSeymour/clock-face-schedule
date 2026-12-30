@@ -49,7 +49,7 @@ import {
   decodeActiveTimer,
   encodeActiveTimer,
 } from "../shared/active-timer";
-import { PREFERENCES, resolveOverride } from "../shared/preferences";
+import { PREFERENCE_KEYS, PREFERENCES, resolveOverride } from "../shared/preferences";
 import { readClockPin } from "./clock-pin";
 import {
   type EventDetailsCardHandle,
@@ -78,7 +78,17 @@ import {
   timerFace,
 } from "./render/timer-face";
 import { type ScheduleStatus, describeStatus, nextStatus } from "./schedule-status";
-import { prefersReducedMotion, scaleSwapper, withQueryParam } from "./scale-swap";
+import {
+  prefersReducedMotion,
+  scaleSwapper,
+  withQueryParam,
+  withoutQueryParams,
+} from "./scale-swap";
+import {
+  type SideDrawerHandle,
+  type SideDrawerPreferences,
+  sideDrawer,
+} from "./side-drawer";
 import { type TeacherBarHandle, type TeacherBarTimerView, teacherBar } from "./teacher-bar";
 import { getCompletionAudioContext, playCompletionCue } from "./timer-audio-cue";
 import {
@@ -194,6 +204,7 @@ export interface TrackBoardLayoutOptions {
 
 export interface BoardLayoutController {
   apply: () => void;
+  setPanelPermitted: (permitted: boolean) => void;
   stop: () => void;
 }
 
@@ -251,6 +262,33 @@ function recordMountParam(
     replaceUrl(withQueryParam(readSearch(), param, value));
   } catch (error) {
     console.warn(`${param} not written to the URL — ${(error as Error).message}`);
+  }
+}
+
+function clearMountParams(
+  mount: Element,
+  entries: readonly { datasetKey: string; param: string }[],
+  readSearch: () => string,
+  replaceUrl: (nextSearch: string) => void
+): void {
+  const paramsToDrop: string[] = [];
+  const currentQuery = new URLSearchParams(readSearch());
+
+  for (const { datasetKey, param } of entries) {
+    if (mount instanceof HTMLElement && mount.dataset[datasetKey] !== undefined) {
+      delete mount.dataset[datasetKey];
+    }
+    if (currentQuery.has(param)) {
+      paramsToDrop.push(param);
+    }
+  }
+
+  if (paramsToDrop.length === 0) return;
+
+  try {
+    replaceUrl(withoutQueryParams(readSearch(), paramsToDrop));
+  } catch (error) {
+    console.warn(`${paramsToDrop.join(", ")} not cleared from the URL — ${(error as Error).message}`);
   }
 }
 
@@ -501,8 +539,10 @@ export function trackBoardLayout({
   observeResize = defaultObserveResize,
   onLayoutChange,
 }: TrackBoardLayoutOptions): BoardLayoutController {
+  let currentPanelPermitted = panelPermitted;
+
   const apply = (): void => {
-    const layout = resolvePanelLayout(board, panelHost, statusLine, panelPermitted);
+    const layout = resolvePanelLayout(board, panelHost, statusLine, currentPanelPermitted);
     const shown = layout !== null;
     if (board instanceof HTMLElement) {
       const nextMode = layout?.mode ?? "";
@@ -543,7 +583,15 @@ export function trackBoardLayout({
 
   apply();
   const stop = observeResize(board, apply);
-  return { apply, stop };
+  return {
+    apply,
+    setPanelPermitted(permitted: boolean): void {
+      if (permitted === currentPanelPermitted) return;
+      currentPanelPermitted = permitted;
+      apply();
+    },
+    stop,
+  };
 }
 
 /**
@@ -573,7 +621,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   const replaceUrl =
     deps.replaceUrl ??
     ((nextSearch: string) => {
-      window.history.replaceState(window.history.state, "", nextSearch + window.location.hash);
+      const target = nextSearch === "" ? window.location.pathname : nextSearch;
+      window.history.replaceState(window.history.state, "", target + window.location.hash);
     });
 
   const setIntervalFn =
@@ -664,30 +713,35 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   const overrides = deps.overrides ?? readOverrideLayers(dial, readSearch());
   const stored = preferences.get();
   let currentScale = resolveOverride(PREFERENCES.dialScale, overrides.scale, stored.dialScale);
-  const showDurations = resolveOverride(
+  let currentShowSeconds = stored.showSeconds;
+  let currentShowDurations = resolveOverride(
     PREFERENCES.showEventDurations,
     overrides.durations,
     stored.showEventDurations
   );
-  const showDigitalTimes = resolveOverride(
+  let currentShowDigitalTimes = resolveOverride(
     PREFERENCES.showDigitalTimes,
     overrides.times,
     stored.showDigitalTimes
   );
-  const timeFormat = resolveOverride(PREFERENCES.timeFormat, overrides.timeFormat, stored.timeFormat);
-  const panelPermitted =
+  let currentTimeFormat = resolveOverride(
+    PREFERENCES.timeFormat,
+    overrides.timeFormat,
+    stored.timeFormat
+  );
+  let currentPanelPermitted =
     deps.panelPermitted ??
     resolveOverride(PREFERENCES.showAgendaPanel, overrides.panel, stored.showAgendaPanel);
 
-  notices = clockPin ? [describeClockPin(clockPin, new Date(), timeFormat)] : [];
-  const agendaSidePreference = resolveOverride(
+  notices = clockPin ? [describeClockPin(clockPin, new Date(), currentTimeFormat)] : [];
+  let currentAgendaSidePreference = resolveOverride(
     PREFERENCES.agendaSide,
     overrides.agendaSide,
     stored.agendaSide
   );
   let currentAgendaMode: AgendaMode = parseAgendaMode(overrides.agendaMode);
   let currentAgendaSide: ResolvedAgendaSide =
-    agendaSidePreference === "left" ? "left" : "right";
+    currentAgendaSidePreference === "left" ? "left" : "right";
   let currentEvents: ClockEventInput[] = [];
 
   // One read for the whole load so dial, panel, and demo fixture anchor agree on the instant (#152).
@@ -706,10 +760,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   const labelLocus: LabelLocus = parseLabelLocus(overrides.locus, labelPlacement);
   const clock = analogClock({
     events: [],
-    showSeconds: effectiveShowSeconds(preferences.get().showSeconds, undefined),
+    showSeconds: effectiveShowSeconds(currentShowSeconds, undefined),
     time: loadedAt,
     scale: currentScale,
-    showDurations,
+    showDurations: currentShowDurations,
     panelAnchors,
     agendaSide: currentAgendaSide,
     panelEdgeX: null,
@@ -732,9 +786,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     ? agendaPanel({
         events: [],
         time: loadedAt,
-        showDurations,
-        showDigitalTimes,
-        timeFormat,
+        showDurations: currentShowDurations,
+        showDigitalTimes: currentShowDigitalTimes,
+        timeFormat: currentTimeFormat,
         agendaSide: currentAgendaSide,
         agendaMode: currentAgendaMode,
         interactive: true,
@@ -756,7 +810,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       windowEnd
     );
     const nextSide = chooseAgendaSide({
-      preference: agendaSidePreference,
+      preference: currentAgendaSidePreference,
       currentSide: currentAgendaSide,
       upcomingAngles,
     });
@@ -790,7 +844,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     statusLine,
     clock,
     panel,
-    panelPermitted,
+    panelPermitted: currentPanelPermitted,
     clientWidth: clientWidthFn,
     observeResize: deps.observeResize,
     onLayoutChange: () => {
@@ -808,6 +862,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   let barHandle: TeacherBarHandle | null = null;
+  let drawerHandle: SideDrawerHandle | null = null;
   let activeTimer: TimerState | null = null;
   let activeTimerSettings: ActiveTimerSettings = {
     style: preferences.get().timerStyle,
@@ -1334,9 +1389,14 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     };
   }
 
+  function closeDrawer(restoreFocus = false): void {
+    drawerHandle?.close({ restoreFocus });
+  }
+
   function openEventDetails(eventId: string): void {
     const event = currentEvents.find((item) => item.id === eventId);
     if (!event) return;
+    closeDrawer(false);
     closePopover(false);
     closeEventDetails();
     detailsPreviousFocus = document.activeElement instanceof Element ? document.activeElement : null;
@@ -1345,7 +1405,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const handle = eventDetailsCard({
       event,
       now: now(),
-      timeFormat,
+      timeFormat: currentTimeFormat,
       isTopmost: () => clearDialogHandle === null && popoverHandle === null,
       onStartTimerUntilEnd: (remainingSec) => {
         if (activeTimer && activeTimer.status !== "finished") {
@@ -1433,6 +1493,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
 
   function openPopover(): void {
     if (popoverHandle) return;
+    closeDrawer(false);
     closeEventDetails();
     const prefs = preferences.get();
     const popover = timerSetupPopover({
@@ -1543,13 +1604,149 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     clock.setTime(lastTickAt);
   }
 
+  function drawerPreferenceSnapshot(): SideDrawerPreferences {
+    return {
+      showSeconds: currentShowSeconds,
+      showEventDurations: currentShowDurations,
+      timeFormat: currentTimeFormat,
+      showAgendaPanel: currentPanelPermitted,
+      showDigitalTimes: currentShowDigitalTimes,
+      agendaSide: currentAgendaSidePreference,
+    };
+  }
+
+  function refreshTimeFormatNotices(): void {
+    notices = clockPin ? [describeClockPin(clockPin, new Date(), currentTimeFormat)] : [];
+    if (showingFixture) {
+      renderStatusLine();
+    } else {
+      showStatus();
+    }
+  }
+
+  function applyDrawerPreferencePatch(patch: Partial<SideDrawerPreferences>): void {
+    const paramsToClear: { datasetKey: string; param: string }[] = [];
+
+    if (patch.showSeconds !== undefined) {
+      currentShowSeconds = patch.showSeconds;
+      clock.setShowSeconds(effectiveShowSeconds(currentShowSeconds, undefined));
+    }
+
+    if (patch.showEventDurations !== undefined) {
+      currentShowDurations = patch.showEventDurations;
+      panel?.setShowDurations(currentShowDurations);
+      clock.setShowDurations(currentShowDurations);
+      paramsToClear.push({ datasetKey: "durations", param: "durations" });
+    }
+
+    if (patch.timeFormat !== undefined) {
+      currentTimeFormat = patch.timeFormat;
+      panel?.setTimeFormat(currentTimeFormat);
+      refreshTimeFormatNotices();
+      paramsToClear.push({ datasetKey: "timeFormat", param: "timeFormat" });
+    }
+
+    if (patch.showDigitalTimes !== undefined) {
+      currentShowDigitalTimes = patch.showDigitalTimes;
+      panel?.setShowDigitalTimes(currentShowDigitalTimes);
+      paramsToClear.push({ datasetKey: "times", param: "times" });
+    }
+
+    if (patch.showAgendaPanel !== undefined) {
+      currentPanelPermitted = patch.showAgendaPanel;
+      boardLayout.setPanelPermitted(currentPanelPermitted);
+      clock.setTime(lastTickAt);
+      paramsToClear.push({ datasetKey: "panel", param: "panel" });
+    }
+
+    if (patch.agendaSide !== undefined) {
+      currentAgendaSidePreference = patch.agendaSide;
+      updateAgendaSide(lastTickAt);
+      paramsToClear.push({ datasetKey: "agendaSide", param: "agendaSide" });
+    }
+
+    if (paramsToClear.length > 0) {
+      clearMountParams(dial, paramsToClear, readSearch, replaceUrl);
+    }
+
+    preferences.set(patch);
+  }
+
+  function resetAllPreferences(): void {
+    preferences.reset(PREFERENCE_KEYS);
+    clearMountParams(
+      dial,
+      [
+        { datasetKey: "scale", param: "scale" },
+        { datasetKey: "durations", param: "durations" },
+        { datasetKey: "times", param: "times" },
+        { datasetKey: "timeFormat", param: "timeFormat" },
+        { datasetKey: "panel", param: "panel" },
+        { datasetKey: "agendaSide", param: "agendaSide" },
+      ],
+      readSearch,
+      replaceUrl
+    );
+
+    const defaults = preferences.get();
+    currentShowSeconds = defaults.showSeconds;
+    currentShowDurations = defaults.showEventDurations;
+    currentShowDigitalTimes = defaults.showDigitalTimes;
+    currentTimeFormat = defaults.timeFormat;
+    currentPanelPermitted = defaults.showAgendaPanel;
+    currentAgendaSidePreference = defaults.agendaSide;
+
+    clock.setShowSeconds(effectiveShowSeconds(currentShowSeconds, undefined));
+    panel?.setShowDurations(currentShowDurations);
+    panel?.setShowDigitalTimes(currentShowDigitalTimes);
+    panel?.setTimeFormat(currentTimeFormat);
+    clock.setShowDurations(currentShowDurations);
+    boardLayout.setPanelPermitted(currentPanelPermitted);
+    updateAgendaSide(lastTickAt);
+    clock.setTime(lastTickAt);
+    refreshTimeFormatNotices();
+
+    if (defaults.dialScale !== currentScale) {
+      currentScale = defaults.dialScale;
+      barHandle?.setScale(currentScale);
+      swapDial(currentScale);
+    }
+
+    drawerHandle?.setValues(drawerPreferenceSnapshot());
+  }
+
+  function handleMenuBarClick(): void {
+    if (!drawerHandle) return;
+    if (drawerHandle.isOpen()) {
+      drawerHandle.close({ restoreFocus: true });
+      return;
+    }
+    closePopover(false);
+    closeEventDetails();
+    barHandle?.setMenuOpen(true);
+    drawerHandle.open();
+  }
+
   if (barHost) {
+    drawerHandle = sideDrawer({
+      initial: drawerPreferenceSnapshot(),
+      onChange: applyDrawerPreferencePatch,
+      onReset: resetAllPreferences,
+      onClose: () => barHandle?.setMenuOpen(false),
+      returnFocusTo: () => {
+        const trigger = barHost.querySelector('[data-testid="menu-bar-button"]');
+        return trigger instanceof HTMLElement ? trigger : null;
+      },
+    });
+    (displayRoot ?? document.body).append(drawerHandle.element);
+
     barHandle = teacherBar({
       scale: currentScale,
       onScaleChange: changeScale,
       agendaMode: currentAgendaMode,
       onAgendaModeChange: changeAgendaMode,
       onTimerClick: handleTimerBarClick,
+      onMenuClick: handleMenuBarClick,
     });
     barHost.append(barHandle.element);
   }
@@ -1612,6 +1809,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     closePopover();
     closeEventDetails();
     closeClearConfirmDialog();
+    if (drawerHandle) {
+      drawerHandle.destroy();
+      drawerHandle = null;
+    }
   }
 
   if (showingFixture) {
@@ -1624,7 +1825,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   let status: ScheduleStatus = { kind: "loading" };
 
   function showStatus(): void {
-    setStatusText(describeStatus(status, timeFormat));
+    setStatusText(describeStatus(status, currentTimeFormat));
   }
 
   function fetchWindow(): Promise<ClockEventInput[]> {

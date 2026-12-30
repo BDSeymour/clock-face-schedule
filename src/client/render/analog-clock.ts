@@ -277,6 +277,10 @@ export interface AnalogClockHandle {
    * No-op when neither has changed.
    */
   setAgendaLayout(side: ResolvedAgendaSide, panelEdgeX: number | null): void;
+  /** Toggle the second hand in place by rebuilding only the clock face (#275). */
+  setShowSeconds(show: boolean): void;
+  /** Toggle duration text on arcs and floating cards in place (#275). */
+  setShowDurations(show: boolean): void;
 }
 
 export function analogClock({
@@ -389,7 +393,9 @@ export function analogClock({
   const arcsLayer = svg("g", { "data-testid": "event-arcs-layer" });
   const leadersLayer = svg("g", { "data-testid": "agenda-leaders-layer" });
   const labelsLayer = svg("g", { "data-testid": "floating-labels-layer" });
-  let face = clockFace({ faceRadius, cx, cy, time, showSeconds, scale: scaleId });
+  let currentShowSeconds = showSeconds;
+  let currentShowDurations = showDurations;
+  let face = clockFace({ faceRadius, cx, cy, time, showSeconds: currentShowSeconds, scale: scaleId });
 
   // Leaders sit behind floating labels and face; face paints last so hands cover any bleed.
   element.append(arcsLayer, leadersLayer, labelsLayer, face.element);
@@ -550,7 +556,7 @@ export function analogClock({
           isElapsed: elapsed.has(event.id),
           bandThickness: arcThickness,
           nowAngle,
-          showDuration: showDurations,
+          showDuration: currentShowDurations,
           deepClusterEmoji: isDeepCluster,
           interactive,
         })
@@ -574,7 +580,7 @@ export function analogClock({
             // Empty for anything under a minute, which `fitLabelToWidth` then treats as a line
             // whose width is zero — so pass undefined instead and leave the card at its title. The
             // same path the whole dial takes with durations switched off (#178).
-            duration: showDurations
+            duration: currentShowDurations
               ? formatEventDuration(event.durationMinutes) || undefined
               : undefined,
             interactive,
@@ -787,7 +793,7 @@ export function analogClock({
         cx,
         cy,
         time: currentTime,
-        showSeconds,
+        showSeconds: currentShowSeconds,
         scale: scaleId,
       });
       element.replaceChild(replacement.element, face.element);
@@ -811,6 +817,28 @@ export function analogClock({
       if (side === currentAgendaSide && normalizedEdge === currentPanelEdgeX) return;
       currentAgendaSide = side;
       currentPanelEdgeX = normalizedEdge;
+      renderEvents();
+      describe();
+    },
+
+    setShowSeconds(next: boolean): void {
+      if (next === currentShowSeconds) return;
+      currentShowSeconds = next;
+      const replacement = clockFace({
+        faceRadius,
+        cx,
+        cy,
+        time: currentTime,
+        showSeconds: currentShowSeconds,
+        scale: scaleId,
+      });
+      element.replaceChild(replacement.element, face.element);
+      face = replacement;
+    },
+
+    setShowDurations(next: boolean): void {
+      if (next === currentShowDurations) return;
+      currentShowDurations = next;
       renderEvents();
       describe();
     },

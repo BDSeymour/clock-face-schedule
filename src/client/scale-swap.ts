@@ -36,6 +36,21 @@ export function withQueryParam(search: string, param: string, value: string): st
   return `?${[...kept, `${param}=${value}`].join("&")}`;
 }
 
+export function withoutQueryParams(search: string, params: readonly string[]): string {
+  const drop = new Set(params);
+  const kept = search
+    .replace(/^\?/, "")
+    .split("&")
+    .filter((pair) => {
+      if (pair === "") return false;
+      const eq = pair.indexOf("=");
+      const key = eq === -1 ? pair : pair.slice(0, eq);
+      return !drop.has(key);
+    });
+
+  return kept.length > 0 ? `?${kept.join("&")}` : "";
+}
+
 /** Whether the viewer has asked for less motion, guarded for environments without `matchMedia`. */
 export function prefersReducedMotion(): boolean {
   return (
