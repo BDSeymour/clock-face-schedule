@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Decision #3 (#275) — Side Navigation Drawer &amp; Preferences Scope</title>
+<style>
+  :root {
+    --page: #0c0e12;
+    --card: #16181d;
+    --card-hi: #1e222b;
+    --border: #6b7280;
+    --border-subtle: rgba(107, 114, 128, 0.35);
+    --fg: #f2f4f8;
+    --muted: #9aa3b2;
+    --destructive: #ef4444;
+    --destructive-light: #fca5a5;
+    --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 18px 22px 36px;
+    background: var(--page);
+    color: var(--fg);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    line-height: 1.45;
+  }
+  h1 { margin: 0 0 6px; font-size: 21px; font-weight: 650; }
+  h2 { margin: 20px 0 10px; font-size: 15.5px; font-weight: 650; color: #dbe4f3; }
+  p.lead { margin: 0 0 14px; color: var(--muted); font-size: 13.5px; max-width: 980px; }
+  .toolbar-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 18px;
+    padding: 11px 15px;
+    background: var(--card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    margin-bottom: 16px;
+    align-items: center;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .ctrl-label { color: var(--muted); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .seg {
+    display: inline-flex;
+    background: #0f1217;
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    overflow: hidden;
+  }
+  .seg button {
+    background: transparent;
+    color: var(--muted);
+    border: 0;
+    padding: 6px 11px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .seg button.active {
+    background: var(--accent);
+    color: #081018;
+    font-weight: 650;
+  }
+
+  /* Interactive Board Mockup (16:9 scaled preview) */
+  .stage-wrap {
+    position: relative;
+    width: 100%;
+    max-width: 1120px;
+    aspect-ratio: 16 / 9;
+    background: var(--page);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    overflow: hidden;
+    display: grid;
+    grid-template-rows: 58px 1fr;
+    box-shadow: 0 12px 36px rgba(0,0,0,0.55);
+  }
+  .mock-bar {
+    display: flex;
+    align-items: center;
+    padding: 0 18px;
+    gap: 12px;
+    border-bottom: 1px solid rgba(107, 114, 128, 0.16);
+  }
+  .hamburger-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .hamburger-btn:hover { background: var(--card-hi); }
+  .hamburger-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .bar-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .pill-switch {
+    display: inline-flex;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .pill-switch span {
+    padding: 5px 12px;
+    border-radius: 999px;
+    color: var(--muted);
+  }
+  .pill-switch span.lit {
+    background: var(--fg);
+    color: var(--page);
+  }
+  .timer-pill {
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .mock-board {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    padding: 16px 26px;
+    min-height: 0;
+  }
+  .mock-board.side-left { flex-direction: row-reverse; }
+  .dial-box {
+    height: 100%;
+    max-height: 510px;
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .dial-box svg { width: 100%; height: 100%; display: block; }
+
+  .agenda-col {
+    width: 220px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .agenda-col.hidden { display: none; }
+  .agenda-card {
+    border-radius: 8px;
+    padding: 9px 11px 9px 15px;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid;
+  }
+  .agenda-card .swatch {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 6px;
+  }
+  .agenda-card .title { font-size: 13px; font-weight: 650; }
+  .agenda-card .meta { font-size: 11.5px; margin-top: 2px; opacity: 0.92; }
+
+  /* Slide-over Drawer */
+  .drawer-scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(12, 14, 18, 0.35);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease;
+    z-index: 10;
+  }
+  .drawer-scrim.heavy { background: rgba(12, 14, 18, 0.72); }
+  .drawer-scrim.open { opacity: 1; pointer-events: auto; }
+
+  .drawer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(330px, 85%);
+    background: var(--card);
+    border-right: 1px solid var(--border);
+    box-shadow: 12px 0 36px rgba(0,0,0,0.6);
+    transform: translateX(-100%);
+    transition: transform 200ms ease;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px 12px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+  .drawer-header h3 { margin: 0; font-size: 15px; font-weight: 650; }
+  .close-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    color: var(--fg);
+    font-size: 18px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .close-btn:hover { background: var(--card-hi); }
+
+  .drawer-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .drawer-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .drawer-section + .drawer-section {
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .section-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin: 0 0 2px;
+  }
+  .live-preview-slot {
+    background: #101319;
+    border: 1px dashed rgba(125, 211, 252, 0.45);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 12px;
+    color: #bae6fd;
+  }
+  .pref-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 38px;
+  }
+  .pref-row.disabled { opacity: 0.42; pointer-events: none; }
+  .pref-label { font-size: 13.5px; font-weight: 500; color: var(--fg); }
+  .pref-sub { font-size: 11px; color: var(--muted); display: block; }
+
+  /* Toggle switch */
+  .toggle {
+    position: relative;
+    width: 44px;
+    height: 26px;
+    border-radius: 999px;
+    background: #0c0e12;
+    border: 1px solid var(--border);
+    cursor: pointer;
+    flex-shrink: 0;
+    padding: 0;
+  }
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: transform 150ms ease, background 150ms ease;
+  }
+  .toggle[aria-checked="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .toggle[aria-checked="true"]::after {
+    transform: translateX(18px);
+    background: #0c0e12;
+  }
+
+  /* Mini segmented */
+  .mini-seg {
+    display: inline-flex;
+    background: #0c0e12;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 2px;
+    flex-shrink: 0;
+  }
+  .mini-seg button {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .mini-seg button.active {
+    background: var(--fg);
+    color: var(--page);
+  }
+
+  .drawer-footer {
+    padding: 12px 16px;
+    border-top: 1px solid var(--border-subtle);
+    background: #12151a;
+    flex-shrink: 0;
+  }
+  .reset-btn {
+    width: 100%;
+    min-height: 40px;
+    border-radius: 8px;
+    background: transparent;
+    border: 1px solid rgba(239, 68, 68, 0.55);
+    color: var(--destructive-light);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .reset-btn:hover { background: rgba(239, 68, 68, 0.12); }
+  .reset-confirm-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .reset-confirm-row span { font-size: 12.5px; color: var(--destructive-light); flex: 1; font-weight: 600; }
+  .btn-danger {
+    padding: 7px 12px;
+    border-radius: 7px;
+    border: 0;
+    background: var(--destructive);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .btn-ghost {
+    padding: 7px 11px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--fg);
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  .cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    gap: 14px;
+    margin-top: 14px;
+    max-width: 1120px;
+  }
+  .info-card {
+    background: var(--card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 13px 15px;
+    font-size: 12.5px;
+  }
+  .info-card.rec { border-color: rgba(56, 189, 248, 0.55); }
+  .info-card h3 { margin: 0 0 6px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+  .badge {
+    font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16); color: #7dd3fc;
+  }
+  .badge.muted { background: rgba(154, 163, 178, 0.16); color: #cbd5e1; }
+  .info-card ul { margin: 6px 0 0; padding-left: 18px; color: #cfd6e4; }
+  .info-card li { margin-bottom: 4px; }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; background: #0f1217; padding: 1px 5px; border-radius: 4px; color: #cbd5e1; }
+  .wire-log {
+    margin-top: 10px;
+    max-width: 1120px;
+    padding: 9px 13px;
+    background: #101319;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    font-size: 12px;
+    color: var(--muted);
+    font-family: ui-monospace, Consolas, monospace;
+  }
+</style>
+</head>
+<body>
+  <h1>Decision #3 (#275) — Pop-Open Side Navigation Drawer &amp; Preferences Scope</h1>
+  <p class="lead">
+    Slide-over container and top-to-bottom section order (<strong>Live interaction</strong> above <strong>Saved preferences + Reset</strong>) are locked from <code>#275</code> Comment #1.
+    Use the controls below to test <strong>Option P1 vs. P2</strong>, backdrop dim, and live in-place board updates directly inside the interactive board mockup.
+  </p>
+
+  <div class="toolbar-meta">
+    <div class="ctrl-group">
+      <span class="ctrl-label">Preferences Scope</span>
+      <div class="seg" id="ctrl-scope">
+        <button data-val="p1" class="active">Option P1: 6 Display Prefs (Recommended)</button>
+        <button data-val="p2">Option P2: 10 Prefs (+ Timer Defaults)</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Backdrop Scrim</span>
+      <div class="seg" id="ctrl-scrim">
+        <button data-val="light" class="active">Light 35% (See Live Updates)</button>
+        <button data-val="heavy">Heavy 72% (Strong Dim)</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">#277 Live Slot</span>
+      <div class="seg" id="ctrl-live">
+        <button data-val="with277" class="active">Preview with #277 Slot</button>
+        <button data-val="only275">#275 Alone (Hidden Until #277)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Interactive Smart Board Mockup -->
+  <div class="stage-wrap" id="stage">
+    <div class="mock-bar">
+      <button class="hamburger-btn" id="btn-hamburger" type="button" aria-label="Open menu" aria-expanded="true">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <line x1="3" y1="5" x2="17" y2="5"></line>
+          <line x1="3" y1="10" x2="17" y2="10"></line>
+          <line x1="3" y1="15" x2="17" y2="15"></line>
+        </svg>
+      </button>
+      <div class="bar-right">
+        <div class="pill-switch"><span class="lit">Upcoming</span><span>Full day</span></div>
+        <div class="pill-switch"><span class="lit">12 hours</span><span>1 hour</span></div>
+        <div class="timer-pill">⏱ Timer</div>
+      </div>
+    </div>
+
+    <div class="mock-board" id="mock-board">
+      <div class="dial-box">
+        <svg id="mini-dial" viewBox="0 0 600 600"></svg>
+      </div>
+      <div class="agenda-col" id="agenda-col"></div>
+    </div>
+
+    <div class="drawer-scrim open" id="drawer-scrim"></div>
+    <aside class="drawer open" id="drawer" role="dialog" aria-label="Menu">
+      <div class="drawer-header">
+        <h3>Display Menu</h3>
+        <button class="close-btn" id="btn-close" type="button" aria-label="Close menu">&times;</button>
+      </div>
+      <div class="drawer-body" id="drawer-body"></div>
+      <div class="drawer-footer" id="drawer-footer"></div>
+    </aside>
+  </div>
+
+  <div class="wire-log" id="wire-log"></div>
+
+  <h2>Quantified Trade-Offs (1920×1080 Smart Board = 1.3896 px/u · Ground <code>--card #16181d</code> / <code>--page #0c0e12</code>)</h2>
+  <div class="cards-grid">
+    <div class="info-card rec">
+      <h3>Option P1: 6 Display Prefs + Reset <span class="badge">Recommended</span></h3>
+      <ul>
+        <li>Exposes the <strong>6 preferences with no existing UI</strong> (<code>showSeconds</code>, <code>showEventDurations</code>, <code>showDigitalTimes</code>, <code>timeFormat</code>, <code>showAgendaPanel</code>, <code>agendaSide</code>) + 2-tap Reset.</li>
+        <li>Zero duplicate controls (<code>dialScale</code> stays on top bar; timer defaults stay in Timer setup popover).</li>
+        <li>Height <code>~470 px</code> (<code>~620 px</code> once <code>#277</code> mounts above): fits on both <code>1920×1080</code> and <code>1366×768</code> with zero scroll, leaving room for future <code>#282</code> Language and <code>#81</code> Theme.</li>
+      </ul>
+    </div>
+    <div class="info-card">
+      <h3>Option P2: 10 Prefs (+ Timer Defaults) <span class="badge muted">Mirrors popover</span></h3>
+      <ul>
+        <li>Adds a second "Timer defaults" subsection mirroring <code>timerStyle</code>, <code>timerDirection</code>, <code>timerShowDigital</code>, and <code>timerMuted</code>.</li>
+        <li>One-stop audit of all saved settings, but duplicates the Timer popover and pushes total height to <code>~740 px</code> (scrolls on <code>768p</code> once <code>#277</code> mounts).</li>
+      </ul>
+    </div>
+    <div class="info-card rec">
+      <h3>Geometry, Contrast &amp; Live Behavior <span class="badge">Verified</span></h3>
+      <ul>
+        <li><strong>0 px dial height cost:</strong> <code>48×48 px</code> hamburger button sits left inside existing <code>8.2vh</code> (<code>88.56 px</code>) <code>#bar</code>; dial stays <code>833.76 px</code>.</li>
+        <li><strong>Live visibility:</strong> <code>340 px</code> drawer leaves <strong>82.3% (1,580 px)</strong> of a 1080p board visible; light <code>35%</code> scrim keeps live toggle changes unmistakable.</li>
+        <li><strong>Contrast on <code>--card #16181d</code>:</strong> text <code>#f2f4f8</code> = <strong>16.13:1</strong> · section headers <code>#9aa3b2</code> = <strong>6.98:1</strong> · active toggle <code>#38bdf8</code> = <strong>8.29:1</strong> · reset <code>#fca5a5</code> = <strong>9.36:1</strong>.</li>
+      </ul>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const DEFAULTS = {
+    showSeconds: true,
+    showEventDurations: true,
+    showDigitalTimes: true,
+    timeFormat: "12h",
+    showAgendaPanel: true,
+    agendaSide: "auto",
+    timerStyle: "bands",
+    timerDirection: "empties",
+    timerShowDigital: true,
+    timerMuted: false
+  };
+  let prefs = { ...DEFAULTS };
+  let ui = { scope: "p1", scrim: "light", liveSlot: "with277", open: true, confirmingReset: false };
+
+  const EVENTS = [
+    { title: "🍽️ Lunch", start12: "4:30–5:20A", start24: "04:30–05:20", dur: "50 min", color: "#eab308", text: "#000", startDeg: 135, endDeg: 160 },
+    { title: "🎂 Reading & Snacks", start12: "6:40–7:55A", start24: "06:40–07:55", dur: "1 hr 15", color: "#f97316", text: "#000", startDeg: 200, endDeg: 237.5 },
+    { title: "🧸 Free Play", start12: "8:20–9:25A", start24: "08:20–09:25", dur: "1 hr 5", color: "#a855f7", text: "#f2f4f8", startDeg: 250, endDeg: 282.5 },
+    { title: "🟢 Aftercare", start12: "10:50A–1:15P", start24: "10:50–13:15", dur: "2 hr 25", color: "#22c55e", text: "#000", startDeg: 325, endDeg: 360 },
+  ];
+
+  function polar(r, deg) {
+    const rad = ((deg - 90) * Math.PI) / 180;
+    return { x: +(300 + r * Math.cos(rad)).toFixed(1), y: +(300 + r * Math.sin(rad)).toFixed(1) };
+  }
+  function arcPath(rOut, rIn, s, e) {
+    const p1 = polar(rOut, s), p2 = polar(rOut, e), p3 = polar(rIn, e), p4 = polar(rIn, s);
+    const l = e - s > 180 ? 1 : 0;
+    return `M ${p1.x} ${p1.y} A ${rOut} ${rOut} 0 ${l} 1 ${p2.x} ${p2.y} L ${p3.x} ${p3.y} A ${rIn} ${rIn} 0 ${l} 0 ${p4.x} ${p4.y} Z`;
+  }
+  function textArc(r, s, e) {
+    const mid = ((s + e) / 2) % 360;
+    const bot = mid > 90 && mid < 270;
+    const p1 = polar(r, bot ? e : s), p2 = polar(r, bot ? s : e);
+    return `M ${p1.x} ${p1.y} A ${r} ${r} 0 0 ${bot ? 0 : 1} ${p2.x} ${p2.y}`;
+  }
+  function el(tag, attrs = {}, kids = []) {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    for (const k of kids) n.append(typeof k === "string" ? document.createTextNode(k) : k);
+    return n;
+  }
+
+  function renderBoard() {
+    const board = document.getElementById("mock-board");
+    board.classList.toggle("side-left", prefs.agendaSide === "left");
+
+    const svg = document.getElementById("mini-dial");
+    svg.innerHTML = "";
+    const defs = el("defs");
+    svg.append(defs);
+    svg.append(el("circle", { cx: 300, cy: 300, r: 204, fill: "#16181d", stroke: "#6b7280", "stroke-width": 1.5 }));
+    for (let i = 0; i < 12; i++) {
+      const lp = polar(172, i * 30);
+      svg.append(el("text", { x: lp.x, y: lp.y, "text-anchor": "middle", "dominant-baseline": "central", fill: "#f2f4f8", "font-size": 20, "font-weight": 500 }, [String(i === 0 ? 12 : i)]));
+    }
+    if (prefs.timeFormat === "12h") {
+      svg.append(el("text", { x: 300, y: 357, "text-anchor": "middle", "dominant-baseline": "central", fill: "#9aa3b2", "font-size": 16, "font-weight": 600 }, ["AM"]));
+    }
+    svg.append(
+      el("line", { x1: 300, y1: 300, x2: 382, y2: 368, stroke: "#f2f4f8", "stroke-width": 7, "stroke-linecap": "round" }),
+      el("line", { x1: 300, y1: 300, x2: 432, y2: 300, stroke: "#9aa3b2", "stroke-width": 5, "stroke-linecap": "round" })
+    );
+    if (prefs.showSeconds) {
+      svg.append(el("line", { x1: 300, y1: 300, x2: 300, y2: 120, stroke: "#ef4444", "stroke-width": 2.5, "stroke-linecap": "round" }));
+    }
+    svg.append(el("circle", { cx: 300, cy: 300, r: 7, fill: "#f2f4f8" }));
+
+    EVENTS.forEach((ev, idx) => {
+      svg.append(el("path", { d: arcPath(292, 216, ev.startDeg, ev.endDeg), fill: ev.color, "fill-opacity": 0.85, stroke: "#16181d", "stroke-width": 2 }));
+      const p1 = `dp-${idx}-1`, p2 = `dp-${idx}-2`;
+      const mid = (ev.startDeg + ev.endDeg) / 2;
+      const bot = mid > 90 && mid < 270;
+      const showDur = prefs.showEventDurations && ev.endDeg - ev.startDeg >= 24;
+      const r1 = showDur ? (bot ? 244 : 264) : 254;
+      defs.append(el("path", { id: p1, d: textArc(r1, ev.startDeg, ev.endDeg), fill: "none" }));
+      svg.append(el("text", { "font-size": 19, "font-weight": 500, fill: ev.text, "dominant-baseline": "central" }, [
+        el("textPath", { href: `#${p1}`, startOffset: "50%", "text-anchor": "middle" }, [ev.title.replace(/^[^\w]+ /, "")])
+      ]));
+      if (showDur) {
+        const r2 = bot ? 268 : 240;
+        defs.append(el("path", { id: p2, d: textArc(r2, ev.startDeg, ev.endDeg), fill: "none" }));
+        svg.append(el("text", { "font-size": 13.5, "font-weight": 400, fill: ev.text, "dominant-baseline": "central" }, [
+          el("textPath", { href: `#${p2}`, startOffset: "50%", "text-anchor": "middle" }, [ev.dur])
+        ]));
+      }
+    });
+
+    const col = document.getElementById("agenda-col");
+    col.classList.toggle("hidden", !prefs.showAgendaPanel);
+    col.innerHTML = "";
+    for (const ev of EVENTS) {
+      const card = document.createElement("div");
+      card.className = "agenda-card";
+      card.style.background = `${ev.color}d8`;
+      card.style.borderColor = ev.color;
+      card.style.color = ev.text;
+      const tStr = prefs.timeFormat === "24h" ? ev.start24 : ev.start12;
+      const metaParts = [];
+      if (prefs.showDigitalTimes) metaParts.push(tStr);
+      if (prefs.showEventDurations) metaParts.push(ev.dur);
+      card.innerHTML = `<div class="swatch" style="background:${ev.color}"></div><div class="title">${ev.title}</div>${metaParts.length ? `<div class="meta">${metaParts.join("  ")}</div>` : ""}`;
+      col.append(card);
+    }
+
+    const diff = Object.keys(DEFAULTS).filter((k) => prefs[k] !== DEFAULTS[k]).map((k) => `${k}=${prefs[k]}`);
+    document.getElementById("wire-log").textContent =
+      `Live PropertiesService diff: ${diff.length ? diff.join(";") : "(all defaults)"}  ·  Drawer open: ${ui.open}  ·  Agenda side: ${prefs.agendaSide}`;
+  }
+
+  function makeToggleRow(label, key, disabled = false, sub = "") {
+    const row = document.createElement("div");
+    row.className = `pref-row${disabled ? " disabled" : ""}`;
+    row.innerHTML = `<div><span class="pref-label">${label}</span>${sub ? `<span class="pref-sub">${sub}</span>` : ""}</div>`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toggle";
+    btn.setAttribute("role", "switch");
+    btn.setAttribute("aria-checked", String(prefs[key]));
+    btn.setAttribute("aria-label", label);
+    btn.addEventListener("click", () => {
+      prefs[key] = !prefs[key];
+      ui.confirmingReset = false;
+      renderAll();
+    });
+    row.append(btn);
+    return row;
+  }
+
+  function makeSegRow(label, key, options, disabled = false) {
+    const row = document.createElement("div");
+    row.className = `pref-row${disabled ? " disabled" : ""}`;
+    row.innerHTML = `<span class="pref-label">${label}</span>`;
+    const seg = document.createElement("div");
+    seg.className = "mini-seg";
+    for (const [val, txt] of options) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = txt;
+      if (prefs[key] === val) b.className = "active";
+      b.addEventListener("click", () => {
+        prefs[key] = val;
+        ui.confirmingReset = false;
+        renderAll();
+      });
+      seg.append(b);
+    }
+    row.append(seg);
+    return row;
+  }
+
+  function renderDrawer() {
+    const scrim = document.getElementById("drawer-scrim");
+    const drawer = document.getElementById("drawer");
+    scrim.classList.toggle("open", ui.open);
+    scrim.classList.toggle("heavy", ui.scrim === "heavy");
+    drawer.classList.toggle("open", ui.open);
+    document.getElementById("btn-hamburger").setAttribute("aria-expanded", String(ui.open));
+
+    const body = document.getElementById("drawer-body");
+    body.innerHTML = "";
+
+    if (ui.liveSlot === "with277") {
+      const secLive = document.createElement("section");
+      secLive.className = "drawer-section";
+      secLive.innerHTML = `<h4 class="section-title">Live interaction</h4><div class="live-preview-slot"><strong>Preview schedule (#277)</strong><br/>Date-time picker &amp; "Return to live" mount here in the next PR.</div>`;
+      body.append(secLive);
+    }
+
+    const secDisp = document.createElement("section");
+    secDisp.className = "drawer-section";
+    secDisp.innerHTML = `<h4 class="section-title">Display preferences</h4>`;
+    secDisp.append(
+      makeToggleRow("Second hand", "showSeconds"),
+      makeToggleRow("Event durations", "showEventDurations", false, "Arcs, labels & agenda"),
+      makeSegRow("Time format", "timeFormat", [["12h", "12h"], ["24h", "24h"]]),
+      makeToggleRow("Agenda panel", "showAgendaPanel"),
+      makeToggleRow("Agenda clock times", "showDigitalTimes", !prefs.showAgendaPanel),
+      makeSegRow("Agenda side", "agendaSide", [["auto", "Auto"], ["left", "Left"], ["right", "Right"]], !prefs.showAgendaPanel)
+    );
+    body.append(secDisp);
+
+    if (ui.scope === "p2") {
+      const secTimer = document.createElement("section");
+      secTimer.className = "drawer-section";
+      secTimer.innerHTML = `<h4 class="section-title">Timer defaults</h4>`;
+      secTimer.append(
+        makeSegRow("Visual style", "timerStyle", [["bands", "Bands"], ["pie", "Pie"]]),
+        makeSegRow("Direction", "timerDirection", [["empties", "Empties"], ["fills", "Fills"]]),
+        makeToggleRow("Digital readout", "timerShowDigital"),
+        makeToggleRow("Mute chime", "timerMuted")
+      );
+      body.append(secTimer);
+    }
+
+    const footer = document.getElementById("drawer-footer");
+    footer.innerHTML = "";
+    if (!ui.confirmingReset) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "reset-btn";
+      btn.textContent = "Reset to defaults";
+      btn.addEventListener("click", () => { ui.confirmingReset = true; renderDrawer(); });
+      footer.append(btn);
+    } else {
+      const row = document.createElement("div");
+      row.className = "reset-confirm-row";
+      row.innerHTML = `<span>Reset all preferences?</span>`;
+      const yes = document.createElement("button");
+      yes.type = "button";
+      yes.className = "btn-danger";
+      yes.textContent = "Reset";
+      yes.addEventListener("click", () => {
+        prefs = { ...DEFAULTS };
+        ui.confirmingReset = false;
+        renderAll();
+      });
+      const no = document.createElement("button");
+      no.type = "button";
+      no.className = "btn-ghost";
+      no.textContent = "Cancel";
+      no.addEventListener("click", () => { ui.confirmingReset = false; renderDrawer(); });
+      row.append(yes, no);
+      footer.append(row);
+    }
+  }
+
+  function renderAll() {
+    renderBoard();
+    renderDrawer();
+  }
+
+  document.getElementById("btn-hamburger").addEventListener("click", () => { ui.open = !ui.open; renderDrawer(); });
+  document.getElementById("btn-close").addEventListener("click", () => { ui.open = false; ui.confirmingReset = false; renderDrawer(); });
+  document.getElementById("drawer-scrim").addEventListener("click", () => { ui.open = false; ui.confirmingReset = false; renderDrawer(); });
+
+  function bindSeg(id, key) {
+    const root = document.getElementById(id);
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      ui[key] = b.dataset.val;
+      for (const x of root.querySelectorAll("button")) x.classList.toggle("active", x === b);
+      renderAll();
+    });
+  }
+  bindSeg("ctrl-scope", "scope");
+  bindSeg("ctrl-scrim", "scrim");
+  bindSeg("ctrl-live", "liveSlot");
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

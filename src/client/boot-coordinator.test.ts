@@ -417,7 +417,9 @@ describe("bootDisplay coordinator (#156)", () => {
       clearTimeout: timers.clearTimeout,
       observeResize: () => () => undefined,
       clientWidth: () => 1920,
-      locationSearch: "",
+      // Pin right-side panel explicitly: left-side leaders are suppressed (#267), and e1..e9 sit
+      // in the left semicircle so "auto" places the panel on the left.
+      locationSearch: "?agendaSide=right",
       replaceUrl: () => undefined,
       reducedMotion: () => true,
     });
@@ -464,6 +466,58 @@ describe("bootDisplay coordinator (#156)", () => {
 
     expect(hiddenPanelFixtures.panel.hasAttribute("hidden")).toBe(true);
     expect(hiddenPanelFixtures.dial.querySelector('[data-testid="floating-label-e1"]')).not.toBeNull();
+  });
+
+  it("auto-places left-semicircle events on the left with zero leaders and keeps floating labels (#267)", async () => {
+    const fixtures = createDomFixtures({ demo: false });
+    const timers = createManualTimers();
+    const now = new Date(2026, 11, 28, 9, 0, 0, 0);
+
+    mockBox(fixtures.board, () => makeRect(0, 0, 1920, 1000));
+    mockBox(fixtures.dial, () => makeRect(420, 0, 1400, 1000));
+    mockBox(fixtures.panel, () => makeRect(0, 0, 420, 1000));
+
+    // All upcoming events sit in the left semicircle [270°, 360°), so default "auto" (F1)
+    // resolves the agenda panel to "left"; Option O3 suppresses every cross-panel leader while
+    // keeping overflowing arcs on floating labels.
+    const events: ClockEventInput[] = Array.from({ length: 6 }, (_, idx) => {
+      const start = new Date(now.getTime() + (5 + idx * 20) * 60_000);
+      const end = new Date(start.getTime() + 15 * 60_000);
+      return {
+        id: `l${idx + 1}`,
+        title: `Left Event ${idx + 1} Long Title`,
+        startDate: start.toISOString(),
+        endDate: end.toISOString(),
+        isAllDay: false,
+        fallbackColor: "#3b82f6",
+      };
+    });
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => now,
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>(name: string): Promise<T> =>
+        (name === "getEvents" ? events : "") as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      clientWidth: () => 1920,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fixtures.board.dataset["agendaSide"]).toBe("left");
+    expect(fixtures.dial.querySelectorAll('[data-testid^="agenda-leader-"]')).toHaveLength(0);
+    expect(
+      fixtures.dial.querySelectorAll('[data-testid^="floating-label-rect-"]').length
+    ).toBeGreaterThan(0);
   });
 
   it("runs trackBoardLayout after append, observes #board, resolves wide/narrow/bottom notice-invariantly, and gates on panelPermitted", () => {

@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Decision #2 (#269) — Arc Duration Sizing &amp; Line-2 Sharing</title>
+<style>
+  :root {
+    --page: #0c0e12;
+    --card: #16181d;
+    --card-hi: #1d2129;
+    --border: #2a2f3a;
+    --fg: #f2f4f8;
+    --muted: #9aa3b2;
+    --accent: #38bdf8;
+    --good: #22c55e;
+    --warn: #eab308;
+    --bad: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px 24px 40px;
+    background: var(--page);
+    color: var(--fg);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    line-height: 1.45;
+  }
+  h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; }
+  h2 { margin: 22px 0 10px; font-size: 16px; font-weight: 650; color: #dbe4f3; }
+  h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+  p.lead { margin: 0 0 16px; color: var(--muted); font-size: 13.5px; max-width: 960px; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    padding: 12px 16px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 18px;
+    align-items: center;
+  }
+  .ctrl-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .ctrl-label { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .seg {
+    display: inline-flex;
+    background: #0f1217;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    overflow: hidden;
+  }
+  .seg button {
+    background: transparent;
+    color: var(--muted);
+    border: 0;
+    padding: 6px 11px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .seg button.active {
+    background: var(--accent);
+    color: #081018;
+    font-weight: 650;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+    gap: 16px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    gap: 14px;
+  }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .panel.recommended {
+    border-color: rgba(56, 189, 248, 0.55);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.2) inset;
+  }
+  .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .badge {
+    font-size: 11px;
+    font-weight: 650;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    white-space: nowrap;
+  }
+  .badge.warn { background: rgba(234, 179, 8, 0.16); color: #fde047; }
+  .badge.muted { background: rgba(154, 163, 178, 0.16); color: #cbd5e1; }
+  .svg-wrap {
+    background: var(--page);
+    border: 1px solid #222732;
+    border-radius: 10px;
+    padding: 8px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  svg.dial { width: 100%; max-width: 440px; height: auto; display: block; }
+  svg.closeup { width: 100%; max-width: 420px; height: auto; display: block; }
+  .notes {
+    margin: 10px 0 0;
+    padding-left: 18px;
+    font-size: 12.5px;
+    color: #cfd6e4;
+  }
+  .notes li { margin-bottom: 4px; }
+  .metric-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    margin-top: 8px;
+  }
+  .metric-table th, .metric-table td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid #232834;
+  }
+  .metric-table th { color: var(--muted); font-weight: 600; font-size: 11.5px; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pass { color: #4ade80; font-weight: 600; }
+  .tight { color: #facc15; font-weight: 600; }
+  .fail { color: #f87171; font-weight: 600; }
+  .footnote {
+    margin-top: 14px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    background: #101319;
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #cbd5e1;
+  }
+</style>
+</head>
+<body>
+  <h1>Decision #2 (#269) — Smaller Arc Durations &amp; Line-2 Sharing</h1>
+  <p class="lead">
+    Real 600-unit viewBox SVG <code>&lt;textPath&gt;</code> rendering (<code>1920×1080</code> smart board = <code>1.3896 px/u</code>, band ground <code>#0c0e12</code>).
+    Title text on a lone arc is <code>21.2576u</code> (<code>29.54 px</code>); proposed duration is <code>0.7× = 14.8803u</code> (<code>20.68 px</code>, matching agenda &amp; floating cards via <code>DURATION_FONT_RATIO = 0.7</code>).
+  </p>
+
+  <div class="controls">
+    <div class="ctrl-group">
+      <span class="ctrl-label">Dial Scene</span>
+      <div class="seg" id="ctrl-scene">
+        <button data-val="classroom1h" class="active">Jan 4 Classroom (1h)</button>
+        <button data-val="fixture12h">Fixture Stress (12h)</button>
+        <button data-val="bottomHalf">Bottom-Half Flip Check</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Separator</span>
+      <div class="seg" id="ctrl-sep">
+        <button data-val="dot" class="active">Middle dot ( · )</button>
+        <button data-val="space">Two spaces (  )</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Line-2 Baseline</span>
+      <div class="seg" id="ctrl-base">
+        <button data-val="alphabetic" class="active">Shared alphabetic (dy)</button>
+        <button data-val="central">Vertically centred (central)</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">1-Line Stack Radii</span>
+      <div class="seg" id="ctrl-stack">
+        <button data-val="tight" class="active">Tight-centred (+11.56u)</button>
+        <button data-val="symmetric">Symmetric (±13.82u)</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Inline Width Gate</span>
+      <div class="seg" id="ctrl-gate">
+        <button data-val="prop" class="active">Proportional ×1.05 (#230)</button>
+        <button data-val="flat">Flat 0.6× (arcCharBudget)</button>
+      </div>
+    </div>
+  </div>
+
+  <h2>1. Full Dial Comparison — Current <code>main</code> vs. Proposed Interactive Config</h2>
+  <div class="grid-2">
+    <div class="panel">
+      <div class="panel-header">
+        <h3>Current <code>main</code> (Baseline)</h3>
+        <span class="badge muted">21.26u duration · 1-line arcs only</span>
+      </div>
+      <div class="svg-wrap">
+        <svg id="svg-baseline" class="dial" viewBox="0 0 600 600" aria-label="Current main rendering"></svg>
+      </div>
+      <ul class="notes">
+        <li><code>Burning Bright Lesson</code> (60°), <code>🎂 Reading and Snacks</code> (45°), <code>🍽️ Lunch &amp; Recess</code> (37.5°), and <code>🔬 Science Lab</code> (30°) wrap to 2 lines and show <strong>no duration</strong>.</li>
+        <li>1-line durations render at full <code>21.26u</code> (<code>29.54 px</code>), competing visually with event names (<code>+7.73u</code> radial clearance).</li>
+      </ul>
+    </div>
+
+    <div class="panel recommended">
+      <div class="panel-header">
+        <h3 id="proposed-title">Proposed — Middle dot · Shared alphabetic · Tight-centred</h3>
+        <span class="badge" id="proposed-badge">14.88u (0.7×) · Line-2 sharing</span>
+      </div>
+      <div class="svg-wrap">
+        <svg id="svg-proposed" class="dial" viewBox="0 0 600 600" aria-label="Proposed rendering"></svg>
+      </div>
+      <ul class="notes" id="proposed-notes"></ul>
+    </div>
+  </div>
+
+  <h2>2. Close-Up Side-by-Side: Separator &amp; Baseline Alignment (Top Half)</h2>
+  <div class="grid-3">
+    <div class="panel recommended">
+      <div class="panel-header">
+        <h3>Option S2: Middle Dot (<code> · </code>) + Shared Alphabetic</h3>
+        <span class="badge">Recommended</span>
+      </div>
+      <div class="svg-wrap">
+        <svg id="svg-zoom-s2-alpha" class="closeup" viewBox="65 0 470 250"></svg>
+      </div>
+      <ul class="notes">
+        <li>Clean visual separation even when line 2 ends with a digit (<code>Group 2 · 15 min</code> vs <code>Group 2  15 min</code>).</li>
+        <li>Shared alphabetic baseline (<code>dy="+2.23"</code> on the <code>0.7×</code> <code>&lt;tspan&gt;</code>) anchors <code>Lesson</code> and <code>10 min</code> onto one curved reading floor.</li>
+        <li>Costs only <code>+4.9u</code> over two spaces under proportional width (<code>130.9u</code> vs <code>126.0u</code> on <code>Burning Bright Lesson</code>).</li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <h3>Option S1: Two Spaces (<code>  </code>) + Shared Alphabetic</h3>
+        <span class="badge muted">Matches wide cards</span>
+      </div>
+      <div class="svg-wrap">
+        <svg id="svg-zoom-s1-alpha" class="closeup" viewBox="65 0 470 250"></svg>
+      </div>
+      <ul class="notes">
+        <li>Zero punctuation noise; matches wide-mode agenda cards (where time range precedes duration).</li>
+        <li>On a curved arc with no time range, <code>Group 2  15 min</code> can visually merge at classroom distance.</li>
+        <li>Saves <code>4.9u</code> proportional / <code>8.9u</code> flat — rarely decisive except on borderline flat-budget arcs.</li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <h3>Option B2: Vertically Centred (<code>central</code>, no <code>dy</code>)</h3>
+        <span class="badge warn">~2.23u higher</span>
+      </div>
+      <div class="svg-wrap">
+        <svg id="svg-zoom-central" class="closeup" viewBox="65 0 470 250"></svg>
+      </div>
+      <ul class="notes">
+        <li>Default Chromium SVG <code>&lt;textPath dominant-baseline="central"&gt;</code> centres each <code>&lt;tspan&gt;</code> independently on the dashed centreline, lifting <code>10 min</code> <code>~2.23u</code> (<code>3.1 px</code> on 1080p) above <code>Lesson</code>'s baseline.</li>
+        <li>Cleaner code (zero <code>dy</code> tuning) and balanced badge-like feel; compare against Panel 1's shared alphabetic floor.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>3. Quantified Geometry, Slack &amp; Legibility Table (600u Dial · 1920×1080 = 1.3896 px/u)</h2>
+  <div class="panel">
+    <table class="metric-table">
+      <thead>
+        <tr>
+          <th>Arc / Stress Case</th>
+          <th>Lines (<code>fitTitleToArc</code>)</th>
+          <th>Inner Arc Circ.</th>
+          <th>Flat 0.6× (<code>  </code> / <code> · </code>)</th>
+          <th>Prop ×1.05 (<code>  </code> / <code> · </code>)</th>
+          <th>Notes &amp; Contrast (Ground <code>#0c0e12</code>)</th>
+        </tr>
+      </thead>
+      <tbody id="metrics-tbody"></tbody>
+    </table>
+    <p class="footnote">
+      <strong>Radial clearance check (lone arc, band <code>75.92u</code>, elapsed outline <code>5.3144u</code>, <code>usableHalf = 34.30u</code>):</strong>
+      2-line inline = <code>+7.73u</code> (zero extra lines) · 1-line stacked tight-centred (`0.7×` dur) = <code>+11.56u</code> both edges with <code>2.13u</code> ink gap (vs symmetric <code>±13.82u</code> which opens a <code>5.95u</code> gap) · 3-line stacked = <code>-2.26u</code> (impossible, confirms #145).
+      <strong>Legibility floor:</strong> 2-deep overlap ring has title <code>10.63u</code> → <code>0.7×</code> duration = <code>7.44u</code> (<code>10.34 px</code> on 1920×1080) — unreadable across a room, so the lone-arc <code>bandThickness</code> gate stays.
+      <strong>Multilingual (#281 / #282):</strong> <code>1小时30分</code> is <code>67.9u</code> CJK-true at <code>14.88u</code> (flat <code>0.6</code> underestimates at <code>53.6u</code>; proportional automatically picks up `#281`'s <code>1.0 em</code> CJK bucket).
+    </p>
+  </div>
+
+<script>
+(function () {
+  const CX = 300, CY = 300;
+  const BAND_INNER = 216.08, BAND_OUTER = 292, BAND = BAND_OUTER - BAND_INNER;
+  const TITLE_R = BAND_INNER + BAND * 0.5; // 254.04
+  const TITLE_FS = 21.2576;
+  const DUR_FS = 14.8803;
+  const INK = 1.2, GAP = 0.1;
+  const LINE_OFF = TITLE_FS * (INK + GAP) / 2; // 13.81744
+  const TIGHT_TITLE_OFF = ((TITLE_FS + DUR_FS) * INK + TITLE_FS * GAP) / 2 - (TITLE_FS * INK) / 2; // 9.9911
+  const TIGHT_DUR_OFF = ((TITLE_FS + DUR_FS) * INK + TITLE_FS * GAP) / 2 - (DUR_FS * INK) / 2; // 13.8174
+  const INNER_LINE_R = TITLE_R - LINE_OFF;
+  const CHAR_WIDTH_RATIO = 0.6;
+  const FONT_STACK = "system-ui, -apple-system, sans-serif";
+
+  const NARROW = " iltrfjI:.,;!'|()[]·";
+  const WIDE = "mwMW@%\u2026";
+  function isEmoji(ch) {
+    const cp = ch.codePointAt(0);
+    return cp > 0x2600 && !(cp >= 0x4e00 && cp <= 0x9fff);
+  }
+  function visualWidth(text) {
+    let w = 0;
+    for (const ch of [...text]) {
+      if (ch === "\uFE0F") continue;
+      w += isEmoji(ch) ? 2 : 1;
+    }
+    return w;
+  }
+  function propWidth(text, fs, weight = 400) {
+    let ems = 0;
+    for (const ch of [...text]) {
+      if (ch === "\uFE0F") continue;
+      if (isEmoji(ch)) ems += 1.38;
+      else if (NARROW.includes(ch)) ems += 0.33;
+      else if (WIDE.includes(ch)) ems += 0.9;
+      else if (ch >= "A" && ch <= "Z") ems += 0.68;
+      else ems += 0.52;
+    }
+    return ems * fs * (weight >= 600 ? 1.04 : 1);
+  }
+  function polar(cx, cy, r, deg) {
+    const rad = ((deg - 90) * Math.PI) / 180;
+    return { x: +(cx + r * Math.cos(rad)).toFixed(2), y: +(cy + r * Math.sin(rad)).toFixed(2) };
+  }
+  function describeArc(cx, cy, rOut, rIn, start, end) {
+    const sOut = polar(cx, cy, rOut, start), eOut = polar(cx, cy, rOut, end);
+    const sIn = polar(cx, cy, rIn, end), eIn = polar(cx, cy, rIn, start);
+    const large = end - start > 180 ? 1 : 0;
+    return `M ${sOut.x} ${sOut.y} A ${rOut} ${rOut} 0 ${large} 1 ${eOut.x} ${eOut.y} L ${sIn.x} ${sIn.y} A ${rIn} ${rIn} 0 ${large} 0 ${eIn.x} ${eIn.y} Z`;
+  }
+  function describeTextArc(cx, cy, r, start, end) {
+    const mid = (((start + end) / 2) % 360 + 360) % 360;
+    const isBottom = mid > 90 && mid < 270;
+    const from = isBottom ? end : start;
+    const to = isBottom ? start : end;
+    const p1 = polar(cx, cy, r, from), p2 = polar(cx, cy, r, to);
+    const large = Math.abs(end - start) > 180 ? 1 : 0;
+    const sweep = isBottom ? 0 : 1;
+    return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${large} ${sweep} ${p2.x} ${p2.y}`;
+  }
+  function svgEl(tag, attrs = {}, children = []) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+    }
+    for (const c of children) {
+      el.append(typeof c === "string" ? document.createTextNode(c) : c);
+    }
+    return el;
+  }
+  function arcCirc(span, r) { return (span / 360) * 2 * Math.PI * r; }
+  function charBudget(circ, fs) { return Math.floor(circ / (fs * CHAR_WIDTH_RATIO)); }
+
+  function inlineFits(line2, dur, span, sep, gate) {
+    const circ = arcCirc(span, INNER_LINE_R);
+    if (gate === "flat") {
+      const w = visualWidth(line2) * TITLE_FS * CHAR_WIDTH_RATIO
+        + visualWidth(sep) * DUR_FS * CHAR_WIDTH_RATIO
+        + visualWidth(dur) * DUR_FS * CHAR_WIDTH_RATIO;
+      return { ok: w <= circ, used: w, circ };
+    }
+    const w = (propWidth(line2, TITLE_FS, 500) + propWidth(sep + dur, DUR_FS, 400)) * 1.05;
+    return { ok: w <= circ, used: w, circ };
+  }
+
+  const SCENES = {
+    classroom1h: {
+      label: "Jan 4 Classroom (1-hour scale)",
+      arcs: [
+        { id: "dev", titleLines: ["Devotions & Morning Circle"], dur: "15 min", start: 0, end: 90, fill: "#22c55e", textFill: "#000000", contrast: "6.93:1 on #22c55e/85%" },
+        { id: "bb", titleLines: ["Burning Bright", "Lesson"], dur: "10 min", start: 90, end: 150, fill: "#eab308", textFill: "#000000", contrast: "8.11:1 on #eab308/85%" },
+        { id: "ph", titleLines: ["Phonics"], dur: "20 min", start: 150, end: 270, fill: "#3b82f6", textFill: "#000000", contrast: "4.46:1 on #3b82f6/85%" },
+        { id: "mw", titleLines: ["Morning Work"], dur: "15 min", start: 270, end: 360, fill: "#a855f7", textFill: "#f2f4f8", contrast: "4.60:1 on #a855f7/85%" },
+      ]
+    },
+    fixture12h: {
+      label: "Fixture Stress (12-hour scale)",
+      arcs: [
+        { id: "rs", titleLines: ["🎂 Reading and", "Snacks"], dur: "1 hr 30", start: 325, end: 370, fill: "#f97316", textFill: "#000000", contrast: "5.66:1 on #f97316/85%" },
+        { id: "lr", titleLines: ["🍽️ Lunch &", "Recess"], dur: "1 hr 15", start: 15, end: 52.5, fill: "#22c55e", textFill: "#000000", contrast: "6.93:1 on #22c55e/85%" },
+        { id: "sl", titleLines: ["🔬 Science", "Lab"], dur: "1 hr", start: 60, end: 90, fill: "#3b82f6", textFill: "#000000", contrast: "4.46:1 on #3b82f6/85%" },
+        { id: "fp", titleLines: ["🧸 Free Play"], dur: "1 hr 30", start: 110, end: 155, fill: "#eab308", textFill: "#000000", contrast: "8.11:1 on #eab308/85%" },
+        { id: "g2", titleLines: ["Math", "Group 2"], dur: "10 min", start: 175, end: 235, fill: "#ef4444", textFill: "#f2f4f8", contrast: "4.43:1 on #ef4444/85%" },
+        // 2-deep overlap cluster example (demonstrating lone-arc floor)
+        { id: "ov1", titleLines: ["Overlap A"], dur: "1 hr", start: 255, end: 310, fill: "#a855f7", textFill: "#f2f4f8", rIn: BAND_INNER, rOut: BAND_INNER + BAND / 2, isOverlap: true },
+        { id: "ov2", titleLines: ["Overlap B"], dur: "1 hr", start: 255, end: 310, fill: "#38bdf8", textFill: "#000000", rIn: BAND_INNER + BAND / 2, rOut: BAND_OUTER, isOverlap: true },
+      ]
+    },
+    bottomHalf: {
+      label: "Top vs. Bottom Half Flip Verification",
+      arcs: [
+        { id: "top1", titleLines: ["Burning Bright", "Lesson"], dur: "10 min", start: 330, end: 390, fill: "#eab308", textFill: "#000000" },
+        { id: "top2", titleLines: ["Phonics"], dur: "20 min", start: 35, end: 105, fill: "#22c55e", textFill: "#000000" },
+        { id: "bot1", titleLines: ["Burning Bright", "Lesson"], dur: "10 min", start: 150, end: 210, fill: "#eab308", textFill: "#000000" },
+        { id: "bot2", titleLines: ["Math", "Group 2"], dur: "15 min", start: 220, end: 280, fill: "#3b82f6", textFill: "#000000" },
+        { id: "bot3", titleLines: ["Phonics"], dur: "20 min", start: 110, end: 145, fill: "#a855f7", textFill: "#f2f4f8" },
+      ]
+    }
+  };
+
+  function drawClockFace(svg) {
+    svg.append(
+      svgEl("circle", { cx: CX, cy: CY, r: 204, fill: "#16181d", stroke: "#2a2f3a", "stroke-width": 1.5 })
+    );
+    for (let i = 0; i < 12; i++) {
+      const ang = i * 30;
+      const p1 = polar(CX, CY, 190, ang), p2 = polar(CX, CY, 199, ang);
+      svg.append(svgEl("line", { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: "#475569", "stroke-width": i % 3 === 0 ? 2.5 : 1.2 }));
+      const lp = polar(CX, CY, 173, ang);
+      svg.append(svgEl("text", {
+        x: lp.x, y: lp.y, "text-anchor": "middle", "dominant-baseline": "central",
+        fill: "#cbd5e1", "font-size": 17, "font-weight": 500, "font-family": FONT_STACK
+      }, [String(i === 0 ? 12 : i)]));
+    }
+    svg.append(
+      svgEl("line", { x1: CX, y1: CY, x2: 300, y2: 185, stroke: "#e2e8f0", "stroke-width": 5, "stroke-linecap": "round" }),
+      svgEl("line", { x1: CX, y1: CY, x2: 392, y2: 248, stroke: "#e2e8f0", "stroke-width": 3.5, "stroke-linecap": "round" }),
+      svgEl("circle", { cx: CX, cy: CY, r: 6, fill: "#38bdf8" })
+    );
+  }
+
+  let uidCounter = 0;
+  function renderArc(svg, defs, arc, cfg) {
+    const rIn = arc.rIn ?? BAND_INNER;
+    const rOut = arc.rOut ?? BAND_OUTER;
+    const h = rOut - rIn;
+    const rMid = rIn + h * 0.5;
+    const fs = arc.isOverlap ? +(h * 0.28).toFixed(4) : TITLE_FS;
+    const span = arc.end - arc.start;
+    const mid = (((arc.start + arc.end) / 2) % 360 + 360) % 360;
+    const isBottom = mid > 90 && mid < 270;
+
+    svg.append(
+      svgEl("path", {
+        d: describeArc(CX, CY, rOut, rIn, arc.start, arc.end),
+        fill: arc.fill, "fill-opacity": 0.85, stroke: "#16181d", "stroke-width": Math.max(1, h * 0.03)
+      })
+    );
+
+    if (arc.isOverlap) {
+      const pid = `p-${++uidCounter}`;
+      defs.append(svgEl("path", { id: pid, d: describeTextArc(CX, CY, rMid, arc.start, arc.end), fill: "none" }));
+      svg.append(
+        svgEl("text", { "font-size": fs, "font-weight": 500, fill: arc.textFill, "font-family": FONT_STACK, "dominant-baseline": "central" }, [
+          svgEl("textPath", { href: `#${pid}`, startOffset: "50%", "text-anchor": "middle" }, [arc.titleLines[0]])
+        ])
+      );
+      return;
+    }
+
+    const sep = cfg.sep === "dot" ? " · " : "\u00A0\u00A0";
+    const isBaseline = cfg.mode === "baseline";
+
+    if (arc.titleLines.length === 1) {
+      const durFs = isBaseline ? TITLE_FS : DUR_FS;
+      const titleOff = (!isBaseline && cfg.stack === "tight") ? TIGHT_TITLE_OFF : LINE_OFF;
+      const durOff = (!isBaseline && cfg.stack === "tight") ? TIGHT_DUR_OFF : LINE_OFF;
+      const rTitle = isBottom ? rMid - titleOff : rMid + titleOff;
+      const rDur = isBottom ? rMid + durOff : rMid - durOff;
+
+      const p1 = `p-${++uidCounter}`, p2 = `p-${++uidCounter}`;
+      defs.append(
+        svgEl("path", { id: p1, d: describeTextArc(CX, CY, rTitle, arc.start, arc.end), fill: "none" }),
+        svgEl("path", { id: p2, d: describeTextArc(CX, CY, rDur, arc.start, arc.end), fill: "none" })
+      );
+      svg.append(
+        svgEl("text", { "font-size": TITLE_FS, "font-weight": 500, fill: arc.textFill, "font-family": FONT_STACK, "dominant-baseline": "central" }, [
+          svgEl("textPath", { href: `#${p1}`, startOffset: "50%", "text-anchor": "middle", "dominant-baseline": "central" }, [arc.titleLines[0]])
+        ]),
+        svgEl("text", { "font-size": durFs, "font-weight": 400, fill: arc.textFill, "font-family": FONT_STACK, "dominant-baseline": "central" }, [
+          svgEl("textPath", { href: `#${p2}`, startOffset: "50%", "text-anchor": "middle", "dominant-baseline": "central" }, [arc.dur])
+        ])
+      );
+    } else {
+      // 2-line title
+      const r1 = isBottom ? rMid - LINE_OFF : rMid + LINE_OFF;
+      const r2 = isBottom ? rMid + LINE_OFF : rMid - LINE_OFF;
+      const p1 = `p-${++uidCounter}`, p2 = `p-${++uidCounter}`;
+      defs.append(
+        svgEl("path", { id: p1, d: describeTextArc(CX, CY, r1, arc.start, arc.end), fill: "none" }),
+        svgEl("path", { id: p2, d: describeTextArc(CX, CY, r2, arc.start, arc.end), fill: "none" })
+      );
+      svg.append(
+        svgEl("text", { "font-size": TITLE_FS, "font-weight": 500, fill: arc.textFill, "font-family": FONT_STACK, "dominant-baseline": "central" }, [
+          svgEl("textPath", { href: `#${p1}`, startOffset: "50%", "text-anchor": "middle", "dominant-baseline": "central" }, [arc.titleLines[0]])
+        ])
+      );
+
+      const fitCheck = !isBaseline && inlineFits(arc.titleLines[1], arc.dur, span, sep, cfg.gate);
+      if (fitCheck && fitCheck.ok) {
+        const durAttrs = { "font-size": DUR_FS, "font-weight": 400 };
+        // Chromium SVG <textPath dominant-baseline="central"> centres each <tspan> on its own em-box.
+        // Adding dy = +0.35 * (TITLE_FS - DUR_FS) = +2.23u shifts the smaller run down to share
+        // the larger run's alphabetic baseline on both top and bottom halves (path normal points down).
+        const baselineShift = +((TITLE_FS - DUR_FS) * 0.35).toFixed(2);
+        if (cfg.base === "alphabetic") {
+          durAttrs["dy"] = baselineShift;
+        }
+        svg.append(
+          svgEl("text", { "font-size": TITLE_FS, "font-weight": 500, fill: arc.textFill, "font-family": FONT_STACK, "dominant-baseline": "central" }, [
+            svgEl("textPath", { href: `#${p2}`, startOffset: "50%", "text-anchor": "middle", "dominant-baseline": "central" }, [
+              svgEl("tspan", {}, [arc.titleLines[1]]),
+              svgEl("tspan", durAttrs, [`${sep}${arc.dur}`]),
+            ])
+          ])
+        );
+      } else {
+        svg.append(
+          svgEl("text", { "font-size": TITLE_FS, "font-weight": 500, fill: arc.textFill, "font-family": FONT_STACK, "dominant-baseline": "central" }, [
+            svgEl("textPath", { href: `#${p2}`, startOffset: "50%", "text-anchor": "middle", "dominant-baseline": "central" }, [arc.titleLines[1]])
+          ])
+        );
+      }
+    }
+  }
+
+  function renderDial(el, sceneKey, cfg) {
+    el.innerHTML = "";
+    const defs = svgEl("defs");
+    el.append(defs);
+    drawClockFace(el);
+    for (const arc of SCENES[sceneKey].arcs) {
+      renderArc(el, defs, arc, cfg);
+    }
+  }
+
+  function renderZoom(el, sep, base) {
+    el.innerHTML = "";
+    const defs = svgEl("defs");
+    el.append(defs);
+    const arcs = [
+      { id: "z1", titleLines: ["Burning Bright", "Lesson"], dur: "10 min", start: 298, end: 358, fill: "#eab308", textFill: "#000000" },
+      { id: "z2", titleLines: ["Math", "Group 2"], dur: "15 min", start: 2, end: 62, fill: "#3b82f6", textFill: "#000000" },
+    ];
+    for (const a of arcs) {
+      renderArc(el, defs, a, { mode: "proposed", sep, base, stack: "tight", gate: "prop" });
+    }
+    // Reference dashed centreline guide on the inner line of the first arc
+    const gPath = describeTextArc(CX, CY, INNER_LINE_R, 298, 358);
+    el.append(svgEl("path", { d: gPath, fill: "none", stroke: "rgba(0,0,0,0.3)", "stroke-width": 0.7, "stroke-dasharray": "3 3" }));
+  }
+
+  const TABLE_ROWS = [
+    { name: "Burning Bright Lesson (1h, 10m, 60°)", lines: ["Burning Bright", "Lesson"], dur: "10 min", span: 60, note: "8.11:1 black on #eab308/85% · solves #269 flagship case" },
+    { name: "🎂 Reading and Snacks (12h, 90m, 45°)", lines: ["🎂 Reading and", "Snacks"], dur: "1 hr 30", span: 45, note: "5.66:1 black on #f97316/85% · fixture 2-line arc" },
+    { name: "🍽️ Lunch & Recess (12h, 75m, 37.5°)", lines: ["🍽️ Lunch &", "Recess"], dur: "1 hr 15", span: 37.5, note: "6.93:1 black on #22c55e/85% · flat 0.6 drops ' · ' (-8.6u); prop ×1.05 fits (+20.6u)" },
+    { name: "🔬 Science Lab (12h, 60m, 30°)", lines: ["🔬 Science", "Lab"], dur: "1 hr", span: 30, note: "4.46:1 black on #3b82f6/85% · narrowest 2-line span" },
+    { name: "Reading Workshop Group (12h, 90m, 45°)", lines: ["Reading", "Workshop Group"], dur: "1 hr 30", span: 45, note: "Properly drops inline duration under both gates (avoids crowding)" },
+    { name: "Devotions & Morning Circle (1h, 15m, 90°)", lines: ["Devotions & Morning Circle"], dur: "15 min", span: 90, note: "1-line stacked at 0.7× · +11.56u clearance (tight-centred)" },
+    { name: "Extended Workshop Session (12h, 150m, 75°)", lines: ["Extended Workshop Session"], dur: "2 hr 30", span: 75, note: "Tight-centred moves 1-line title from r=240.2u → 244.0u (+1 char), fitting where symmetric failed" },
+  ];
+
+  function populateTable() {
+    const tb = document.getElementById("metrics-tbody");
+    tb.innerHTML = "";
+    for (const r of TABLE_ROWS) {
+      const circ = arcCirc(r.span, INNER_LINE_R);
+      const is2 = r.lines.length === 2;
+      let flatHtml = "<span class='muted'>stacked 0.7×</span>";
+      let propHtml = "<span class='muted'>stacked 0.7×</span>";
+      if (is2) {
+        const fSp = inlineFits(r.lines[1], r.dur, r.span, "  ", "flat");
+        const fDot = inlineFits(r.lines[1], r.dur, r.span, " · ", "flat");
+        const pSp = inlineFits(r.lines[1], r.dur, r.span, "  ", "prop");
+        const pDot = inlineFits(r.lines[1], r.dur, r.span, " · ", "prop");
+        const fmt = (x) => {
+          const slack = x.circ - x.used;
+          const cls = slack >= 15 ? "pass" : slack >= 0 ? "tight" : "fail";
+          return `<span class="${cls}">${slack >= 0 ? "+" : ""}${slack.toFixed(1)}u</span>`;
+        };
+        flatHtml = `${fmt(fSp)} / ${fmt(fDot)}`;
+        propHtml = `${fmt(pSp)} / ${fmt(pDot)}`;
+      }
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><strong>${r.name}</strong></td>
+        <td><code>${r.lines.join(" / ")}</code></td>
+        <td class="num">${circ.toFixed(1)}u</td>
+        <td class="num">${flatHtml}</td>
+        <td class="num">${propHtml}</td>
+        <td>${r.note}</td>
+      `;
+      tb.append(tr);
+    }
+  }
+
+  const state = { scene: "classroom1h", sep: "dot", base: "alphabetic", stack: "tight", gate: "prop" };
+
+  function update() {
+    renderDial(document.getElementById("svg-baseline"), state.scene, { ...state, mode: "baseline" });
+    renderDial(document.getElementById("svg-proposed"), state.scene, { ...state, mode: "proposed" });
+
+    const sepLabel = state.sep === "dot" ? "Middle dot ( · )" : "Two spaces (  )";
+    const baseLabel = state.base === "alphabetic" ? "Shared alphabetic" : "Independent central";
+    const stackLabel = state.stack === "tight" ? "Tight-centred" : "Symmetric";
+    const gateLabel = state.gate === "prop" ? "Proportional ×1.05" : "Flat 0.6×";
+    document.getElementById("proposed-title").textContent = `Proposed — ${sepLabel} · ${baseLabel} · ${stackLabel}`;
+    document.getElementById("proposed-badge").textContent = `14.88u (0.7×) · ${gateLabel}`;
+
+    const notes = document.getElementById("proposed-notes");
+    notes.innerHTML = `
+      <li><strong>2-line wrapped arcs</strong> keep <code>+7.73u</code> radial clearance by appending <code>${state.sep === "dot" ? " · 10 min" : "\u00A0\u00A010 min"}</code> inline on line 2 at <code>14.88u</code> (<code>20.68 px</code> on 1080p).</li>
+      <li><strong>1-line arcs</strong> stack duration at <code>0.7×</code> with <strong>${state.stack === "tight" ? "+11.56u balanced clearance & 2.13u ink gap" : "5.95u ink gap (+7.73u / +11.56u asymmetric clearance)"}</strong>.</li>
+      <li><strong>2-deep overlap rings</strong> (see Fixture Stress) still suppress duration — <code>0.7×</code> of a 2-deep ring is <code>7.44u</code> (<code>10.34 px</code> on 1080p), unreadable across a classroom.</li>
+    `;
+  }
+
+  function bindSeg(id, key) {
+    const root = document.getElementById(id);
+    root.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      state[key] = btn.dataset.val;
+      for (const b of root.querySelectorAll("button")) b.classList.toggle("active", b === btn);
+      update();
+    });
+  }
+
+  bindSeg("ctrl-scene", "scene");
+  bindSeg("ctrl-sep", "sep");
+  bindSeg("ctrl-base", "base");
+  bindSeg("ctrl-stack", "stack");
+  bindSeg("ctrl-gate", "gate");
+
+  renderZoom(document.getElementById("svg-zoom-s2-alpha"), "dot", "alphabetic");
+  renderZoom(document.getElementById("svg-zoom-s1-alpha"), "space", "alphabetic");
+  renderZoom(document.getElementById("svg-zoom-central"), "dot", "central");
+  populateTable();
+  update();
+})();
+</script>
+</body>
+</html>

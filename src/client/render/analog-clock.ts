@@ -201,7 +201,8 @@ export interface AnalogClockParams {
   /**
    * Clock-facing panel edge X in `#dial` viewBox coordinates (`panelBox.left` for `'right'`,
    * `panelBox.right` for `'left'`), or `null` when the panel is hidden. Omitting it (`undefined`)
-   * in unmeasurable unit tests falls back to `side === 'right' ? size + labelMargin : -labelMargin`.
+   * in unmeasurable unit tests falls back to `size + labelMargin` when `'right'`. Left-side
+   * leaders are suppressed (#267), so `'left'` always returns `null` from `effectivePanelEdgeX`.
    */
   panelEdgeX?: number | null;
   /**
@@ -363,12 +364,15 @@ export function analogClock({
   let currentPanelEdgeX: number | null | undefined = panelEdgeX;
 
   function effectivePanelEdgeX(): number | null {
+    // Option O3 (#267, docs/REJECTED.md): keep left-side agenda top-to-bottom and suppress
+    // cross-panel leaders on the left so overflowing arcs use floating labels cleanly.
+    if (currentAgendaSide !== "right") return null;
     if (currentPanelEdgeX === null) return null;
     if (typeof currentPanelEdgeX === "number") {
       return Number.isFinite(currentPanelEdgeX) ? currentPanelEdgeX : null;
     }
     if (grantedMargin === null) return null;
-    return currentAgendaSide === "right" ? size + grantedMargin : -grantedMargin;
+    return size + grantedMargin;
   }
 
   /**
@@ -636,14 +640,8 @@ export function analogClock({
       if (edgeX === null || !anchors) return null;
       const card = anchors.get(id);
       if (!card) return null;
-      const offsetX =
-        currentAgendaSide === "right"
-          ? card.x
-          : card.panelWidth !== undefined
-            ? card.panelWidth - (card.x + card.width)
-            : card.x;
       return {
-        x: currentAgendaSide === "right" ? edgeX + offsetX : edgeX - offsetX,
+        x: edgeX + card.x,
         y: card.y + card.height / 2,
       };
     };
