@@ -1774,9 +1774,11 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   function syncPreviewSurfaces(displayAt: Date): void {
     lastTickAt = displayAt;
     lastAgendaMinute = Math.floor(displayAt.getTime() / 60_000);
-    clock.setTime(displayAt);
+    // Panel before dial so floating-label suppression sees current card anchors (#172).
     panel?.setTime(displayAt);
+    lastAgendaNamesKey = panel ? panelNamedKey(panel.namedIds()) : "";
     updateAgendaSide(displayAt);
+    clock.setTime(displayAt);
     detailsHandle?.update(displayAt);
   }
 

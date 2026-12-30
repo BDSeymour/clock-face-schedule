@@ -1,6 +1,6 @@
 # Frozen Date-Time Schedule Preview Mode (#277)
 
-**Status:** in progress — implementing #277
+**Status:** done — shipped in #292
 **Issue:** #277
 **Docs:** docs/DESIGN.md (ADR 0008)
 
