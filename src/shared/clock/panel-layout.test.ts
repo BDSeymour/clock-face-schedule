@@ -773,6 +773,22 @@ describe('planAgendaCards', () => {
     expect(cards[1].lines).toHaveLength(2);
   });
 
+  it('wraps unspaced Mandarin titles across two lines on agenda cards without spurious spaces (#281)', () => {
+    const { cards } = planAgendaCards(
+      [
+        makeEntry({ id: 'zh', title: '语文阅读与写作课外实践活动', startMs: 0, endMs: 100 }),
+        makeEntry({ id: 'es', title: 'EDUCACIÓN FÍSICA ÁGORA', startMs: 200, endMs: 300 })
+      ],
+      { width: PANEL_NARROW_WIDTH_UNITS, height: PANEL_HEIGHT, sharedTrailingLine: false }
+    );
+
+    expect(cards[0].lines[0].length).toBeGreaterThan(0);
+    expect(cards[0].lines[1].length).toBeGreaterThan(0);
+    expect(cards[0].lines[0]).not.toContain(' ');
+    expect(cards[0].didOverflow).toBe(false);
+    expect(cards[1].lines.slice(0, 2).join(' ')).toContain('EDUCACIÓN');
+  });
+
   it('uses separate lines in narrow 183u mode with 14.8803u duration height, and frees line 4 when durations are off', () => {
     const withDur = planAgendaCards(
       [

@@ -207,7 +207,16 @@ export function computeArcTitleLayout(params: {
   // which is the trade #70 exists to question rather than one to make in passing. Lines packed for a
   // larger font and drawn at a smaller one can only leave angular slack, never overrun.
   const preferred = roundCoord(arcHeight * TITLE_FONT_SIZE_RATIO);
-  const fit = fitTitleToArc(title, arcSpan, titleRadius, preferred, maxLines);
+  const singleLineFit = fitTitleToArc(title, arcSpan, titleRadius, preferred, maxLines);
+  // A wrapped 2-line title moves one line inward to `titleRadius - preferred * TITLE_LINE_OFFSET_RATIO`
+  // (which flips between line 1 and line 2 across dial halves). Re-pack at that tighter inner radius
+  // using `preferred` (never the stroke-capped font) so neither line overruns its real arc length
+  // while keeping overflow routing independent of `edgeStrokeWidth` (#281).
+  const innerLineRadius = titleRadius - preferred * TITLE_LINE_OFFSET_RATIO;
+  const fit =
+    singleLineFit.lines.length >= 2 && innerLineRadius > 0
+      ? fitTitleToArc(title, arcSpan, innerLineRadius, preferred, maxLines)
+      : singleLineFit;
 
   // Then held to what the ring's own strokes leave. Not the absolute 18-unit ceiling #35's comment
   // records removing: that one meant widening the band bought a thicker arc carrying the same small

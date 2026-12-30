@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Decision #10 — Localized UI Strings, Timer Labels &amp; Demo Fixtures (#284)</title>
+<style>
+  :root {
+    --page: #0c0e12;
+    --card: #16181d;
+    --card-foreground: #f2f4f8;
+    --muted-foreground: #9aa3b2;
+    --border: #6b7280;
+    --destructive: #ef4444;
+    --accent: #38bdf8;
+    --good: #4ade80;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 24px 28px 46px;
+    background: var(--page);
+    color: var(--card-foreground);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    line-height: 1.5;
+  }
+  h1 { margin: 0 0 6px; font-size: 1.58rem; letter-spacing: -0.01em; }
+  .subtitle { color: var(--muted-foreground); margin: 0 0 20px; font-size: 0.94rem; max-width: 1020px; }
+  h2 { margin: 26px 0 10px; font-size: 1.15rem; color: #fff; border-bottom: 1px solid rgba(107,114,128,0.35); padding-bottom: 6px; }
+  h3 { margin: 0 0 6px; font-size: 0.97rem; color: #fff; }
+  code { background: rgba(255,255,255,0.07); padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
+  .tag {
+    display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem;
+    font-weight: 700; vertical-align: middle; margin-left: 6px;
+  }
+  .tag.blue { background: rgba(56,189,248,0.16); color: var(--accent); border: 1px solid rgba(56,189,248,0.45); }
+  .tag.green { background: rgba(74,222,128,0.15); color: var(--good); border: 1px solid rgba(74,222,128,0.45); }
+
+  .playground {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.45);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 22px;
+  }
+  .controls-bar {
+    display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center;
+    margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid rgba(107,114,128,0.3);
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 7px; font-size: 0.83rem; color: var(--muted-foreground); }
+  .ctrl-group label { font-weight: 700; color: var(--card-foreground); }
+  .seg {
+    display: inline-flex; background: var(--page); border: 1px solid rgba(107,114,128,0.55);
+    border-radius: 999px; padding: 2px; gap: 2px;
+  }
+  .seg button {
+    border: none; background: transparent; color: var(--muted-foreground);
+    padding: 5px 11px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .seg button.active { background: var(--accent); color: var(--page); }
+
+  .mock-bar {
+    background: var(--page); border: 1px solid rgba(107,114,128,0.45); border-radius: 10px;
+    padding: 10px 14px; display: flex; align-items: center; gap: 10px; margin-bottom: 16px; flex-wrap: wrap;
+  }
+  .bar-pill {
+    height: 38px; padding: 0 14px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--border);
+    color: var(--card-foreground); font-size: 0.86rem; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .bar-pill.icon { width: 38px; padding: 0; justify-content: center; }
+  .bar-pill.timer-active { border-color: var(--accent); color: #7dd3fc; font-variant-numeric: tabular-nums; }
+  .bar-spacer { margin-right: auto; }
+
+  .surface-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+  }
+  .surface-card {
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.38);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .surface-card h3 { font-size: 0.9rem; color: var(--accent); margin: 0; }
+  .badge-pair { display: flex; gap: 14px; justify-content: center; }
+  .gap-card-mock {
+    background: var(--card); border: 1.5px dashed var(--border); border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .status-line-mock {
+    font-size: 0.82rem; color: var(--muted-foreground);
+    background: var(--card); border-radius: 6px; padding: 7px 10px;
+  }
+  .demo-list {
+    display: flex; flex-direction: column; gap: 6px; font-size: 0.83rem;
+  }
+  .demo-item {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--card); border-radius: 7px; padding: 6px 10px;
+    border-left: 5px solid var(--accent);
+  }
+  .lang-picker-chip {
+    display: inline-flex; gap: 6px; margin-top: 4px; flex-wrap: wrap;
+  }
+  .lang-picker-chip span {
+    padding: 3px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+    background: var(--card); border: 1px solid var(--border);
+  }
+  .lang-picker-chip span.sel { background: var(--accent); color: var(--page); border-color: var(--accent); }
+
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    gap: 14px;
+    margin-top: 10px;
+  }
+  .opt-card {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.4);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .opt-card.rec {
+    border-color: rgba(74,222,128,0.55);
+    box-shadow: inset 0 0 0 1px rgba(74,222,128,0.16);
+  }
+  .opt-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.86rem; color: #d8dde6; }
+  .opt-card li { margin-bottom: 5px; }
+</style>
+</head>
+<body>
+  <h1>Decision #10 — Localized UI Strings, Timer Labels &amp; Demo Fixtures <span class="tag blue">#284</span></h1>
+  <p class="subtitle">
+    Live preview of translated classroom surfaces, <code>CENTER_BADGE_RADIUS = 48u</code> timer badges, sub-minute timer pill formatting, and localized <code>?demo=1</code> stress-case fixtures across English, Spanish, and Simplified Mandarin (0 extra bytes in <code>build/Code.gs</code>).
+  </p>
+
+  <div class="playground">
+    <div class="controls-bar">
+      <div class="ctrl-group">
+        <label>Locale:</label>
+        <div class="seg" data-group="locale">
+          <button data-val="en" class="active">English</button>
+          <button data-val="es">Español</button>
+          <button data-val="zhHans">中文 (简体)</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Control Scope (S1):</label>
+        <div class="seg" data-group="scope">
+          <button data-val="all" class="active">S1-A All Controls + Native Lang Labels</button>
+          <button data-val="wallOnly">S1-B Wall Only (Menus Stay EN)</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Sub-Minute Pill (S2):</label>
+        <div class="seg" data-group="subMin">
+          <button data-val="zero45" class="active">S2-A 0:45 Universal</button>
+          <button data-val="colon45">S2-B :45 Legacy</button>
+          <button data-val="unit45">S2-C 45s / 45 s / 45秒</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="mockBar" class="mock-bar"></div>
+
+    <div id="surfaceGrid" class="surface-grid"></div>
+  </div>
+
+  <h2>Three Open Decisions to Lock for #284</h2>
+  <div class="grid-3">
+    <div class="opt-card rec">
+      <h3>S1. Teacher-Control Translation Scope <span class="tag green">Rec: S1-A</span></h3>
+      <ul>
+        <li><strong>S1-A (Recommended):</strong> Translate <strong>all</strong> classroom surfaces AND interactive controls (<code>#bar</code>, timer popover, Event Details, <code>#275</code> drawer, <code>#277</code> preview, <code>#293</code> PIN modal, ARIA labels). Keep the drawer's Language selector itself in native endonyms (<code>English</code> / <code>Español</code> / <code>中文 (简体)</code>) so an English-speaking substitute can always spot and switch language in 2 taps. Even the widest Spanish <code>#bar</code> fits with <strong>+439 px</strong> spare on <code>1366×768</code> now that <code>#298</code> moves the preview pill above the dial!</li>
+        <li><strong>S1-B:</strong> Translate wall surfaces only; keep <code>#bar</code>, drawer, and popovers in English.</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>S2. Sub-Minute Timer Pill Format <span class="tag green">Rec: S2-A</span></h3>
+      <ul>
+        <li><strong>S2-A (Recommended — Universal <code>0:45</code>):</strong> Clean, unambiguous across all three cultures, zero pill-width jitter across locales, tabular-nums aligned, and avoids US-centric <code>:45</code> shorthand.</li>
+        <li><strong>S2-B:</strong> Keep <code>:45</code> across all locales.</li>
+        <li><strong>S2-C:</strong> Locale-specific units (<code>45s</code> / <code>45 s</code> / <code>45秒</code>).</li>
+      </ul>
+    </div>
+
+    <div class="opt-card rec">
+      <h3>S3. Localized <code>?demo=1</code> Fixtures <span class="tag green">Rec: S3-A</span></h3>
+      <ul>
+        <li><strong>S3-A (Recommended):</strong> Translate <code>sample-events.ts</code> titles for <code>?demo=1&amp;lang=es</code> and <code>?demo=1&amp;lang=zhHans</code> while keeping identical timing offsets, 4-deep overlap cluster, 10-min minimum-span sliver, draining arc, overflowing title, and <code>⚫</code> contrast stress case — letting pilot teachers &amp; CI verify real Spanish/CJK legibility directly on <code>build/preview.html</code>.</li>
+        <li><strong>S3-B:</strong> Keep <code>?demo=1</code> sample events in English only.</li>
+      </ul>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const state = { locale: "en", scope: "all", subMin: "zero45" };
+
+  const DICT = {
+    en: {
+      lang: "en-US",
+      agenda: "Upcoming | Full day",
+      scale: "12 hours | 1 hour",
+      timerWord: "Timer",
+      paused: "PAUSED",
+      timesUp: "TIME'S UP",
+      gapTitle: "Now · Free",
+      gapSub: "25 min until next",
+      allDone: "All done for today",
+      overflow: "+2 more",
+      status: "Schedule last updated 9:15 AM · Sample events — not a real calendar",
+      unit45: "45s",
+      demos: [
+        { c: "#eab308", t: "🟡 Tidy Up and Line Up (draining)" },
+        { c: "#2563eb", t: "🧑‍🏫 Parent Teacher Conference Planning Committee (overflow)" },
+        { c: "#1f2937", t: "⚫ Assembly (dark-swatch contrast case)" },
+      ],
+    },
+    es: {
+      lang: "es-US",
+      agenda: "Próximos | Todo el día",
+      scale: "12 horas | 1 hora",
+      timerWord: "Temporizador",
+      paused: "PAUSA",
+      timesUp: "TIEMPO",
+      gapTitle: "Ahora · Libre",
+      gapSub: "25 min para el siguiente",
+      allDone: "Todo listo por hoy",
+      overflow: "+2 más",
+      status: "Horario actualizado 9:15 a. m. · Eventos de ejemplo — no es un calendario real",
+      unit45: "45 s",
+      demos: [
+        { c: "#eab308", t: "🟡 Recoger y hacer fila (en curso)" },
+        { c: "#2563eb", t: "🧑‍🏫 Comité de Planificación de Conferencias de Padres (desborde)" },
+        { c: "#1f2937", t: "⚫ Asamblea escolar (caso de contraste oscuro)" },
+      ],
+    },
+    zhHans: {
+      lang: "zh-Hans",
+      agenda: "接下来 | 全天",
+      scale: "12小时 | 1小时",
+      timerWord: "计时器",
+      paused: "已暂停",
+      timesUp: "时间到",
+      gapTitle: "现在 · 空闲",
+      gapSub: "距下一项还有25分钟",
+      allDone: "今日日程已全部完成",
+      overflow: "另有2项",
+      status: "日程更新于 上午9:15 · 示例日程 — 非真实日历",
+      unit45: "45秒",
+      demos: [
+        { c: "#eab308", t: "🟡 整理桌面并排队（进行中）" },
+        { c: "#2563eb", t: "🧑‍🏫 家校家长会筹备委员会全体会议（超长标题测试）" },
+        { c: "#1f2937", t: "⚫ 全校集会（深色对比度测试）" },
+      ],
+    },
+  };
+
+  const mockBar = document.getElementById("mockBar");
+  const surfaceGrid = document.getElementById("surfaceGrid");
+
+  function render() {
+    const wall = DICT[state.locale];
+    const ctrl = state.scope === "all" ? wall : DICT.en;
+    const sub45 = state.subMin === "zero45" ? "0:45" : state.subMin === "colon45" ? ":45" : wall.unit45;
+
+    mockBar.setAttribute("lang", ctrl.lang);
+    mockBar.innerHTML = `
+      <span class="bar-pill icon">☰</span>
+      <span class="bar-pill icon" style="border-color:#fbbf24;color:#fbbf24;">🔒</span>
+      <div class="bar-spacer"></div>
+      <span class="bar-pill">${ctrl.agenda}</span>
+      <span class="bar-pill">${ctrl.scale}</span>
+      <span class="bar-pill timer-active">⏱ ${sub45}</span>
+      <span class="bar-pill" style="opacity:0.75;">⏱ ${ctrl.timerWord}</span>
+    `;
+
+    surfaceGrid.setAttribute("lang", wall.lang);
+    surfaceGrid.innerHTML = `
+      <div class="surface-card">
+        <h3>Timer Center Badges (48u radius · 84u safe chord)</h3>
+        <div class="badge-pair">
+          <svg viewBox="0 0 110 110" width="110" height="110">
+            <circle cx="55" cy="55" r="48" fill="#16181d" stroke="#38bdf8" stroke-width="3" />
+            <text x="55" y="46" fill="#f2f4f8" font-size="22" font-weight="700" text-anchor="middle">04:12</text>
+            <text x="55" y="70" fill="#9aa3b2" font-size="14" font-weight="700" text-anchor="middle">${wall.paused}</text>
+          </svg>
+          <svg viewBox="0 0 110 110" width="110" height="110">
+            <circle cx="55" cy="55" r="48" fill="#16181d" stroke="#ef4444" stroke-width="3" />
+            <text x="55" y="46" fill="#fca5a5" font-size="22" font-weight="700" text-anchor="middle">00:00</text>
+            <text x="55" y="70" fill="#fca5a5" font-size="14" font-weight="700" text-anchor="middle">${wall.timesUp}</text>
+          </svg>
+        </div>
+        <div style="font-size:0.78rem;color:var(--muted-foreground);text-align:center;">
+          All 3 locales measure <code>42.5u–70.2u</code> inside the <code>84u</code> chord.
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <h3>Agenda Playhead, Overflow &amp; Status</h3>
+        <div class="gap-card-mock">
+          <div style="font-weight:700;font-size:0.95rem;">${wall.gapTitle}</div>
+          <div style="font-size:0.82rem;color:var(--muted-foreground);">${wall.gapSub}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;">
+          <span style="padding:3px 9px;border-radius:6px;background:var(--card);border:1px solid var(--border);">${wall.overflow}</span>
+          <span style="color:var(--muted-foreground);">${wall.allDone}</span>
+        </div>
+        <div class="status-line-mock">${wall.status}</div>
+        <div style="font-size:0.78rem;color:var(--muted-foreground);">
+          Drawer Language Selector (always native endonyms):
+          <div class="lang-picker-chip">
+            <span class="${state.locale==='en'?'sel':''}">English</span>
+            <span class="${state.locale==='es'?'sel':''}">Español</span>
+            <span class="${state.locale==='zhHans'?'sel':''}">中文 (简体)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <h3>Localized ?demo=1 Stress Cases (S3-A)</h3>
+        <div class="demo-list">
+          ${wall.demos.map(d => `<div class="demo-item" style="border-left-color:${d.c};">${d.t}</div>`).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  document.querySelectorAll(".seg").forEach((seg) => {
+    const group = seg.dataset.group;
+    seg.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        seg.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state[group] = btn.dataset.val;
+        render();
+      });
+    });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -9,27 +9,47 @@
  * accepting an optional browser `measureWidth` callback (e.g. cached `CanvasRenderingContext2D`)
  * with a calibrated 5-bucket proportional Node fallback so `src/shared/` stays DOM-free (ADR 0003).
  */
-import { EMOJI_WIDTH_UNITS, type Glyph, emojiRunLength, sliceToWidth, toGlyphs, visualWidth } from './emoji';
+import {
+  CJK_WIDTH_UNITS,
+  EMOJI_WIDTH_UNITS,
+  type Glyph,
+  emojiRunLength,
+  isCjkOrFullwidth,
+  sliceToWidth,
+  toGlyphs,
+  visualWidth
+} from './emoji';
 
 /** Rough advance width per character, as a fraction of font size (curved arc budget & fallback). */
 export const CHAR_WIDTH_RATIO = 0.6;
 
 /**
- * Calibrated 5-bucket proportional advance widths (in em units) for the DOM-free Node fallback
- * (#230). Measured against Chromium `system-ui` (`Segoe UI` / `DejaVu Sans`) and padded slightly
- * so wide uppercase and emoji stress cases never clip while mixed-case English stops wrapping
- * prematurely. Tabular digits (`0`–`9`, including `1` at `0.539 em`) stay in `normal`.
+ * Calibrated 6-bucket proportional advance widths (in em units) for the DOM-free Node fallback
+ * (#230, #281). Measured against Chromium `system-ui` (`Segoe UI` / `DejaVu Sans` and CJK
+ * fallback, where ideographs, CJK punctuation, and fullwidth forms all measure exactly `1.0 em`)
+ * and padded slightly so wide uppercase and emoji stress cases never clip while mixed-case
+ * English stops wrapping prematurely. Tabular digits (`0`–`9`, including `1` at `0.539 em`) stay
+ * in `normal`.
  */
 export const PROPORTIONAL_WIDTH_EM = {
   narrow: 0.33,
   normal: 0.52,
   uppercase: 0.68,
   wide: 0.9,
+  cjk: 1.0,
   emoji: 1.38
 } as const;
 
 const NARROW_CHARS = " iltrfjI:.,;!'|()[]";
 const WIDE_CHARS = 'mwMW@%\u2026';
+
+/**
+ * CJK line-break prohibitions (kinsoku) (#281): opening delimiters stay attached to the following
+ * token so they are not orphaned at line end; closing delimiters and punctuation cling to the
+ * preceding token so they do not start a wrapped line.
+ */
+const CJK_OPENING_PUNCT = '\uFF08\u300A\u201C\u300C\u300E';
+const CJK_CLOSING_PUNCT = '\uFF09\u300B\u201D\u300D\u300F\uFF0C\u3002\u3001\uFF1A\uFF1B\uFF01\uFF1F';
 
 /** Tolerance for floating-point accumulation when comparing proportional widths. */
 export const WIDTH_EPSILON = 1e-6;
@@ -66,19 +86,37 @@ export interface FitTextResult {
  */
 const MAX_UNBROKEN_EMOJI = 3;
 
+interface PackToken {
+  text: string;
+  /** True when the original input had whitespace immediately before this token. */
+  spaceBefore: boolean;
+}
+
+/**
+ * Match ASCII capitals and accented uppercase Latin letters (`Á`, `É`, `Í`, `Ó`, `Ú`, `Ü`, `Ñ`,
+ * etc.). CJK ideographs satisfy `ch === ch.toLowerCase()`, so they never match here.
+ */
+function isUppercaseLatin(ch: string): boolean {
+  if (ch >= 'A' && ch <= 'Z') return true;
+  const codePoint = ch.codePointAt(0);
+  if (codePoint === undefined || codePoint < 0x00c0 || codePoint > 0x024f) return false;
+  return ch === ch.toUpperCase() && ch !== ch.toLowerCase();
+}
+
 function glyphEmWidth(glyph: Glyph): number {
   if (glyph.width === EMOJI_WIDTH_UNITS) return PROPORTIONAL_WIDTH_EM.emoji;
+  if (glyph.width === CJK_WIDTH_UNITS) return PROPORTIONAL_WIDTH_EM.cjk;
   const ch = glyph.text;
   if (ch.length === 1) {
     if (NARROW_CHARS.indexOf(ch) !== -1) return PROPORTIONAL_WIDTH_EM.narrow;
     if (WIDE_CHARS.indexOf(ch) !== -1) return PROPORTIONAL_WIDTH_EM.wide;
-    if (ch >= 'A' && ch <= 'Z') return PROPORTIONAL_WIDTH_EM.uppercase;
+    if (isUppercaseLatin(ch)) return PROPORTIONAL_WIDTH_EM.uppercase;
   }
   return PROPORTIONAL_WIDTH_EM.normal;
 }
 
 /**
- * Estimate the rendered width of `text` at `fontSize` using the 5-bucket proportional glyph table.
+ * Estimate the rendered width of `text` at `fontSize` using the 6-bucket proportional glyph table.
  * Pure and side-effect-free so esbuild tree-shakes it cleanly out of `Code.gs`.
  */
 export function proportionalTextWidth(
@@ -125,7 +163,7 @@ export function textWidth(
 /** Truncate to `budget`, appending an ellipsis. Returns `text` unchanged if it fits. */
 function truncateWithEllipsis(text: string, budget: number): string {
   if (budget <= 0) return '';
-  if (visualWidth(text) <= budget) return text;
+  if (visualWidth(text) <= budget + WIDTH_EPSILON) return text;
   if (budget <= 3) {
     if (budget === 1) return ELLIPSIS_CHAR;
     return `${sliceToWidth(text, budget - 1)}${ELLIPSIS_CHAR}`;
@@ -147,21 +185,25 @@ function appendOverflowMarker(line: string, budget: number): string {
   return `${sliceToWidth(line, budget - ELLIPSIS_ASCII.length)}${ELLIPSIS_ASCII}`;
 }
 
+function joinToken(line: string, token: PackToken): string {
+  if (line.length === 0) return token.text;
+  return token.spaceBefore ? `${line} ${token.text}` : `${line}${token.text}`;
+}
+
 /**
- * Greedily pull as many whole words as fit within `budget` onto one line.
- * Returns the line plus the index of the first word that didn't fit.
+ * Greedily pull as many tokens as fit within `budget` onto one line.
+ * Returns the line plus the index of the first token that didn't fit.
  */
 function packLine(
-  words: string[],
+  tokens: PackToken[],
   startIndex: number,
   budget: number
 ): { line: string; nextIndex: number } {
   let line = '';
   let i = startIndex;
-  while (i < words.length) {
-    const word = words[i];
-    const candidate = line.length === 0 ? word : `${line} ${word}`;
-    if (visualWidth(candidate) > budget) break;
+  while (i < tokens.length) {
+    const candidate = joinToken(line, tokens[i]);
+    if (visualWidth(candidate) > budget + WIDTH_EPSILON) break;
     line = candidate;
     i += 1;
   }
@@ -231,21 +273,126 @@ function appendOverflowMarkerToWidth(
 }
 
 function packLineToWidth(
-  words: string[],
+  tokens: PackToken[],
   startIndex: number,
   maxWidth: number,
   measure: (s: string) => number
 ): { line: string; nextIndex: number } {
   let line = '';
   let i = startIndex;
-  while (i < words.length) {
-    const word = words[i];
-    const candidate = line.length === 0 ? word : `${line} ${word}`;
+  while (i < tokens.length) {
+    const candidate = joinToken(line, tokens[i]);
     if (measure(candidate) > maxWidth + WIDTH_EPSILON) break;
     line = candidate;
     i += 1;
   }
   return { line, nextIndex: i };
+}
+
+function isCjkOpeningPunct(ch: string): boolean {
+  return ch.length === 1 && CJK_OPENING_PUNCT.indexOf(ch) !== -1;
+}
+
+function isCjkClosingPunct(ch: string): boolean {
+  return ch.length === 1 && CJK_CLOSING_PUNCT.indexOf(ch) !== -1;
+}
+
+function hasCjkChar(word: string): boolean {
+  for (const ch of word) {
+    if (isCjkOrFullwidth(ch)) return true;
+  }
+  return false;
+}
+
+/**
+ * Split a space-delimited word that contains CJK/fullwidth characters into breakable tokens while
+ * keeping contiguous Latin/digit runs and emoji runs intact (#281).
+ */
+function splitCjkWord(word: string, spaceBefore: boolean): PackToken[] {
+  const glyphs = toGlyphs(word);
+  const raw: PackToken[] = [];
+  let pendingSpace = spaceBefore;
+  let i = 0;
+
+  while (i < glyphs.length) {
+    const glyph = glyphs[i];
+    if (glyph.width === EMOJI_WIDTH_UNITS) {
+      // Emit each emoji separately so `mergeEmojiRuns` enforces `MAX_UNBROKEN_EMOJI` identically
+      // for unspaced runs beside CJK text.
+      raw.push({ text: glyph.text, spaceBefore: pendingSpace });
+      pendingSpace = false;
+      i += 1;
+      continue;
+    }
+
+    if (
+      glyph.width === CJK_WIDTH_UNITS ||
+      isCjkOpeningPunct(glyph.text) ||
+      isCjkClosingPunct(glyph.text)
+    ) {
+      raw.push({ text: glyph.text, spaceBefore: pendingSpace });
+      pendingSpace = false;
+      i += 1;
+      continue;
+    }
+
+    let text = glyph.text;
+    i += 1;
+    while (
+      i < glyphs.length &&
+      glyphs[i].width !== EMOJI_WIDTH_UNITS &&
+      glyphs[i].width !== CJK_WIDTH_UNITS &&
+      !isCjkOpeningPunct(glyphs[i].text) &&
+      !isCjkClosingPunct(glyphs[i].text)
+    ) {
+      text += glyphs[i].text;
+      i += 1;
+    }
+    raw.push({ text, spaceBefore: pendingSpace });
+    pendingSpace = false;
+  }
+
+  // Forward pass: cling closing/sentence punctuation to the token before it.
+  const closed: PackToken[] = [];
+  for (const token of raw) {
+    if (closed.length > 0 && !token.spaceBefore && isCjkClosingPunct(token.text)) {
+      closed[closed.length - 1].text += token.text;
+    } else {
+      closed.push(token);
+    }
+  }
+
+  // Backward pass: glue opening punctuation onto the token after it so it cannot orphan at EOL.
+  const glued: PackToken[] = [];
+  for (let idx = closed.length - 1; idx >= 0; idx -= 1) {
+    const token = closed[idx];
+    if (glued.length > 0 && isCjkOpeningPunct(token.text)) {
+      const next = glued[glued.length - 1];
+      next.text = `${token.text}${next.text}`;
+      next.spaceBefore = token.spaceBefore;
+    } else {
+      glued.push(token);
+    }
+  }
+  glued.reverse();
+
+  return glued;
+}
+
+/** Tokenise `normalised` into whole Latin/emoji words plus CJK breakable segments. */
+function tokenizeForPacking(normalised: string): PackToken[] {
+  const words = normalised.split(' ');
+  const tokens: PackToken[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    const spaceBefore = i > 0;
+    if (hasCjkChar(word)) {
+      for (const token of splitCjkWord(word, spaceBefore)) tokens.push(token);
+    } else {
+      tokens.push({ text: word, spaceBefore });
+    }
+  }
+  return mergeEmojiRuns(tokens);
 }
 
 /** Collapse runs of whitespace so width/character measurements mean something. */
@@ -268,31 +415,35 @@ export function normaliseText(text: string): string {
  * place to wrap, so a title too tight for "🍽️ Lunch" on one line may still put the glyph above
  * the word rather than overflowing.
  */
-function mergeEmojiRuns(words: string[]): string[] {
-  const merged: string[] = [];
+function mergeEmojiRuns(tokens: PackToken[]): PackToken[] {
+  const merged: PackToken[] = [];
   let index = 0;
 
-  while (index < words.length) {
-    if (emojiRunLength(words[index]) === 0) {
-      merged.push(words[index]);
+  while (index < tokens.length) {
+    if (emojiRunLength(tokens[index].text) === 0) {
+      merged.push(tokens[index]);
       index += 1;
       continue;
     }
 
-    // Measure the whole run in emoji, not in words: one word may already hold several.
+    // Measure the whole run in emoji, not in tokens: one token may already hold several.
     let end = index;
     let emoji = 0;
-    while (end < words.length) {
-      const run = emojiRunLength(words[end]);
+    while (end < tokens.length) {
+      const run = emojiRunLength(tokens[end].text);
       if (run === 0) break;
       emoji += run;
       end += 1;
     }
 
     if (emoji <= MAX_UNBROKEN_EMOJI) {
-      merged.push(words.slice(index, end).join(' '));
+      let text = tokens[index].text;
+      for (let i = index + 1; i < end; i += 1) {
+        text += tokens[i].spaceBefore ? ` ${tokens[i].text}` : tokens[i].text;
+      }
+      merged.push({ text, spaceBefore: tokens[index].spaceBefore });
     } else {
-      for (let i = index; i < end; i += 1) merged.push(words[i]);
+      for (let i = index; i < end; i += 1) merged.push(tokens[i]);
     }
     index = end;
   }
@@ -329,24 +480,24 @@ export function packLines(
       return { lines: [normalised], didOverflow: false };
     }
 
-    const words = mergeEmojiRuns(normalised.split(' '));
-    if (words.length === 1 || maxLines === 1) {
+    const tokens = tokenizeForPacking(normalised);
+    if (tokens.length === 1 || maxLines === 1) {
       return { lines: [truncateToWidth(normalised, budget, measure)], didOverflow: true };
     }
 
     const lines: string[] = [];
     let index = 0;
-    while (lines.length < maxLines && index < words.length) {
-      const { line, nextIndex } = packLineToWidth(words, index, budget, measure);
+    while (lines.length < maxLines && index < tokens.length) {
+      const { line, nextIndex } = packLineToWidth(tokens, index, budget, measure);
       if (line.length === 0) {
-        lines.push(truncateToWidth(words[index], budget, measure));
+        lines.push(truncateToWidth(tokens[index].text, budget, measure));
         return { lines, didOverflow: true };
       }
       lines.push(line);
       index = nextIndex;
     }
 
-    if (index >= words.length) return { lines, didOverflow: false };
+    if (index >= tokens.length) return { lines, didOverflow: false };
 
     lines[lines.length - 1] = appendOverflowMarkerToWidth(
       lines[lines.length - 1],
@@ -356,32 +507,34 @@ export function packLines(
     return { lines, didOverflow: true };
   }
 
-  if (visualWidth(normalised) <= budget) return { lines: [normalised], didOverflow: false };
+  if (visualWidth(normalised) <= budget + WIDTH_EPSILON) {
+    return { lines: [normalised], didOverflow: false };
+  }
 
-  const words = mergeEmojiRuns(normalised.split(' '));
+  const tokens = tokenizeForPacking(normalised);
 
   // With one line there is no wrapping to do, so fill it to the character rather than stopping
   // at the last whole word — the extra few glyphs are worth more than the clean break.
-  if (words.length === 1 || maxLines === 1) {
+  if (tokens.length === 1 || maxLines === 1) {
     return { lines: [truncateWithEllipsis(normalised, budget)], didOverflow: true };
   }
 
   const lines: string[] = [];
   let index = 0;
 
-  while (lines.length < maxLines && index < words.length) {
-    const { line, nextIndex } = packLine(words, index, budget);
+  while (lines.length < maxLines && index < tokens.length) {
+    const { line, nextIndex } = packLine(tokens, index, budget);
     if (line.length === 0) {
-      // The next word alone exceeds the budget, so no further packing can ever succeed. Spend
-      // this line on as much of that word as fits rather than dropping it silently.
-      lines.push(truncateWithEllipsis(words[index], budget));
+      // The next token alone exceeds the budget, so no further packing can ever succeed. Spend
+      // this line on as much of that token as fits rather than dropping it silently.
+      lines.push(truncateWithEllipsis(tokens[index].text, budget));
       return { lines, didOverflow: true };
     }
     lines.push(line);
     index = nextIndex;
   }
 
-  if (index >= words.length) return { lines, didOverflow: false };
+  if (index >= tokens.length) return { lines, didOverflow: false };
 
   // Words remain past the last line. Always mark it, even when its packed words happen to fit
   // exactly, so the cut is visible.

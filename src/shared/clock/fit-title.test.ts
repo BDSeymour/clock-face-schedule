@@ -151,4 +151,28 @@ describe('fitTitleToArc', () => {
       expect(result.didOverflow).toBe(true);
     });
   });
+
+  describe('CJK fullwidth budgets and wrapping (#281)', () => {
+    it('wraps unspaced Mandarin titles onto two lines using fullwidth arc advance widths', () => {
+      // At radius 200 / font 14: 30° circumference = 104.72u → 7 CJK glyphs max at 1.0 em (14u).
+      // 8 glyphs (112u) must wrap instead of fitting on one line and overrunning the arc.
+      const fitsOne = fitTitleToArc('语文阅读与写作', 30, RADIUS, FONT);
+      expect(fitsOne).toEqual({
+        lines: ['语文阅读与写作'],
+        didOverflow: false
+      });
+
+      const wrapsTwo = fitTitleToArc('语文阅读与写作课', 30, RADIUS, FONT);
+      expect(wrapsTwo.didOverflow).toBe(false);
+      expect(wrapsTwo.lines).toHaveLength(2);
+      expect(wrapsTwo.lines.join('')).toBe('语文阅读与写作课');
+    });
+
+    it('overflows Mandarin titles that exceed two curved lines', () => {
+      const result = fitTitleToArc('语文阅读与写作课外实践活动总结复习课', 30, RADIUS, FONT);
+      expect(result.didOverflow).toBe(true);
+      expect(result.lines).toHaveLength(2);
+      expect(result.lines[1].endsWith('...')).toBe(true);
+    });
+  });
 });
