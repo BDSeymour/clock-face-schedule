@@ -1,6 +1,6 @@
 # Side Navigation Drawer & Live Preferences Menu (#275)
 
-**Status:** in progress — implementing #275
+**Status:** done — shipped in #289
 **Issue:** #275
 **Docs:** docs/DESIGN.md (ADR 0008, ADR 0009)
 

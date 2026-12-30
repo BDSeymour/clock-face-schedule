@@ -1592,5 +1592,17 @@ describe("bootDisplay coordinator (#156)", () => {
     menuBtn.click();
     expect(drawer.hasAttribute("hidden")).toBe(false);
     expect(fixtures.display.querySelector('[data-testid="event-details-dialog"]')).toBeNull();
+
+    // Opening drawer closes an active timer clear confirmation dialog (no Escape overlap).
+    menuBtn.click();
+    timerBtn.click();
+    (fixtures.display.querySelector('[data-preset-minutes="5"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    (fixtures.board.querySelector('[data-testid="timer-btn-clear"]') as HTMLButtonElement).click();
+    expect(fixtures.display.querySelector('[data-testid="timer-clear-dialog"]')).not.toBeNull();
+
+    menuBtn.click();
+    expect(drawer.hasAttribute("hidden")).toBe(false);
+    expect(fixtures.display.querySelector('[data-testid="timer-clear-dialog"]')).toBeNull();
   });
 });

@@ -1275,6 +1275,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     onConfirm(): void;
   }): void {
     if (clearDialogHandle) return;
+    drawerHandle?.close({ restoreFocus: false });
     const backdrop = document.createElement("div");
     backdrop.className = "timer-clear-backdrop";
     backdrop.dataset["testid"] = "timer-clear-backdrop";
@@ -1389,14 +1390,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     };
   }
 
-  function closeDrawer(restoreFocus = false): void {
-    drawerHandle?.close({ restoreFocus });
-  }
-
   function openEventDetails(eventId: string): void {
     const event = currentEvents.find((item) => item.id === eventId);
     if (!event) return;
-    closeDrawer(false);
+    drawerHandle?.close({ restoreFocus: false });
     closePopover(false);
     closeEventDetails();
     detailsPreviousFocus = document.activeElement instanceof Element ? document.activeElement : null;
@@ -1493,7 +1490,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
 
   function openPopover(): void {
     if (popoverHandle) return;
-    closeDrawer(false);
+    drawerHandle?.close({ restoreFocus: false });
     closeEventDetails();
     const prefs = preferences.get();
     const popover = timerSetupPopover({
@@ -1624,9 +1621,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
   }
 
-  function applyDrawerPreferencePatch(patch: Partial<SideDrawerPreferences>): void {
-    const paramsToClear: { datasetKey: string; param: string }[] = [];
-
+  function applyLiveDisplayPreferences(patch: Partial<SideDrawerPreferences>): void {
     if (patch.showSeconds !== undefined) {
       currentShowSeconds = patch.showSeconds;
       clock.setShowSeconds(effectiveShowSeconds(currentShowSeconds, undefined));
@@ -1636,34 +1631,53 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       currentShowDurations = patch.showEventDurations;
       panel?.setShowDurations(currentShowDurations);
       clock.setShowDurations(currentShowDurations);
-      paramsToClear.push({ datasetKey: "durations", param: "durations" });
     }
 
     if (patch.timeFormat !== undefined) {
       currentTimeFormat = patch.timeFormat;
       panel?.setTimeFormat(currentTimeFormat);
       refreshTimeFormatNotices();
-      paramsToClear.push({ datasetKey: "timeFormat", param: "timeFormat" });
     }
 
     if (patch.showDigitalTimes !== undefined) {
       currentShowDigitalTimes = patch.showDigitalTimes;
       panel?.setShowDigitalTimes(currentShowDigitalTimes);
-      paramsToClear.push({ datasetKey: "times", param: "times" });
     }
 
     if (patch.showAgendaPanel !== undefined) {
       currentPanelPermitted = patch.showAgendaPanel;
       boardLayout.setPanelPermitted(currentPanelPermitted);
-      clock.setTime(lastTickAt);
-      paramsToClear.push({ datasetKey: "panel", param: "panel" });
     }
 
     if (patch.agendaSide !== undefined) {
       currentAgendaSidePreference = patch.agendaSide;
       updateAgendaSide(lastTickAt);
+    }
+
+    if (patch.showAgendaPanel !== undefined) {
+      clock.setTime(lastTickAt);
+    }
+  }
+
+  function applyDrawerPreferencePatch(patch: Partial<SideDrawerPreferences>): void {
+    const paramsToClear: { datasetKey: string; param: string }[] = [];
+    if (patch.showEventDurations !== undefined) {
+      paramsToClear.push({ datasetKey: "durations", param: "durations" });
+    }
+    if (patch.timeFormat !== undefined) {
+      paramsToClear.push({ datasetKey: "timeFormat", param: "timeFormat" });
+    }
+    if (patch.showDigitalTimes !== undefined) {
+      paramsToClear.push({ datasetKey: "times", param: "times" });
+    }
+    if (patch.showAgendaPanel !== undefined) {
+      paramsToClear.push({ datasetKey: "panel", param: "panel" });
+    }
+    if (patch.agendaSide !== undefined) {
       paramsToClear.push({ datasetKey: "agendaSide", param: "agendaSide" });
     }
+
+    applyLiveDisplayPreferences(patch);
 
     if (paramsToClear.length > 0) {
       clearMountParams(dial, paramsToClear, readSearch, replaceUrl);
@@ -1689,22 +1703,14 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     );
 
     const defaults = preferences.get();
-    currentShowSeconds = defaults.showSeconds;
-    currentShowDurations = defaults.showEventDurations;
-    currentShowDigitalTimes = defaults.showDigitalTimes;
-    currentTimeFormat = defaults.timeFormat;
-    currentPanelPermitted = defaults.showAgendaPanel;
-    currentAgendaSidePreference = defaults.agendaSide;
-
-    clock.setShowSeconds(effectiveShowSeconds(currentShowSeconds, undefined));
-    panel?.setShowDurations(currentShowDurations);
-    panel?.setShowDigitalTimes(currentShowDigitalTimes);
-    panel?.setTimeFormat(currentTimeFormat);
-    clock.setShowDurations(currentShowDurations);
-    boardLayout.setPanelPermitted(currentPanelPermitted);
-    updateAgendaSide(lastTickAt);
-    clock.setTime(lastTickAt);
-    refreshTimeFormatNotices();
+    applyLiveDisplayPreferences({
+      showSeconds: defaults.showSeconds,
+      showEventDurations: defaults.showEventDurations,
+      timeFormat: defaults.timeFormat,
+      showAgendaPanel: defaults.showAgendaPanel,
+      showDigitalTimes: defaults.showDigitalTimes,
+      agendaSide: defaults.agendaSide,
+    });
 
     if (defaults.dialScale !== currentScale) {
       currentScale = defaults.dialScale;
@@ -1723,6 +1729,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
     closePopover(false);
     closeEventDetails();
+    closeClearConfirmDialog();
     barHandle?.setMenuOpen(true);
     drawerHandle.open();
   }

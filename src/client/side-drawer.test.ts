@@ -44,7 +44,9 @@ describe("sideDrawer (#275)", () => {
     const panel = drawer.element.querySelector('[data-testid="side-drawer"]');
     expect(panel?.getAttribute("role")).toBe("dialog");
     expect(panel?.getAttribute("aria-modal")).toBe("true");
-    expect(panel?.getAttribute("aria-label")).toBe("Display menu");
+    const labelledBy = panel?.getAttribute("aria-labelledby");
+    expect(labelledBy).toBeTruthy();
+    expect(panel?.querySelector(`#${labelledBy}`)?.textContent).toBe("Menu");
 
     const liveSection = drawer.element.querySelector(
       '[data-testid="side-drawer-live-section"]'
@@ -248,6 +250,49 @@ describe("sideDrawer (#275)", () => {
     drawer.destroy();
     expect(drawer.element.isConnected).toBe(false);
     expect(drawer.isOpen()).toBe(false);
+  });
+
+  it("traps Tab and Shift+Tab focus within visible enabled controls while open", () => {
+    const { drawer } = setup();
+    drawer.open();
+
+    const closeBtn = drawer.element.querySelector(
+      '[data-testid="side-drawer-close"]'
+    ) as HTMLButtonElement;
+    const resetBtn = drawer.element.querySelector(
+      '[data-testid="pref-reset-button"]'
+    ) as HTMLButtonElement;
+    const cancelBtn = drawer.element.querySelector(
+      '[data-testid="pref-reset-cancel"]'
+    ) as HTMLButtonElement;
+
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Shift+Tab from first control wraps to last visible control (Reset to defaults).
+    const shiftTab = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true });
+    document.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(resetBtn);
+
+    // Tab from last visible control wraps back to Close button.
+    const tab = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+    document.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(closeBtn);
+
+    // When inline reset confirmation is open, Shift+Tab wraps to Cancel button.
+    resetBtn.click();
+    closeBtn.focus();
+    const shiftTabConfirm = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      cancelable: true,
+    });
+    document.dispatchEvent(shiftTabConfirm);
+    expect(shiftTabConfirm.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(cancelBtn);
+
+    drawer.destroy();
   });
 
   it("syncs all controls via setValues without emitting onChange", () => {

@@ -234,17 +234,20 @@ export function sideDrawer({
   backdrop.dataset["testid"] = "side-drawer-backdrop";
   backdrop.toggleAttribute("hidden", true);
 
+  const titleId = `${idPrefix}-title`;
+
   const drawer = document.createElement("aside");
   drawer.className = "side-drawer";
   drawer.setAttribute("role", "dialog");
   drawer.setAttribute("aria-modal", "true");
-  drawer.setAttribute("aria-label", "Display menu");
+  drawer.setAttribute("aria-labelledby", titleId);
   drawer.dataset["testid"] = "side-drawer";
 
   const header = document.createElement("div");
   header.className = "side-drawer-header";
 
   const title = document.createElement("h2");
+  title.id = titleId;
   title.className = "side-drawer-title";
   title.textContent = "Menu";
 
@@ -481,10 +484,42 @@ export function sideDrawer({
     closeButton.focus();
   }
 
+  function focusableElements(): HTMLElement[] {
+    const candidates = drawer.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+    );
+    const visible: HTMLElement[] = [];
+    for (const el of candidates) {
+      if (el.closest("[hidden]")) continue;
+      if (el.tabIndex < 0) continue;
+      visible.push(el);
+    }
+    return visible;
+  }
+
   function onKeyDown(event: KeyboardEvent): void {
-    if (destroyed || !opened || event.key !== "Escape") return;
-    event.preventDefault();
-    close({ restoreFocus: true });
+    if (destroyed || !opened) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close({ restoreFocus: true });
+      return;
+    }
+    if (event.key === "Tab") {
+      const items = focusableElements();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !(active instanceof Node) || !drawer.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !(active instanceof Node) || !drawer.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
   }
 
   backdrop.addEventListener("click", (event) => {
