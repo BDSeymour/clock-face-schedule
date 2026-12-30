@@ -77,6 +77,10 @@ describe('visualWidth', () => {
     expect(isCjkOrFullwidthCodePoint(0x9fff)).toBe(true); // Unified Ideographs end
     expect(isCjkOrFullwidthCodePoint(0xf900)).toBe(true); // Compatibility Ideographs
     expect(isCjkOrFullwidthCodePoint(0xff08)).toBe(true); // （
+    expect(isCjkOrFullwidthCodePoint(0xff60)).toBe(true); // Fullwidth right white parenthesis
+    expect(isCjkOrFullwidthCodePoint(0xff71)).toBe(false); // ｱ halfwidth katakana
+    expect(isCjkOrFullwidthCodePoint(0xffe5)).toBe(true); // ￥ fullwidth yen sign
+    expect(isCjkOrFullwidthCodePoint(0xffe9)).toBe(false); // ￩ halfwidth arrow
     expect(isCjkOrFullwidthCodePoint(0x0041)).toBe(false); // A
     expect(isCjkOrFullwidthCodePoint(0x00c1)).toBe(false); // Á
     expect(isCjkOrFullwidth('语')).toBe(true);

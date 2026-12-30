@@ -268,7 +268,7 @@ describe('CJK width estimation, wrapping, punctuation, and accented capitals (#2
   });
 
   it('routes Spanish accented capitals to uppercase width without misclassifying CJK', () => {
-    for (const ch of ['Á', 'É', 'Í', 'Ó', 'Ú', 'Ü', 'Ñ']) {
+    for (const ch of ['Á', 'É', 'Í', 'Ó', 'Ú', 'Ü', 'Ñ', 'Ế']) {
       expect(proportionalTextWidth(ch, 100)).toBeCloseTo(PROPORTIONAL_WIDTH_EM.uppercase * 100, 6);
     }
     expect(proportionalTextWidth('语文', 100)).toBeCloseTo(200, 6);

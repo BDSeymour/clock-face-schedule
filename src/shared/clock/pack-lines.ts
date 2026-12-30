@@ -13,12 +13,15 @@ import {
   CJK_WIDTH_UNITS,
   EMOJI_WIDTH_UNITS,
   type Glyph,
+  WIDTH_EPSILON,
   emojiRunLength,
   isCjkOrFullwidth,
   sliceToWidth,
   toGlyphs,
   visualWidth
 } from './emoji';
+
+export { WIDTH_EPSILON };
 
 /** Rough advance width per character, as a fraction of font size (curved arc budget & fallback). */
 export const CHAR_WIDTH_RATIO = 0.6;
@@ -50,9 +53,6 @@ const WIDE_CHARS = 'mwMW@%\u2026';
  */
 const CJK_OPENING_PUNCT = '\uFF08\u300A\u201C\u300C\u300E';
 const CJK_CLOSING_PUNCT = '\uFF09\u300B\u201D\u300D\u300F\uFF0C\u3002\u3001\uFF1A\uFF1B\uFF01\uFF1F';
-
-/** Tolerance for floating-point accumulation when comparing proportional widths. */
-export const WIDTH_EPSILON = 1e-6;
 
 /** Single-character ellipsis (U+2026), for budgets too tight to spend three chars on a marker. */
 const ELLIPSIS_CHAR = '…';
@@ -94,12 +94,17 @@ interface PackToken {
 
 /**
  * Match ASCII capitals and accented uppercase Latin letters (`Á`, `É`, `Í`, `Ó`, `Ú`, `Ü`, `Ñ`,
- * etc.). CJK ideographs satisfy `ch === ch.toLowerCase()`, so they never match here.
+ * plus Latin Extended Additional `U+1E00–U+1EFF` such as `Ế`). CJK ideographs satisfy
+ * `ch === ch.toLowerCase()`, so they never match here.
  */
 function isUppercaseLatin(ch: string): boolean {
   if (ch >= 'A' && ch <= 'Z') return true;
   const codePoint = ch.codePointAt(0);
-  if (codePoint === undefined || codePoint < 0x00c0 || codePoint > 0x024f) return false;
+  if (codePoint === undefined) return false;
+  const inLatinExtended =
+    (codePoint >= 0x00c0 && codePoint <= 0x024f) ||
+    (codePoint >= 0x1e00 && codePoint <= 0x1eff);
+  if (!inLatinExtended) return false;
   return ch === ch.toUpperCase() && ch !== ch.toLowerCase();
 }
 

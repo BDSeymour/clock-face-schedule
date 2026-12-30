@@ -20,12 +20,13 @@ export const EMOJI_WIDTH_UNITS = 2;
 export const CJK_WIDTH_UNITS = 1.6666666666666667;
 
 /** Tolerance for floating-point accumulation when summing fractional glyph widths. */
-const WIDTH_TOLERANCE = 1e-6;
+export const WIDTH_EPSILON = 1e-6;
 
 /**
- * Classify CJK ideographs, CJK symbols/punctuation, and halfwidth/fullwidth forms by numeric
- * code-point range (#281). Avoids a module-scope RegExp so esbuild tree-shakes it cleanly out of
- * `build/Code.gs` (ADR 0003).
+ * Classify CJK ideographs, CJK symbols/punctuation, and true fullwidth forms by numeric
+ * code-point range (#281). Narrows `U+FF00–U+FFEF` to the fullwidth sub-ranges so halfwidth
+ * Katakana/Hangul/punctuation (`U+FF61–U+FFDC`, `U+FFE8–U+FFEE`) are not over-budgeted as 1.0 em.
+ * Avoids a module-scope RegExp so esbuild tree-shakes it cleanly out of `build/Code.gs` (ADR 0003).
  */
 export function isCjkOrFullwidthCodePoint(codePoint: number): boolean {
   return (
@@ -33,7 +34,8 @@ export function isCjkOrFullwidthCodePoint(codePoint: number): boolean {
     (codePoint >= 0x3400 && codePoint <= 0x4dbf) || // CJK Unified Ideographs Extension A
     (codePoint >= 0x4e00 && codePoint <= 0x9fff) || // CJK Unified Ideographs
     (codePoint >= 0xf900 && codePoint <= 0xfaff) || // CJK Compatibility Ideographs
-    (codePoint >= 0xff00 && codePoint <= 0xffef) // Halfwidth and Fullwidth Forms
+    (codePoint >= 0xff01 && codePoint <= 0xff60) || // Fullwidth ASCII variants and symbols
+    (codePoint >= 0xffe0 && codePoint <= 0xffe6) // Fullwidth currency and sign variants
   );
 }
 
@@ -151,7 +153,7 @@ export function sliceToWidth(text: string, maxWidth: number): string {
   let width = 0;
   let result = '';
   for (const glyph of toGlyphs(text)) {
-    if (width + glyph.width > maxWidth + WIDTH_TOLERANCE) break;
+    if (width + glyph.width > maxWidth + WIDTH_EPSILON) break;
     width += glyph.width;
     result += glyph.text;
   }

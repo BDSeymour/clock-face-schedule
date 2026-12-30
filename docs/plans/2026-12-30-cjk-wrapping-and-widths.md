@@ -1,6 +1,6 @@
 # CJK Line-Breaking and Fullwidth Glyph Width Measurement
 
-**Status:** in progress — tracked in #281
+**Status:** done — shipped in #299
 **Issue:** #281
 **Docs:** AGENTS.md, docs/DESIGN.md (ADR 0003), #230, #269
 
@@ -19,19 +19,20 @@ byte-identical (ADR 0003).
      - CJK Unified Ideographs Extension A (`U+3400–U+4DBF`)
      - CJK Unified Ideographs (`U+4E00–U+9FFF`)
      - CJK Compatibility Ideographs (`U+F900–U+FAFF`)
-     - Halfwidth and Fullwidth Forms (`U+FF00–U+FFEF`)
-   - Export `CJK_WIDTH_UNITS = 1 / 0.6` (`≈ 1.6667` character-budget units = `1.0 em` against
-     `CHAR_WIDTH_RATIO = 0.6`).
+     - Fullwidth Forms (`U+FF01–U+FF60`, `U+FFE0–U+FFE6`), excluding halfwidth Katakana/Hangul/punctuation
+   - Export `CJK_WIDTH_UNITS = 1.6666666666666667` (IEEE-754 literal for `1 / 0.6` so esbuild elides
+     it from `build/Code.gs`) and shared `WIDTH_EPSILON = 1e-6` (re-exported by `pack-lines.ts`).
    - Update `toGlyphs` so CJK/fullwidth glyphs carry `width: CJK_WIDTH_UNITS`, automatically updating
      `visualWidth` and `sliceToWidth` (used by `fitTitleToArc` and `fitDurationLine`).
-   - Add a `1e-6` floating-point tolerance in `sliceToWidth` when accumulating fractional widths.
+   - Use shared `WIDTH_EPSILON` in `sliceToWidth` when accumulating fractional widths.
 
 2. **`src/shared/clock/pack-lines.ts`**
    - Add `cjk: 1.0` to `PROPORTIONAL_WIDTH_EM` (6 buckets total), verified against Chromium
      `system-ui` where all tested CJK ideographs, CJK punctuation, and fullwidth forms measure
      `1.0000 em` at weights 400, 500, and 600.
-   - Route uppercase Latin diacritics (`U+00C0–U+024F` where `ch === ch.toUpperCase() && ch !== ch.toLowerCase()`)
-     to `PROPORTIONAL_WIDTH_EM.uppercase` (`0.68 em`) without matching CJK ideographs.
+   - Route uppercase Latin diacritics (`U+00C0–U+024F` and `U+1E00–U+1EFF` where
+     `ch === ch.toUpperCase() && ch !== ch.toLowerCase()`) to `PROPORTIONAL_WIDTH_EM.uppercase`
+     (`0.68 em`) without matching CJK ideographs.
    - Replace space-only word splitting with `tokenizeForPacking` / `splitCjkWord`:
      - Pure non-CJK words keep their exact existing whole-word non-hyphenating behavior.
      - Words containing CJK/fullwidth characters break between CJK glyphs and at CJK/Latin
