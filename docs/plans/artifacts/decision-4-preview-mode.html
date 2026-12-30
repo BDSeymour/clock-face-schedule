@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Decision #4 (#277) — Pink / Fuchsia Preview Mode Palette Confirmation</title>
+<style>
+  :root {
+    --page: #0c0e12;
+    --card: #16181d;
+    --card-hi: #1d2129;
+    --border: #6b7280;
+    --border-subtle: rgba(107, 114, 128, 0.35);
+    --fg: #f2f4f8;
+    --muted: #9aa3b2;
+    --destructive: #ef4444;
+    --timer-sky: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 18px 22px 38px;
+    background: var(--page);
+    color: var(--fg);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    line-height: 1.45;
+  }
+  h1 { margin: 0 0 6px; font-size: 21px; font-weight: 650; }
+  h2 { margin: 22px 0 10px; font-size: 15.5px; font-weight: 650; color: #dbe4f3; }
+  h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+  p.lead { margin: 0 0 14px; color: var(--muted); font-size: 13.5px; max-width: 1080px; }
+  .locked-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+    font-size: 12px;
+  }
+  .locked-pill {
+    background: rgba(34, 197, 94, 0.12);
+    border: 1px solid rgba(34, 197, 94, 0.38);
+    color: #86efac;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 18px;
+    padding: 11px 15px;
+    background: var(--card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    margin-bottom: 16px;
+    align-items: center;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .ctrl-label { color: var(--muted); font-weight: 650; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .seg {
+    display: inline-flex;
+    background: #0f1217;
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    overflow: hidden;
+    flex-wrap: wrap;
+  }
+  .seg button {
+    background: transparent;
+    color: var(--muted);
+    border: 0;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .seg button.active {
+    background: #e879f9;
+    color: #0c0e12;
+    font-weight: 700;
+  }
+
+  /* 4-up gallery */
+  .gallery-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(260px, 1fr));
+    gap: 12px;
+    max-width: 1320px;
+  }
+  @media (max-width: 1120px) {
+    .gallery-4 { grid-template-columns: repeat(2, minmax(260px, 1fr)); }
+  }
+  .gal-card {
+    background: var(--card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 11px 12px;
+    cursor: pointer;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
+  .gal-card.selected {
+    border-color: #e879f9;
+    box-shadow: 0 0 0 1px rgba(232, 121, 249, 0.35) inset;
+  }
+  .gal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .gal-head h3 { margin: 0; font-size: 13.5px; }
+  .badge {
+    font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: rgba(232, 121, 249, 0.18); color: #f0abfc; white-space: nowrap;
+  }
+  .badge.muted { background: rgba(154, 163, 178, 0.16); color: #cbd5e1; }
+  .gal-svg-wrap {
+    background: var(--page);
+    border: 1px solid #242935;
+    border-radius: 9px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .gal-svg-wrap svg { width: 100%; max-width: 240px; height: auto; display: block; }
+  .mini-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 650;
+    border: 1px solid;
+  }
+  .mini-pill .cta {
+    padding: 1px 5px;
+    border-radius: 999px;
+    font-size: 9.5px;
+    font-weight: 750;
+    color: #0c0e12;
+  }
+  .gal-meta {
+    margin: 7px 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 11.5px;
+    color: #cfd6e4;
+  }
+  .gal-meta li { margin-bottom: 3px; }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(470px, 1fr));
+    gap: 16px;
+    max-width: 1320px;
+  }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .panel.rec { border-color: rgba(232, 121, 249, 0.55); box-shadow: 0 0 0 1px rgba(232, 121, 249, 0.16) inset; }
+  .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .board-sim {
+    background: var(--page);
+    border: 1px solid #242935;
+    border-radius: 10px;
+    display: grid;
+    grid-template-rows: 46px 1fr;
+    height: 390px;
+    overflow: hidden;
+  }
+  .sim-bar {
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 8px;
+    border-bottom: 1px solid rgba(107, 114, 128, 0.15);
+  }
+  .sim-burger {
+    width: 32px; height: 32px; border-radius: 7px;
+    background: var(--card); border: 1px solid var(--border);
+    color: var(--fg); display: inline-flex; align-items: center; justify-content: center; font-size: 14px;
+  }
+  .preview-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .preview-pill .pill-cta {
+    color: #0c0e12;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  .sim-bar-right { margin-left: auto; display: flex; gap: 6px; font-size: 10.5px; }
+  .sim-chip {
+    padding: 4px 9px; border-radius: 999px; background: var(--card);
+    border: 1px solid var(--border); color: var(--muted); font-weight: 600;
+  }
+  .sim-chip.timer-active {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: var(--timer-sky);
+    color: #7dd3fc;
+  }
+  .sim-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+    padding: 10px;
+  }
+  .sim-stage svg { height: 100%; width: auto; max-width: 100%; display: block; }
+  .ff-btn-svg { cursor: pointer; }
+  .ff-btn-svg:hover .ff-ring { opacity: 0.22; }
+
+  .swatch-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: 11.5px;
+  }
+  .sw {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: #101319; border: 1px solid var(--border-subtle);
+    border-radius: 7px; padding: 4px 8px;
+  }
+  .sw-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; background: #0f1217; padding: 1px 4px; border-radius: 4px; color: #cbd5e1; }
+  .notes { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: #cfd6e4; }
+  .notes li { margin-bottom: 3px; }
+</style>
+</head>
+<body>
+  <h1>Decision #4 (#277) — Pink / Fuchsia Preview Mode Confirmation</h1>
+  <p class="lead">
+    Comparing four striking <strong>pink / fuchsia</strong> clock-face palettes (all clearing WCAG AA/AAA on ground <code>--card #16181d</code> and staying unmistakable from normal white <code>#f2f4f8</code> and timer sky <code>#38bdf8</code>) side-by-side at once. Click any card below to inspect it large against Live mode.
+  </p>
+
+  <div class="locked-strip">
+    <span class="locked-pill">✓ URL ?now= stays unstyled</span>
+    <span class="locked-pill">✓ D1: Top-Bar Preview Pill (0 px dial loss)</span>
+    <span class="locked-pill">✓ Full Cohesive Face Tint</span>
+    <span class="locked-pill">✓ Past + Future Dates</span>
+    <span class="locked-pill">✓ T1: 15-min Idle Auto-Return</span>
+  </div>
+
+  <div class="controls">
+    <div class="ctrl-group">
+      <span class="ctrl-label">Large Preview Palette</span>
+      <div class="seg" id="ctrl-palette">
+        <button data-val="f1" class="active">F1: Electric Fuchsia (#e879f9, Rec.)</button>
+        <button data-val="f2">F2: Neon Orchid (#f28ae3)</button>
+        <button data-val="f3">F3: Hot Pink (#f472b6)</button>
+        <button data-val="f4">F4: Bright Fuchsia + Vivid Ring (#f0abfc/#d946ef)</button>
+        <button data-val="blue">Old: Ice Periwinkle (#bfdbfe)</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Scale &amp; Hands</span>
+      <div class="seg" id="ctrl-scale">
+        <button data-val="12h" class="active">12h (9:15 AM)</button>
+        <button data-val="1h">1h (12:00 Stub Check)</button>
+      </div>
+    </div>
+  </div>
+
+  <h2>1. 4-Up Pink / Fuchsia Gallery (All Measured on Ground <code>--card #16181d</code>)</h2>
+  <div class="gallery-4" id="gallery"></div>
+
+  <h2>2. Full-Size Side-by-Side: Normal Live Mode vs. Selected Preview Palette</h2>
+  <div class="grid-2">
+    <div class="panel">
+      <div class="panel-header">
+        <h3>Normal Live Mode (Reference)</h3>
+        <span class="badge muted">White #f2f4f8 (16.13:1) · Timer #38bdf8</span>
+      </div>
+      <div class="board-sim">
+        <div class="sim-bar">
+          <span class="sim-burger">☰</span>
+          <div class="sim-bar-right">
+            <span class="sim-chip">12h / 1h</span>
+            <span class="sim-chip timer-active">⏱ 04:12</span>
+          </div>
+        </div>
+        <div class="sim-stage">
+          <svg id="svg-live" viewBox="0 0 600 600"></svg>
+        </div>
+      </div>
+      <ul class="notes">
+        <li>Normal dark theme: white hands/numerals (<code>#f2f4f8</code>), grey ticks/outline (<code>#6b7280</code>), red second hand (<code>#ef4444</code>).</li>
+        <li>Notice the purple event arc (<code>#a855f7</code>, 271°) on the left for hue-separation comparison against fuchsia/pink.</li>
+      </ul>
+    </div>
+
+    <div class="panel rec">
+      <div class="panel-header">
+        <h3 id="preview-heading">Preview Mode — F1: Electric Fuchsia</h3>
+        <span class="badge" id="preview-badge">7.22:1 on #16181d · 68° from red</span>
+      </div>
+      <div class="board-sim">
+        <div class="sim-bar">
+          <span class="sim-burger">☰</span>
+          <button class="preview-pill" id="sim-preview-pill" type="button"></button>
+          <div class="sim-bar-right">
+            <span class="sim-chip">12h / 1h</span>
+            <span class="sim-chip timer-active">⏱ 04:12</span>
+          </div>
+        </div>
+        <div class="sim-stage">
+          <svg id="svg-preview" viewBox="0 0 600 600"></svg>
+        </div>
+      </div>
+      <div class="swatch-strip" id="swatch-strip"></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const PALETTES = {
+    f1: {
+      id: "f1",
+      tag: "Recommended",
+      name: "F1: Electric Fuchsia",
+      hue: "292° (68° from red)",
+      fg: "#e879f9", fgRatio: "7.22:1",
+      muted: "#c76cd8", mutedRatio: "5.55:1",
+      border: "#b552c8", borderRatio: "4.23:1",
+      pillBg: "#2f1438", pillFg: "#f0abfc", pillBorder: "#c850d6", pillRatio: "9.34:1",
+      summary: "Boldest non-white signal (AAA 7.22:1) while staying 68° clear of the red second hand."
+    },
+    f2: {
+      id: "f2",
+      tag: "Warmer Magenta",
+      name: "F2: Neon Orchid",
+      hue: "309° (51° from red)",
+      fg: "#f28ae3", fgRatio: "8.05:1",
+      muted: "#c96bb8", mutedRatio: "5.31:1",
+      border: "#ae4e9e", borderRatio: "3.71:1",
+      pillBg: "#321330", pillFg: "#f28ae3", pillBorder: "#c452b3", pillRatio: "7.49:1",
+      summary: "Brighter warm magenta-pink (8.05:1), sits neatly halfway between fuchsia and hot pink."
+    },
+    f3: {
+      id: "f3",
+      tag: "Vivid Pink",
+      name: "F3: Hot Pink",
+      hue: "329° (31° from red)",
+      fg: "#f472b6", fgRatio: "6.71:1",
+      muted: "#d865a0", mutedRatio: "5.32:1",
+      border: "#c44d8b", borderRatio: "4.04:1",
+      pillBg: "#381428", pillFg: "#f9a8d4", pillBorder: "#d64c91", pillRatio: "8.92:1",
+      summary: "Unmistakable true pink; slightly closer in hue (31°) to the red second hand."
+    },
+    f4: {
+      id: "f4",
+      tag: "Max Legibility",
+      name: "F4: Bright Fuchsia + Vivid Ring",
+      hue: "291° (69° from red)",
+      fg: "#f0abfc", fgRatio: "10.09:1",
+      muted: "#c76cd8", mutedRatio: "5.55:1",
+      border: "#d946ef", borderRatio: "5.14:1",
+      pillBg: "#2f1438", pillFg: "#f0abfc", pillBorder: "#d946ef", pillRatio: "9.34:1",
+      summary: "Brighter 10.09:1 pastel-fuchsia digits paired with a hyper-vivid #d946ef outer ring & ticks."
+    },
+    blue: {
+      id: "blue",
+      tag: "Previous",
+      name: "Old: Ice Periwinkle",
+      hue: "213° (near white)",
+      fg: "#bfdbfe", fgRatio: "12.50:1",
+      muted: "#8aa8d6", mutedRatio: "7.32:1",
+      border: "#6e8fc2", borderRatio: "5.39:1",
+      pillBg: "#1c2a3d", pillFg: "#bfdbfe", pillBorder: "#6e8fc2", pillRatio: "10.21:1",
+      summary: "Included for comparison — noticeably closer to normal white from across a classroom."
+    }
+  };
+
+  let state = { palette: "f1", scale: "12h" };
+
+  function polar(r, deg) {
+    const rad = ((deg - 90) * Math.PI) / 180;
+    return { x: +(300 + r * Math.cos(rad)).toFixed(2), y: +(300 + r * Math.sin(rad)).toFixed(2) };
+  }
+  function arcPath(rOut, rIn, s, e) {
+    const p1 = polar(rOut, s), p2 = polar(rOut, e), p3 = polar(rIn, e), p4 = polar(rIn, s);
+    return `M ${p1.x} ${p1.y} A ${rOut} ${rOut} 0 0 1 ${p2.x} ${p2.y} L ${p3.x} ${p3.y} A ${rIn} ${rIn} 0 0 0 ${p4.x} ${p4.y} Z`;
+  }
+  function el(tag, attrs = {}, kids = []) {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    for (const k of kids) n.append(typeof k === "string" ? document.createTextNode(k) : k);
+    return n;
+  }
+
+  let blurSeq = 0;
+  function renderClock(svg, palOrNull) {
+    svg.innerHTML = "";
+    const R = 204.4;
+    const isPreview = palOrNull !== null;
+    const pal = palOrNull;
+    const is1h = state.scale === "1h";
+
+    const cFg = isPreview ? pal.fg : "#f2f4f8";
+    const cMuted = isPreview ? pal.muted : "#9aa3b2";
+    const cBorder = isPreview ? pal.border : "#6b7280";
+
+    const bid = `blur-${++blurSeq}`;
+    svg.append(el("defs", {}, [
+      el("filter", { id: bid, x: "-30%", y: "-30%", width: "160%", height: "160%" }, [
+        el("feGaussianBlur", { stdDeviation: "1.02" })
+      ])
+    ]));
+
+    // Sample arcs including green, yellow, blue, and purple (#a855f7) to test clash/harmony
+    svg.append(
+      el("path", { d: arcPath(292, 216.08, 0, 75), fill: "#22c55e", "fill-opacity": 0.85, stroke: "#16181d", "stroke-width": 2.2 }),
+      el("path", { d: arcPath(292, 216.08, 90, 150), fill: "#eab308", "fill-opacity": 0.85, stroke: "#16181d", "stroke-width": 2.2 }),
+      el("path", { d: arcPath(292, 216.08, 175, 240), fill: "#3b82f6", "fill-opacity": 0.85, stroke: "#16181d", "stroke-width": 2.2 }),
+      el("path", { d: arcPath(292, 216.08, 255, 320), fill: "#a855f7", "fill-opacity": 0.85, stroke: "#16181d", "stroke-width": 2.2 })
+    );
+
+    // Face circle
+    svg.append(el("circle", { cx: 300, cy: 300, r: R, fill: "#16181d", stroke: cBorder, "stroke-width": isPreview ? 2.6 : 2.04 }));
+
+    // Minute ticks & hour markers
+    for (let m = 0; m < 60; m++) {
+      const ang = m * 6;
+      if (m % 5 === 0) {
+        const q = m % 15 === 0;
+        const p1 = polar(R * (q ? 0.84 : 0.90), ang), p2 = polar(R * 0.96, ang);
+        svg.append(el("line", { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: cFg, "stroke-width": q ? 5.7 : 3.1, "stroke-linecap": "round" }));
+      } else {
+        const p1 = polar(R * 0.905, ang), p2 = polar(R * 0.96, ang);
+        svg.append(el("line", { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: cBorder, "stroke-width": 2.04, "stroke-linecap": "round" }));
+      }
+    }
+
+    // Numerals
+    for (let h = 1; h <= 12; h++) {
+      const ang = h * 30;
+      const outerText = is1h ? String((h * 5) % 60) : String(h);
+      const op = polar(R * (is1h ? 0.70 : 0.72), ang);
+      svg.append(el("text", {
+        x: op.x, y: op.y, "text-anchor": "middle", "dominant-baseline": "central",
+        fill: cFg, "font-size": 28.6, "font-weight": 500
+      }, [outerText]));
+      if (is1h) {
+        const ip = polar(R * 0.50, ang);
+        svg.append(el("text", {
+          x: ip.x, y: ip.y, "text-anchor": "middle", "dominant-baseline": "central",
+          fill: cMuted, "font-size": 20.4, "font-weight": 500
+        }, [String(h)]));
+      }
+    }
+
+    // Hands
+    const hAngle = is1h ? 0 : 277.5;
+    const mAngle = is1h ? 0 : 90;
+    const hLen = is1h ? R * 0.43 : R * 0.64;
+    const mLen = R * 0.90;
+    const hp = polar(hLen, hAngle), mp = polar(mLen, mAngle), sp = polar(R * 0.93, 210), st = polar(R * 0.12, 30);
+
+    svg.append(
+      el("line", { x1: 300, y1: 300, x2: hp.x, y2: hp.y, stroke: is1h ? cMuted : cFg, "stroke-width": 9.2, "stroke-linecap": "round" }),
+      el("line", { x1: 300, y1: 300, x2: mp.x, y2: mp.y, stroke: cFg, "stroke-width": 5.7, "stroke-linecap": "round" }),
+      el("line", { x1: st.x, y1: st.y, x2: sp.x, y2: sp.y, stroke: "#ef4444", "stroke-width": 2.04, "stroke-linecap": "round" }),
+      el("circle", { cx: 300, cy: 300, r: 7.15, fill: cFg })
+    );
+
+    // AM/PM
+    const amY = +(300 + R * 0.28).toFixed(2);
+    svg.append(
+      el("text", { x: 300, y: amY, "text-anchor": "middle", "dominant-baseline": "central", fill: "#16181d", stroke: "#16181d", "stroke-width": 10.2, "font-size": 18.4, "font-weight": 600, filter: `url(#${bid})` }, ["AM"]),
+      el("text", { x: 300, y: amY, "text-anchor": "middle", "dominant-baseline": "central", fill: cMuted, "font-size": 18.4, "font-weight": 600 }, ["AM"])
+    );
+
+    if (isPreview) {
+      const ffY = +(300 - R * 0.28).toFixed(2);
+      const dGlyph = `M ${300 - 11} ${ffY - 7.5} L ${300} ${ffY} L ${300 - 11} ${ffY + 7.5} Z M ${300 + 1} ${ffY - 7.5} L ${300 + 12} ${ffY} L ${300 + 1} ${ffY + 7.5} Z`;
+      svg.append(
+        el("g", { class: "ff-btn-svg", role: "button", tabindex: "0", "aria-label": "Preview mode — return to live time" }, [
+          el("path", { d: dGlyph, fill: "#16181d", stroke: "#16181d", "stroke-width": 10.2, "stroke-linejoin": "round", filter: `url(#${bid})` }),
+          el("circle", { class: "ff-ring", cx: 300, cy: ffY, r: 19, fill: pal.fg, opacity: 0 }),
+          el("path", { d: dGlyph, fill: pal.fg }),
+          el("rect", { x: 280, y: ffY - 16, width: 40, height: 32, fill: "transparent" })
+        ])
+      );
+    }
+  }
+
+  function renderGallery() {
+    const gal = document.getElementById("gallery");
+    gal.innerHTML = "";
+    for (const key of ["f1", "f2", "f3", "f4"]) {
+      const p = PALETTES[key];
+      const card = document.createElement("div");
+      card.className = `gal-card${state.palette === key ? " selected" : ""}`;
+      card.innerHTML = `
+        <div class="gal-head">
+          <h3>${p.name}</h3>
+          <span class="badge">${p.tag}</span>
+        </div>
+        <div class="gal-svg-wrap">
+          <div class="mini-pill" style="background:${p.pillBg};border-color:${p.pillBorder};color:${p.pillFg}">
+            <span>⏩ Preview: Jan 4 · 9:15A</span>
+            <span class="cta" style="background:${p.pillFg}">Live</span>
+          </div>
+          <svg viewBox="0 0 600 600"></svg>
+        </div>
+        <ul class="gal-meta">
+          <li><strong>Primary:</strong> <code>${p.fg}</code> (${p.fgRatio}) · <strong>Ring:</strong> <code>${p.border}</code> (${p.borderRatio})</li>
+          <li><strong>Hue:</strong> ${p.hue} · <strong>Pill:</strong> ${p.pillRatio}</li>
+          <li>${p.summary}</li>
+        </ul>
+      `;
+      renderClock(card.querySelector("svg"), p);
+      card.addEventListener("click", () => {
+        state.palette = key;
+        syncControls();
+        update();
+      });
+      gal.append(card);
+    }
+  }
+
+  function syncControls() {
+    for (const b of document.querySelectorAll("#ctrl-palette button")) {
+      b.classList.toggle("active", b.dataset.val === state.palette);
+    }
+    for (const b of document.querySelectorAll("#ctrl-scale button")) {
+      b.classList.toggle("active", b.dataset.val === state.scale);
+    }
+  }
+
+  function update() {
+    const pal = PALETTES[state.palette];
+    renderGallery();
+    renderClock(document.getElementById("svg-live"), null);
+    renderClock(document.getElementById("svg-preview"), pal);
+
+    const pill = document.getElementById("sim-preview-pill");
+    pill.style.background = pal.pillBg;
+    pill.style.borderColor = pal.pillBorder;
+    pill.style.color = pal.pillFg;
+    pill.innerHTML = `<span>⏩ Preview: Sun, Jan 4 · 9:15 AM</span><span class="pill-cta" style="background:${pal.pillFg}">Return to live</span>`;
+
+    document.getElementById("preview-heading").textContent = `Preview Mode — ${pal.name}`;
+    document.getElementById("preview-badge").textContent = `${pal.fgRatio} on #16181d · ${pal.hue}`;
+    document.getElementById("swatch-strip").innerHTML = `
+      <span class="sw"><span class="sw-dot" style="background:${pal.fg}"></span>Primary <code>${pal.fg}</code> (${pal.fgRatio})</span>
+      <span class="sw"><span class="sw-dot" style="background:${pal.muted}"></span>Muted <code>${pal.muted}</code> (${pal.mutedRatio})</span>
+      <span class="sw"><span class="sw-dot" style="background:${pal.border}"></span>Outline/Ticks <code>${pal.border}</code> (${pal.borderRatio})</span>
+      <span class="sw"><span class="sw-dot" style="background:#ef4444"></span>Second hand <code>#ef4444</code> (4.72:1)</span>
+      <span class="sw"><span class="sw-dot" style="background:#38bdf8"></span>Timer <code>#38bdf8</code> (compare)</span>
+    `;
+  }
+
+  document.getElementById("ctrl-palette").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.palette = b.dataset.val;
+    syncControls();
+    update();
+  });
+  document.getElementById("ctrl-scale").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.scale = b.dataset.val;
+    syncControls();
+    update();
+  });
+
+  update();
+})();
+</script>
+</body>
+</html>

@@ -182,3 +182,26 @@ grid column centres the dial in the remainder cleanly.
 
 **Shipped instead:** Hoist one required `loadedAt = now()` per boot and pass it to both the dial
 and the fixture refresher (ADR 0005).
+
+---
+
+## 14. Left-side agenda leaders: O1 bottom-to-top and O2 crossing guard (#267)
+
+**Rejected:**
+1. **O1 — Bottom-to-top card order on the left side.** Measured at `1920×1080` with the wide
+   `252u` full-height (`713.5u`) agenda panel (`edgeX = -208.1u`), flipping card order eliminates
+   crossings (**0/10** crossing pairs across 6 left-semicircle events at `200°–350°`, keeping 5
+   clean leaders at mean length `335.5u`), but fails the `AGENTS.md` second-glance rule: reading a
+   schedule bottom-to-top fights top-to-bottom habit for students and guests even with an upward
+   rail and `NOW` badge.
+2. **O2 — Top-to-bottom order with a pairwise leader crossing guard.** On the left semicircle
+   `[180°, 360°)`, arc anchor Y decreases strictly with time while top-to-bottom card Y increases
+   strictly with time. By Dilworth's / LIS theorem, the largest crossing-free subset of straight
+   leaders between opposite-ordered sequences has size **at most 1** (leaving 1 leader beside 3–5
+   floating labels — awkward visual asymmetry). Staggered orthogonal bus elbows also produce all
+   `n(n-1)/2` perpendicular crossings by the Jordan Curve Theorem.
+
+**Shipped instead:** Option **O3 + F1** ([decision-6-left-agenda-leaders.html](./plans/artifacts/decision-6-left-agenda-leaders.html))
+— keep top-to-bottom card order on both sides, suppress cross-panel `agenda-leader-*` lines when
+`agendaSide` resolves to `"left"` so overflowing arcs render cleanly as floating labels in the
+left corridor (matched by colour + emoji), and leave `PREFERENCES.agendaSide` default at `"auto"`.

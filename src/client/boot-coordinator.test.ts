@@ -417,7 +417,9 @@ describe("bootDisplay coordinator (#156)", () => {
       clearTimeout: timers.clearTimeout,
       observeResize: () => () => undefined,
       clientWidth: () => 1920,
-      locationSearch: "",
+      // Pin right-side panel explicitly: left-side leaders are suppressed (#267), and e1..e9 sit
+      // in the left semicircle so "auto" places the panel on the left.
+      locationSearch: "?agendaSide=right",
       replaceUrl: () => undefined,
       reducedMotion: () => true,
     });

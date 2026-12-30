@@ -984,7 +984,7 @@ describe("analogClock", () => {
 
     const anchorMap = (entries: [string, AgendaCardAnchor][]) => new Map(entries);
 
-    it("draws a styled leader and discharges the floating label when tangent + corridor clear (right and left)", () => {
+    it("draws a styled leader and discharges the floating label on the right, and suppresses leaders on the left (#267)", () => {
       const box: AgendaCardAnchor = { x: PANEL_CARD_STROKE / 2, y: 270, width: 181, height: 60 };
       const rightEvents = [input("r1", 2.5, 3.0, { title: LONG_TITLE, fallbackColor: "#1F2937" })];
       const rightClock = build(rightEvents, {
@@ -1005,19 +1005,17 @@ describe("analogClock", () => {
         cardStrokeWidth(OUTER_RADIUS * 0.06)
       );
 
+      // Option O3 (#267): left-side agenda emits zero cross-panel leaders and keeps overflowing
+      // arcs on floating labels instead (both plain and gutter-inset anchors).
       const leftEvents = [input("l1", 8.5, 9.0, { title: LONG_TITLE })];
       const leftClock = build(leftEvents, {
         labelMargin: 244.1,
         agendaSide: "left",
         panelAnchors: () => anchorMap([["l1", box]]),
       });
-      expect(leaderIds(leftClock.element)).toEqual(["l1"]);
-      expect(cardIds(leftClock.element)).toEqual([]);
-      const leftLine = leftClock.element.querySelector('[data-testid="agenda-leader-l1"]');
-      expect(Number(leftLine?.getAttribute("x2"))).toBeCloseTo(-244.1 - box.x, 4);
-      expect(Number(leftLine?.getAttribute("y2"))).toBeCloseTo(box.y + box.height / 2, 4);
+      expect(leaderIds(leftClock.element)).toEqual([]);
+      expect(cardIds(leftClock.element)).toEqual(["l1"]);
 
-      // Gutter-inset concurrent anchor on left side resolves against card.panelWidth - (card.x + card.width).
       const insetLeftBox: AgendaCardAnchor = {
         x: PANEL_CARD_STROKE / 2,
         y: 270,
@@ -1030,11 +1028,8 @@ describe("analogClock", () => {
         agendaSide: "left",
         panelAnchors: () => anchorMap([["l1", insetLeftBox]]),
       });
-      const insetLeftLine = insetLeftClock.element.querySelector('[data-testid="agenda-leader-l1"]');
-      expect(Number(insetLeftLine?.getAttribute("x2"))).toBeCloseTo(
-        -244.1 - (PANEL_CARD_STROKE / 2 + 8),
-        4
-      );
+      expect(leaderIds(insetLeftClock.element)).toEqual([]);
+      expect(cardIds(insetLeftClock.element)).toEqual(["l1"]);
     });
 
     it("draws zero leaders and keeps every floating label when the panel is hidden or unmeasured", () => {
@@ -1128,7 +1123,7 @@ describe("analogClock", () => {
       expect(cardIds(clock.element)).toEqual(["r1"]);
     });
 
-    it("updates leaders via setAgendaLayout, supports right->left flips, and no-ops when unchanged", () => {
+    it("updates leaders via setAgendaLayout, suppresses left-side leaders on right->left flips, restores on left->right, and no-ops when unchanged (#267)", () => {
       const box: AgendaCardAnchor = { x: 1, y: 270, width: 180, height: 60 };
       let activeAnchors = anchorMap([["r1", box]]);
       const clock = build(
@@ -1158,14 +1153,20 @@ describe("analogClock", () => {
 
       activeAnchors = anchorMap([["l1", box]]);
       clock.setAgendaLayout("left", -244.1);
-      expect(leaderIds(clock.element)).toEqual(["l1"]);
-      expect(cardIds(clock.element)).toEqual(["r1"]);
-      expect(Number(clock.element.querySelector('[data-testid="agenda-leader-l1"]')?.getAttribute("x2"))).toBeCloseTo(
-        -245.1,
+      expect(leaderIds(clock.element)).toEqual([]);
+      expect(cardIds(clock.element)).toEqual(["l1", "r1"]);
+
+      // Flipping back to right restores right-side leader cleanly.
+      activeAnchors = anchorMap([["r1", box]]);
+      clock.setAgendaLayout("right", 844.1);
+      expect(leaderIds(clock.element)).toEqual(["r1"]);
+      expect(cardIds(clock.element)).toEqual(["l1"]);
+      expect(Number(clock.element.querySelector('[data-testid="agenda-leader-r1"]')?.getAttribute("x2"))).toBeCloseTo(
+        845.1,
         4
       );
 
-      clock.setAgendaLayout("left", null);
+      clock.setAgendaLayout("right", null);
       expect(leaderIds(clock.element)).toEqual([]);
       expect(cardIds(clock.element)).toEqual(["l1", "r1"]);
     });
@@ -2372,7 +2373,10 @@ describe("analogClock's side placement default (#138)", () => {
         }
 
         totalLeaders += leaderIds.size;
-        const edgeX = currentSide === "right" ? SIZE + labelMargin : -labelMargin;
+        if (currentSide === "left") {
+          expect(leaderEls).toHaveLength(0);
+        }
+        const edgeX = SIZE + labelMargin;
 
         for (const line of leaderEls) {
           const id = line.getAttribute("data-testid")?.replace("agenda-leader-", "") ?? "";
@@ -2387,14 +2391,7 @@ describe("analogClock's side placement default (#138)", () => {
             expect(segmentIntersectsRect({ x: x1, y: y1 }, { x: x2, y: y2 }, rect)).toBe(false);
           }
           const card = anchors.get(id)!;
-          const expectedOffset =
-            currentSide === "right"
-              ? card.x
-              : (card.panelWidth ?? 0) - (card.x + card.width);
-          expect(x2).toBeCloseTo(
-            currentSide === "right" ? edgeX + expectedOffset : edgeX - expectedOffset,
-            3
-          );
+          expect(x2).toBeCloseTo(edgeX + card.x, 3);
           expect(y2).toBeCloseTo(card.y + card.height / 2, 3);
         }
 
@@ -2430,8 +2427,12 @@ describe("analogClock's side placement default (#138)", () => {
     expect(fixedRightStats.totalOverlaps).toBe(0);
     expect(autoStats.totalBandCovers).toBe(0);
     expect(fixedRightStats.totalBandCovers).toBe(0);
-    expect(autoStats.totalLeaders).toBeGreaterThan(0);
-    expect(autoStats.totalLeaders).toBeGreaterThanOrEqual(fixedRightStats.totalLeaders);
+    // Option O3 (#267) suppresses left-side leaders, so auto emits only right-side leaders
+    // (0 on 1920x1080's 24 half-hour pins where fixed-right is already 0; 4 on 1920x1200).
+    expect(autoStats.totalLeaders).toBeLessThanOrEqual(fixedRightStats.totalLeaders);
+    if (vh === 1200) {
+      expect(autoStats.totalLeaders).toBeGreaterThan(0);
+    }
     // #70 promotes all 5 members of the 4-deep cluster into the card/leader pipeline, and #212 adds
     // the unified 1h sub-hour stress cases (t, u, v, shortened x), raising peak single-side
     // occupancy from 8 to 10 while preserving 0 overlaps, 0 band covers, and 0 orphans.

@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Decision #5 — Touch-Scrollable Full-Height Agenda Panel (#268)</title>
+<style>
+  :root {
+    --page: #0c0e12;
+    --card: #16181d;
+    --card-foreground: #f2f4f8;
+    --muted-foreground: #9aa3b2;
+    --border: #6b7280;
+    --destructive: #ef4444;
+    --accent: #38bdf8;
+    --good: #4ade80;
+    --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 28px 44px;
+    background: var(--page);
+    color: var(--card-foreground);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    line-height: 1.5;
+  }
+  h1 { margin: 0 0 6px; font-size: 1.6rem; letter-spacing: -0.01em; }
+  .subtitle { color: var(--muted-foreground); margin: 0 0 22px; font-size: 0.96rem; max-width: 980px; }
+  h2 { margin: 28px 0 10px; font-size: 1.18rem; color: #fff; border-bottom: 1px solid rgba(107,114,128,0.35); padding-bottom: 6px; }
+  h3 { margin: 0 0 6px; font-size: 1rem; color: #fff; }
+  .pill-tag {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    background: rgba(56, 189, 248, 0.16);
+    color: var(--accent);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    vertical-align: middle;
+    margin-left: 6px;
+  }
+  .pill-tag.rec {
+    background: rgba(74, 222, 128, 0.16);
+    color: var(--good);
+    border-color: rgba(74, 222, 128, 0.45);
+  }
+  .pill-tag.warn {
+    background: rgba(251, 191, 36, 0.14);
+    color: var(--warn);
+    border-color: rgba(251, 191, 36, 0.45);
+  }
+
+  /* Interactive Board Playground */
+  .playground {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.45);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 24px;
+  }
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    align-items: center;
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid rgba(107,114,128,0.3);
+  }
+  .ctrl-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85rem;
+    color: var(--muted-foreground);
+  }
+  .ctrl-group label { font-weight: 600; color: var(--card-foreground); }
+  .seg {
+    display: inline-flex;
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.55);
+    border-radius: 999px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground);
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg button.active {
+    background: var(--accent);
+    color: var(--page);
+  }
+
+  /* 16:9 Scaled Classroom Board Frame (960x540 = exact 0.5x scale of 1920x1080) */
+  .board-stage-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 960px) minmax(260px, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 1280px) {
+    .board-stage-wrap { grid-template-columns: 1fr; }
+  }
+
+  .board-frame {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-width: 960px;
+    background: var(--page);
+    outline: 2px solid rgba(107,114,128,0.6);
+    border-radius: 10px;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    --frame: 7.3%; /* ~39.4px at 540px height = 78.8px at 1080px */
+  }
+  .board-frame.mode-before {
+    padding: 0 39.4px 39.4px;
+  }
+  .board-frame.mode-after {
+    padding: 0 39.4px 0;
+  }
+  .sim-bar {
+    height: 44.3px; /* 88.6px / 2 */
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px dashed rgba(107,114,128,0.28);
+    flex-shrink: 0;
+  }
+  .board-frame.mode-before .sim-bar {
+    margin-bottom: 39.4px;
+  }
+  .board-frame.mode-after .sim-bar {
+    margin-bottom: 0;
+  }
+  .sim-bar-btn {
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--card-foreground);
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sim-bar-right { display: flex; gap: 8px; align-items: center; }
+
+  .sim-board {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    min-height: 0;
+    height: 100%;
+  }
+
+  .sim-dial-col {
+    flex: 1 1 0;
+    min-width: 0;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .board-frame.mode-after .sim-dial-col {
+    padding: 39.4px 0;
+  }
+  .frame-guide {
+    position: absolute;
+    left: 0; right: 0;
+    height: 39.4px;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(56, 189, 248, 0.06),
+      rgba(56, 189, 248, 0.06) 6px,
+      transparent 6px,
+      transparent 12px
+    );
+    border-top: 1px dashed rgba(56,189,248,0.35);
+    border-bottom: 1px dashed rgba(56,189,248,0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    color: rgba(56,189,248,0.85);
+    font-weight: 600;
+  }
+  .frame-guide.top { top: 0; }
+  .frame-guide.bot { bottom: 0; }
+  .board-frame.mode-before .frame-guide { display: none; }
+
+  .sim-dial-svg {
+    height: 100%;
+    aspect-ratio: 1 / 1;
+    max-width: 100%;
+    overflow: visible;
+    display: block;
+    position: relative;
+    z-index: 2;
+  }
+
+  /* Right Agenda Panel */
+  .sim-panel-col {
+    flex: 0 0 auto;
+    width: 175.1px; /* 252u * 1.3896px/u / 2 = 175.09px exact! */
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    z-index: 3;
+    border-left: 1px solid rgba(107,114,128,0.18);
+    padding-left: 4px;
+  }
+  .board-frame.mode-after .sim-panel-col {
+    padding-top: 4px;
+    padding-bottom: 6px;
+  }
+
+  .sim-allday-sticky {
+    flex: 0 0 auto;
+    padding-bottom: 4px;
+    background: var(--page);
+    border-bottom: 1px solid rgba(107,114,128,0.28);
+    margin-bottom: 4px;
+    z-index: 4;
+  }
+  .sim-allday-sticky[hidden] { display: none; }
+
+  .sim-scrollport-wrap {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .sim-scrollport {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(154,163,178,0.45) transparent;
+    cursor: grab;
+  }
+  .sim-scrollport:active { cursor: grabbing; }
+  .sim-scrollport.no-scroll {
+    overflow: hidden;
+    cursor: default;
+  }
+
+  .scroll-fade {
+    position: absolute;
+    left: 0; right: 6px;
+    height: 22px;
+    pointer-events: none;
+    z-index: 5;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+  .scroll-fade.top {
+    top: 0;
+    background: linear-gradient(to bottom, var(--page) 10%, transparent);
+  }
+  .scroll-fade.bottom {
+    bottom: 0;
+    background: linear-gradient(to top, var(--page) 10%, transparent);
+  }
+  .scroll-fade.visible { opacity: 1; }
+
+  .jump-now-btn {
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 6;
+    border: none;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--page);
+    font-size: 11px;
+    font-weight: 800;
+    padding: 5px 11px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.65);
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .jump-now-btn[hidden] { display: none; }
+
+  .sim-status {
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    padding: 4px 0 6px;
+    border-top: 1px dashed rgba(107,114,128,0.22);
+  }
+  .board-frame.mode-before .sim-status {
+    margin-top: 39.4px;
+    padding: 0;
+    border-top: none;
+  }
+  .sim-status[hidden] { display: none; }
+
+  /* Telemetry sidebar beside preview */
+  .telemetry {
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.35);
+    border-radius: 10px;
+    padding: 14px;
+    font-size: 0.86rem;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(107,114,128,0.18);
+  }
+  .stat-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .stat-k { color: var(--muted-foreground); }
+  .stat-v { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+  .stat-v.good { color: var(--good); }
+  .stat-v.accent { color: var(--accent); }
+  .stat-v.warn { color: var(--warn); }
+
+  .scrubber-box {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 4px;
+  }
+  .scrubber-box input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .hint { font-size: 0.8rem; color: var(--muted-foreground); }
+
+  /* Decision Cards Grid */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 14px;
+    margin-top: 10px;
+  }
+  .opt-card {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.4);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .opt-card.rec {
+    border-color: rgba(74, 222, 128, 0.55);
+    box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.16);
+  }
+  .opt-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.88rem; color: #d8dde6; }
+  .opt-card li { margin-bottom: 4px; }
+  .pro { color: var(--good); font-weight: 700; }
+  .con { color: #f87171; font-weight: 700; }
+
+  /* Measurement table */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    font-size: 0.87rem;
+    background: var(--card);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid rgba(107,114,128,0.25);
+    font-variant-numeric: tabular-nums;
+  }
+  th { background: rgba(255,255,255,0.03); color: var(--muted-foreground); font-weight: 700; }
+  tr:last-child td { border-bottom: none; }
+  code {
+    background: rgba(255,255,255,0.07);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 0.85em;
+  }
+</style>
+</head>
+<body>
+  <h1>Decision #5 — Full-Height Touch-Scrollable Agenda Panel <span class="pill-tag">#268</span></h1>
+  <p class="subtitle">
+    Exact 0.5× scale simulation of a <code>1920×1080</code> smart board (<code>#dial = 833.8 px</code>, <code>1.3896 px/u</code>, wide <code>252u</code> column).
+    Drag or wheel-scroll the agenda pane (or use the scrubber) to compare leader routing, sticky all-day pills, idle return, and reclaimed vertical room.
+  </p>
+
+  <div class="playground">
+    <div class="controls-bar">
+      <div class="ctrl-group">
+        <label>Height:</label>
+        <div class="seg" data-group="heightMode">
+          <button data-val="before">Current (600u)</button>
+          <button data-val="after" class="active">Full Below #bar (713.5u)</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Leaders on Scroll:</label>
+        <div class="seg" data-group="leaderMode">
+          <button data-val="L1" class="active">L1 Live-Mapped + Clip</button>
+          <button data-val="L2">L2 Hide While Scrolled</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>All-Day Band:</label>
+        <div class="seg" data-group="allDayMode">
+          <button data-val="A1" class="active">A1 Sticky Top</button>
+          <button data-val="A2">A2 Scrolls Away</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>#status:</label>
+        <div class="seg" data-group="statusMode">
+          <button data-val="hidden" class="active">Hidden (Healthy)</button>
+          <button data-val="visible">Visible (Demo / Notice)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="board-stage-wrap">
+      <div id="boardFrame" class="board-frame mode-after">
+        <div class="sim-bar">
+          <span class="sim-bar-btn">☰ Menu</span>
+          <div class="sim-bar-right">
+            <span class="sim-bar-btn">⏱ Timer</span>
+            <span class="sim-bar-btn">Upcoming | Full day</span>
+            <span class="sim-bar-btn">12h | 1h</span>
+          </div>
+        </div>
+
+        <div class="sim-board">
+          <div class="sim-dial-col" id="dialCol">
+            <div class="frame-guide top">--label-frame (78.8 px / 56.7u) owned by #dial</div>
+            <div class="frame-guide bot">--label-frame (78.8 px / 56.7u) owned by #dial</div>
+            <svg id="dialSvg" class="sim-dial-svg" viewBox="0 0 600 600"></svg>
+          </div>
+
+          <div class="sim-panel-col" id="panelCol">
+            <div id="allDaySticky" class="sim-allday-sticky"></div>
+            <div class="sim-scrollport-wrap">
+              <div id="fadeTop" class="scroll-fade top"></div>
+              <button id="jumpNowBtn" class="jump-now-btn" hidden>↑ Back to now <span id="idleBadge"></span></button>
+              <div id="scrollport" class="sim-scrollport">
+                <svg id="agendaSvg" width="100%"></svg>
+              </div>
+              <div id="fadeBot" class="scroll-fade bottom"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="simStatus" class="sim-status" hidden>Sample events — not a real calendar</div>
+      </div>
+
+      <div class="telemetry">
+        <h3 style="margin-bottom:2px;">Live Geometry Telemetry</h3>
+        <div class="stat-row"><span class="stat-k">Board / Scale</span><span class="stat-v">1920×1080 (1.3896 px/u)</span></div>
+        <div class="stat-row"><span class="stat-k">#dial Rendered Height</span><span class="stat-v good" id="tDialH">833.8 px (0.0 px loss)</span></div>
+        <div class="stat-row"><span class="stat-k">#panel Visible Height</span><span class="stat-v accent" id="tPanelH">991.4 px (713.5u)</span></div>
+        <div class="stat-row"><span class="stat-k">#panel Width (invariant)</span><span class="stat-v" id="tPanelW">350.2 px (252.0u exact)</span></div>
+        <div class="stat-row"><span class="stat-k">Scroll Offset</span><span class="stat-v" id="tScroll">0u (at Now)</span></div>
+        <div class="stat-row"><span class="stat-k">Visible Timed Cards</span><span class="stat-v good" id="tVisCards">7 of 11</span></div>
+        <div class="stat-row"><span class="stat-k">Active Leaders / Fallbacks</span><span class="stat-v accent" id="tLeaders">4 leaders · 0 fallbacks</span></div>
+        <div class="stat-row"><span class="stat-k">Idle Auto-Return</span><span class="stat-v" id="tIdle">At rest</span></div>
+
+        <div class="scrubber-box">
+          <label for="scrollScrub" style="font-weight:600;font-size:0.82rem;">Scrub Agenda Scroll (or drag/wheel panel)</label>
+          <input id="scrollScrub" type="range" min="0" max="420" value="0">
+          <div class="hint">
+            Watch the 5 overflowing arcs on the right semicircle (8:30–12:30): under <strong>L1</strong>, leaders track visible cards in real time and seamlessly pop back into dial floating labels the instant a card scrolls out of view.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>1. Measured Vertical Room &amp; Card Capacity (Ground: <code>--page #0c0e12</code>)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Board</th>
+        <th><code>#dial</code> Healthy</th>
+        <th>Current <code>#panel</code> (600u)</th>
+        <th>Full Below <code>#bar</code> (S1)</th>
+        <th>Reclaimed</th>
+        <th>Rest Capacity (2L / 3L)</th>
+        <th><code>#dial</code> w/ <code>#status</code> (Current → S1)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1920×1080</strong> (16:9)</td>
+        <td><code>833.8 px</code> (<code>1.3896 px/u</code>)</td>
+        <td><code>833.8 px</code> (600u)</td>
+        <td><strong><code>991.4 px</code> (713.5u)</strong></td>
+        <td><code>+157.7 px</code> (+18.9%)</td>
+        <td>8→<strong>10</strong> (2L) · 6→<strong>7</strong> (3L)</td>
+        <td><code>719.3 → 786.1 px</code> (<strong>+66.8 px</strong>)</td>
+      </tr>
+      <tr>
+        <td><strong>1920×1200</strong> (16:10)</td>
+        <td><code>926.4 px</code> (<code>1.5440 px/u</code>)</td>
+        <td><code>926.4 px</code> (600u)</td>
+        <td><strong><code>1101.6 px</code> (713.5u)</strong></td>
+        <td><code>+175.2 px</code> (+18.9%)</td>
+        <td>8→<strong>10</strong> (2L) · 6→<strong>7</strong> (3L)</td>
+        <td><code>802.8 → 878.4 px</code> (<strong>+75.6 px</strong>)</td>
+      </tr>
+      <tr>
+        <td><strong>1366×768</strong> (16:9)</td>
+        <td><code>592.9 px</code> (<code>0.9882 px/u</code>)</td>
+        <td><code>592.9 px</code> (600u)</td>
+        <td><strong><code>705.0 px</code> (713.5u)</strong></td>
+        <td><code>+112.1 px</code> (+18.9%)</td>
+        <td>8→<strong>10</strong> (2L) · 6→<strong>7</strong> (3L)</td>
+        <td><code>511.5 → 555.6 px</code> (<strong>+44.1 px</strong>)</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="hint" style="margin-top:8px;">
+    <strong>Width invariant (CSS trap caught by measurement):</strong> Today <code>#panel</code> uses <code>aspect-ratio: var(--panel-units) / 600</code>. Growing <code>#panel</code> height by +18.9% without decoupling width would inflate a 252u column to 299.6u (+66.2 px). Instead, <code>#panel</code> sets its width from <code>#dial</code>'s square height (<code>--panel-width-px</code> via <code>trackBoardLayout</code>, with pure-CSS <code>calc((100vh - var(--bar-height) - 2*var(--label-frame)) * var(--panel-units)/600)</code> fallback), locking <code>1 panel unit === 1 dial unit</code> exactly.
+    <strong>Bonus on 12/6 o'clock leaders:</strong> Because the top card now sits at <code>y_dial ≈ -30u</code> instead of <code>+40u</code>, a 10° arc's tangent clearance improves from <code>+52.3</code> → <code>+131.1</code>.
+  </p>
+
+  <h2>2. Open Sub-Decisions to Lock for #268</h2>
+
+  <div class="grid-2">
+    <div class="opt-card rec">
+      <h3>A. Leader Lines While Scrolled — Option L1 <span class="pill-tag rec">Recommended</span></h3>
+      <ul>
+        <li><span class="pro">Pro:</span> Maps each visible card's live scrolled viewport Y (<code>y_panelOffset + card.y - scrollTopUnits</code>) into <code>#dial</code> coordinates on rAF-throttled scroll.</li>
+        <li><span class="pro">Pro:</span> Cards whose vertical midpoint scrolls out of the visible scrollport (or under the sticky all-day band) drop out of <code>cardAnchors()</code>, so <code>planAgendaLeaders</code> immediately restores their floating label on the dial — zero leaders pointing into empty air.</li>
+        <li><span class="pro">Pro:</span> Lets a teacher scroll 1–2 cards down and still see leaders link afternoon events to their arcs on the 12h dial.</li>
+        <li><span class="con">Con:</span> Re-runs <code>analog-clock</code> leader/label layout at most once per animation frame during active drag (~0.4 ms/frame).</li>
+      </ul>
+    </div>
+    <div class="opt-card">
+      <h3>Option L2 — Suppress Leaders While Scrolled</h3>
+      <ul>
+        <li><span class="pro">Pro:</span> Zero scroll-frame dial repaints; leaders simply vanish when <code>scrollTop &gt; 0</code> and restore all floating labels.</li>
+        <li><span class="con">Con:</span> Abrupt visual flash of 3–5 floating cards appearing on the dial the instant a finger nudges the agenda by 10 px, even when the exact same cards are still right beside the dial.</li>
+        <li><span class="con">Con:</span> Breaks visual dial↔agenda correspondence while inspecting mid-day events.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="opt-card rec">
+      <h3>B. Idle Auto-Return — Option R1 (60 s + Pill) <span class="pill-tag rec">Recommended</span></h3>
+      <ul>
+        <li><span class="pro">Pro:</span> When scrolled &gt; 16 px from rest, shows a compact high-contrast <strong><code>↑ Back to now</code></strong> pill (<code>--page #0c0e12</code> on <code>#38bdf8</code> = <strong>9.02:1 AAA</strong>) at the top of the scrollport for 1-tap return.</li>
+        <li><span class="pro">Pro:</span> After <strong>60 s</strong> of inactivity (reset on scroll, touch, wheel, or card tap), smoothly scrolls back to Now (instant under <code>prefers-reduced-motion</code>) so a walked-away classroom wall never stays stuck on afternoon events.</li>
+        <li><span class="con">Con:</span> A teacher standing at the board discussing 2:00 PM for &gt;60 s without touching the pane will see it glide back to Now.</li>
+      </ul>
+    </div>
+    <div class="opt-card">
+      <h3>Alternatives: R2 (30 s + Pill) · R3 (Manual Pill Only)</h3>
+      <ul>
+        <li><strong>R2 (30 s):</strong> Snaps back faster, but 30 s can interrupt a teacher reading afternoon logistics aloud to a class.</li>
+        <li><strong>R3 (Manual only):</strong> Never surprises someone reading, but violates the wall-display unattended invariant — a scrolled pane stays off-anchor for hours if nobody taps <code>↑ Back to now</code>.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="opt-card rec">
+      <h3>C. All-Day Strip &amp; <code>#status</code> — Options A1 + S1 <span class="pill-tag rec">Recommended</span></h3>
+      <ul>
+        <li><strong>A1 (Sticky All-Day Band):</strong> Renders all-day pills in a dedicated non-scrolling SVG header above the timed scrollport (0 px height when no all-day events). Keeps Field Trip / Early Dismissal always visible and gives leader clipping a clean top edge. <em>(Alt A2: scrolls away with timed cards.)</em></li>
+        <li><strong>S1 (<code>#panel</code> stops cleanly above <code>#status</code>):</strong> Moves vertical <code>--label-frame</code> padding onto <code>#dial</code>/<code>#timer-view</code> and drops <code>#status</code>'s redundant <code>margin-top: var(--label-frame)</code>. Keeps full <code>713.5u</code> on healthy boards AND actually grows <code>#dial</code> by <code>+66.8 px</code> in demo/notice mode. <em>(Alt S2: panel runs beside <code>#status</code>, complicating grid layout for ~48 px during transient notices.)</em></li>
+      </ul>
+    </div>
+    <div class="opt-card rec">
+      <h3>D. Scroll Engine, Touch Guard &amp; Bottom Strip — Option E1 <span class="pill-tag rec">Recommended</span></h3>
+      <ul>
+        <li><strong>Tall SVG in native <code>overflow-y: auto</code> scrollport:</strong> Keeps 100% of shared <code>eventCardNodes</code>, exact <code>1u === 1u</code> viewBox scaling, G1 concurrency spines, soft top/bottom fade edges, and <code>touch-action: pan-y</code>.</li>
+        <li><strong>Touch drag vs. tap guard:</strong> Record <code>pointerdown</code> <code>(x, y, scrollTop)</code> on <code>#panel</code> and suppress Event Details modal opening (<code>#231</code>) if pointer moved &gt; 8 px or scroll offset shifted.</li>
+        <li><strong>Bottom strip (<code>mode === "bottom"</code>, #171):</strong> Same architecture rotated horizontally — sticky left all-day slot + <code>overflow-x: auto; touch-action: pan-x</code> timed strip + <code>← Now</code> pill &amp; 60 s idle return.</li>
+        <li><strong>Ready for #267:</strong> If Decision #6 adopts bottom-to-top left-side ordering, this exact scrollport simply anchors its rest scroll at the bottom instead of top.</li>
+      </ul>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const state = {
+    heightMode: "after",
+    leaderMode: "L1",
+    allDayMode: "A1",
+    statusMode: "hidden",
+    scrollPx: 0,
+    idleSec: 60,
+  };
+
+  // Sample Jan 4th full classroom day (11 timed events + 2 all-day events)
+  // Clock pinned at 08:45 AM; 12h dial spans 05:45–16:45
+  const ALL_DAY = [
+    { id: "ad1", title: "🚌 Field Trip Permission", color: "#0284c7" },
+    { id: "ad2", title: "⚡ Early Dismissal 2:30", color: "#d97706" },
+  ];
+  const EVENTS = [
+    { id: "e1", title: "📖 Morning Reading", time: "8:30–9:15ᴬ", dur: "30m left", color: "#2563eb", angle: 16, active: true, progress: 0.66, overflow: true },
+    { id: "e2", title: "🔢 Math Workshop", time: "9:15–10:15ᴬ", dur: "1 hr", color: "#16a34a", angle: 44, overflow: true },
+    { id: "e3", title: "🍎 Snack & Recess", time: "10:15–10:45ᴬ", dur: "30 min", color: "#ea580c", angle: 74, overflow: true },
+    { id: "e4", title: "🧪 Science Lab (Groups)", time: "10:45–11:45ᴬ", dur: "1 hr", color: "#9333ea", angle: 108, overflow: true },
+    { id: "e5", title: "🍽️ Lunch & Yard", time: "11:45ᴬ–12:30ᴾ", dur: "45 min", color: "#dc2626", angle: 142, overflow: true },
+    { id: "e6", title: "🎨 Art Studio", time: "12:30–1:15ᴾ", dur: "45 min", color: "#db2777", angle: 164, overflow: false },
+    { id: "e7", title: "🎵 Music Rehearsal", time: "1:15–2:00ᴾ", dur: "45 min", color: "#0d9488", angle: 196, overflow: false },
+    { id: "e8", title: "📝 Writing Conferences", time: "2:00–2:45ᴾ", dur: "45 min", color: "#4f46e5", angle: 224, overflow: false },
+    { id: "e9", title: "🏃 PE Gym Circuits", time: "2:45–3:30ᴾ", dur: "45 min", color: "#65a30d", angle: 252, overflow: false },
+    { id: "e10", title: "🧹 Pack Up & Reflection", time: "3:30–3:50ᴾ", dur: "20 min", color: "#ca8a04", angle: 274, overflow: false },
+    { id: "e11", title: "🚌 Dismissal & Buses", time: "3:50–4:15ᴾ", dur: "25 min", color: "#0284c7", angle: 292, overflow: false },
+  ];
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs = {}, text = null) => {
+    const n = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    if (text !== null) n.textContent = text;
+    return n;
+  };
+
+  const boardFrame = document.getElementById("boardFrame");
+  const dialSvg = document.getElementById("dialSvg");
+  const agendaSvg = document.getElementById("agendaSvg");
+  const allDaySticky = document.getElementById("allDaySticky");
+  const scrollport = document.getElementById("scrollport");
+  const fadeTop = document.getElementById("fadeTop");
+  const fadeBot = document.getElementById("fadeBot");
+  const jumpNowBtn = document.getElementById("jumpNowBtn");
+  const idleBadge = document.getElementById("idleBadge");
+  const simStatus = document.getElementById("simStatus");
+  const scrollScrub = document.getElementById("scrollScrub");
+
+  const tDialH = document.getElementById("tDialH");
+  const tPanelH = document.getElementById("tPanelH");
+  const tPanelW = document.getElementById("tPanelW");
+  const tScroll = document.getElementById("tScroll");
+  const tVisCards = document.getElementById("tVisCards");
+  const tLeaders = document.getElementById("tLeaders");
+  const tIdle = document.getElementById("tIdle");
+
+  // Card layout constants in exact dial viewBox units (wide 252u mode)
+  const PANEL_W = 252;
+  const CARD_H = 65.5;
+  const CARD_GAP = 5;
+  const ALLDAY_H = 34;
+
+  let cardPositions = []; // { ev, y, h } in agendaSvg coordinates
+
+  function renderAllDayPills(svgEl, yStart) {
+    let y = yStart;
+    for (const ad of ALL_DAY) {
+      svgEl.append(
+        el("rect", { x: 1, y, width: PANEL_W - 2, height: 28, rx: 6, fill: "#16181d", stroke: ad.color, "stroke-width": 2 }),
+        el("rect", { x: 8, y: y + 7, width: 10, height: 14, rx: 3, fill: ad.color }),
+        el("text", { x: 24, y: y + 15, fill: "#f2f4f8", "font-size": 15, "font-weight": 600, "dominant-baseline": "central" }, ad.title)
+      );
+      y += 33;
+    }
+    return y;
+  }
+
+  function buildAgenda() {
+    agendaSvg.textContent = "";
+    allDaySticky.textContent = "";
+    cardPositions = [];
+
+    const isBefore = state.heightMode === "before";
+    const useSticky = !isBefore && state.allDayMode === "A1";
+
+    allDaySticky.hidden = !useSticky;
+    scrollport.classList.toggle("no-scroll", isBefore);
+
+    let y = 2;
+    if (useSticky) {
+      const adSvg = el("svg", { viewBox: `0 0 ${PANEL_W} 68`, width: "100%" });
+      adSvg.style.display = "block";
+      renderAllDayPills(adSvg, 1);
+      allDaySticky.append(adSvg);
+    } else {
+      y = renderAllDayPills(agendaSvg, 2) + 4;
+    }
+
+    const maxH = isBefore ? 600 : Infinity;
+
+    for (const ev of EVENTS) {
+      const h = ev.active ? CARD_H + 5 : CARD_H;
+      if (y + h + 2 > maxH) break;
+      cardPositions.push({ ev, y, h });
+
+      const g = el("g", { class: "sim-card" });
+      g.append(
+        el("rect", { x: 1, y, width: PANEL_W - 2, height: h, rx: 8, fill: "#16181d", stroke: ev.color, "stroke-width": 2 }),
+        el("rect", { x: 8, y: y + 8, width: 10, height: h - 16, rx: 3, fill: ev.color }),
+        el("text", { x: 25, y: y + 23, fill: "#f2f4f8", "font-size": 19, "font-weight": 700, "dominant-baseline": "central" }, ev.title),
+        el("text", { x: 25, y: y + 46, fill: "#9aa3b2", "font-size": 16, "font-weight": 500, "dominant-baseline": "central" }, `${ev.time}  ${ev.dur}`)
+      );
+      if (ev.active) {
+        const barW = (PANEL_W - 14) * ev.progress;
+        g.append(
+          el("rect", { x: 7, y: y + h - 7, width: PANEL_W - 14, height: 4, rx: 2, fill: "rgba(255,255,255,0.12)" }),
+          el("rect", { x: PANEL_W - 7 - barW, y: y + h - 7, width: barW, height: 4, rx: 2, fill: "#f2f4f8" })
+        );
+      }
+      agendaSvg.append(g);
+      y += h + CARD_GAP;
+    }
+
+    const totalH = isBefore ? 600 : Math.max(600, y + 6);
+    agendaSvg.setAttribute("viewBox", `0 0 ${PANEL_W} ${totalH}`);
+    agendaSvg.style.display = "block";
+
+    // Update scrubber range after layout
+    requestAnimationFrame(() => {
+      const maxScroll = Math.max(0, scrollport.scrollHeight - scrollport.clientHeight);
+      scrollScrub.max = String(Math.round(maxScroll));
+      scrollScrub.disabled = isBefore || maxScroll <= 0;
+      if (isBefore) {
+        scrollport.scrollTop = 0;
+        scrollScrub.value = "0";
+      }
+      renderDialAndLeaders();
+    });
+  }
+
+  function renderDialAndLeaders() {
+    dialSvg.textContent = "";
+    const cx = 300, cy = 300, faceR = 216, outerR = 292;
+
+    // Band track
+    dialSvg.append(el("circle", { cx, cy, r: (faceR + outerR) / 2, fill: "none", stroke: "rgba(107,114,128,0.22)", "stroke-width": outerR - faceR }));
+
+    // Draw arcs on 12h dial
+    const polar = (deg, r) => {
+      const rad = ((deg - 90) * Math.PI) / 180;
+      return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+    };
+    const arcPath = (a1, a2, r1, r2) => {
+      const p1 = polar(a1, r2), p2 = polar(a2, r2), p3 = polar(a2, r1), p4 = polar(a1, r1);
+      return `M ${p1.x} ${p1.y} A ${r2} ${r2} 0 0 1 ${p2.x} ${p2.y} L ${p3.x} ${p3.y} A ${r1} ${r1} 0 0 0 ${p4.x} ${p4.y} Z`;
+    };
+
+    for (const ev of EVENTS) {
+      if (ev.angle > 315) continue;
+      const a1 = ev.angle - 11, a2 = ev.angle + 11;
+      dialSvg.append(el("path", { d: arcPath(a1, a2, faceR + 2, outerR), fill: ev.color, opacity: 0.88 }));
+    }
+
+    // Clock face
+    dialSvg.append(el("circle", { cx, cy, r: faceR, fill: "#16181d", stroke: "#6b7280", "stroke-width": 3 }));
+    for (let h = 1; h <= 12; h++) {
+      const p = polar(h * 30, faceR * 0.78);
+      dialSvg.append(el("text", { x: p.x, y: p.y, fill: "#f2f4f8", "font-size": 26, "font-weight": h % 3 === 0 ? 700 : 500, "text-anchor": "middle", "dominant-baseline": "central" }, String(h)));
+    }
+    // Hands at 8:45
+    const hEnd = polar(262.5, faceR * 0.5);
+    const mEnd = polar(270, faceR * 0.72);
+    dialSvg.append(
+      el("line", { x1: cx, y1: cy, x2: hEnd.x, y2: hEnd.y, stroke: "#f2f4f8", "stroke-width": 9, "stroke-linecap": "round" }),
+      el("line", { x1: cx, y1: cy, x2: mEnd.x, y2: mEnd.y, stroke: "#9aa3b2", "stroke-width": 6, "stroke-linecap": "round" }),
+      el("circle", { cx, cy, r: 7, fill: "#f2f4f8" }),
+      el("text", { x: cx, y: cy + faceR * 0.28, fill: "#9aa3b2", "font-size": 20, "font-weight": 600, "text-anchor": "middle" }, "AM")
+    );
+
+    // Measure live pixel rects to map visible cards into dialSvg viewBox space (EXACT same math as real implementation!)
+    const dialRect = dialSvg.getBoundingClientRect();
+    const spRect = scrollport.getBoundingClientRect();
+    const agRect = agendaSvg.getBoundingClientRect();
+    const pxPerUnit = dialRect.height / 600;
+    const isBefore = state.heightMode === "before";
+
+    let visibleCount = 0;
+    let leaderCount = 0;
+    let fallbackCount = 0;
+
+    if (pxPerUnit > 0) {
+      const scrollTop = scrollport.scrollTop;
+      const maxScroll = Math.max(0, scrollport.scrollHeight - scrollport.clientHeight);
+      const isScrolled = !isBefore && scrollTop > 8;
+
+      fadeTop.classList.toggle("visible", !isBefore && scrollTop > 4);
+      fadeBot.classList.toggle("visible", !isBefore && scrollTop < maxScroll - 4);
+      jumpNowBtn.hidden = !isScrolled;
+
+      // Map each card to screen Y and dial viewBox Y
+      const visibleMap = new Map();
+      for (const item of cardPositions) {
+        const cardTopPx = agRect.top + item.y * pxPerUnit;
+        const cardMidPx = cardTopPx + (item.h / 2) * pxPerUnit;
+        const cardBotPx = cardTopPx + item.h * pxPerUnit;
+        const inView = cardMidPx >= spRect.top + 4 && cardMidPx <= spRect.bottom - 4;
+        if (inView) {
+          visibleCount += 1;
+          const targetY = (cardMidPx - dialRect.top) / pxPerUnit;
+          const targetX = (spRect.left - dialRect.left) / pxPerUnit;
+          visibleMap.set(item.ev.id, { x: targetX, y: targetY });
+        }
+      }
+
+      // Draw leaders or fallback floating labels for right-side overflowing arcs
+      const overflowEvs = EVENTS.filter((e) => e.overflow);
+      for (const ev of overflowEvs) {
+        const anchor = polar(ev.angle, outerR);
+        const target = visibleMap.get(ev.id);
+        const suppressByL2 = state.leaderMode === "L2" && isScrolled;
+        let drewLeader = false;
+
+        if (target && !suppressByL2) {
+          // Exact clearsTangentWindow check!
+          const rx = anchor.x - cx, ry = anchor.y - cy;
+          const dot = (target.x - anchor.x) * (rx / outerR) + (target.y - anchor.y) * (ry / outerR);
+          if (dot >= 0) {
+            dialSvg.append(
+              el("line", {
+                x1: anchor.x, y1: anchor.y, x2: target.x, y2: target.y,
+                stroke: ev.color, "stroke-width": 2.4, "stroke-opacity": 0.85,
+              }),
+              el("circle", { cx: target.x, cy: target.y, r: 4, fill: ev.color })
+            );
+            leaderCount += 1;
+            drewLeader = true;
+          }
+        }
+
+        if (!drewLeader) {
+          fallbackCount += 1;
+          const lbl = polar(ev.angle, outerR + 62);
+          const lx = Math.max(outerR + 24, lbl.x - 10);
+          const ly = Math.max(8, Math.min(556, lbl.y - 16));
+          dialSvg.append(
+            el("line", { x1: anchor.x, y1: anchor.y, x2: lx, y2: ly + 16, stroke: ev.color, "stroke-width": 2, "stroke-opacity": 0.8 }),
+            el("rect", { x: lx, y: ly, width: 158, height: 32, rx: 6, fill: "#16181d", stroke: ev.color, "stroke-width": 2 }),
+            el("text", { x: lx + 10, y: ly + 16, fill: "#f2f4f8", "font-size": 14, "font-weight": 700, "dominant-baseline": "central" }, ev.title.slice(0, 16))
+          );
+        }
+      }
+
+      // Telemetry updates (scaled ×2 back to real 1920x1080 board pixels)
+      const realDialH = dialRect.height * 2;
+      const realPanelH = document.getElementById("panelCol").getBoundingClientRect().height * 2;
+      const realPanelW = document.getElementById("panelCol").getBoundingClientRect().width * 2;
+      const realPanelU = realPanelH / (realDialH / 600);
+      const scrollU = Math.round(scrollTop / pxPerUnit);
+
+      tDialH.textContent = `${realDialH.toFixed(1)} px (${state.statusMode === "hidden" ? "0.0 px loss" : state.heightMode === "after" ? "+66.8 px vs current" : "current notice loss"})`;
+      tPanelH.textContent = `${realPanelH.toFixed(1)} px (${realPanelU.toFixed(1)}u)`;
+      tPanelW.textContent = `${realPanelW.toFixed(1)} px (252.0u exact)`;
+      tScroll.textContent = scrollU === 0 ? "0u (at Now)" : `+${scrollU}u down`;
+      tVisCards.textContent = `${visibleCount} of ${EVENTS.length} timed cards`;
+      tLeaders.textContent = `${leaderCount} leaders · ${fallbackCount} floating fallback${fallbackCount === 1 ? "" : "s"}`;
+      tIdle.textContent = isScrolled ? `Auto-return in ${state.idleSec}s (R1)` : "At rest (Now)";
+      idleBadge.textContent = isScrolled ? `(${state.idleSec}s)` : "";
+    }
+  }
+
+  // Idle timer simulation
+  let idleTimer = null;
+  function resetIdle() {
+    clearInterval(idleTimer);
+    state.idleSec = 60;
+    if (scrollport.scrollTop > 8 && state.heightMode === "after") {
+      idleTimer = setInterval(() => {
+        state.idleSec = Math.max(0, state.idleSec - 1);
+        if (state.idleSec === 0) {
+          clearInterval(idleTimer);
+          scrollport.scrollTo({ top: 0, behavior: "smooth" });
+        }
+        renderDialAndLeaders();
+      }, 1000);
+    }
+  }
+
+  scrollport.addEventListener("scroll", () => {
+    scrollScrub.value = String(Math.round(scrollport.scrollTop));
+    resetIdle();
+    renderDialAndLeaders();
+  });
+
+  scrollScrub.addEventListener("input", () => {
+    scrollport.scrollTop = Number(scrollScrub.value);
+    resetIdle();
+    renderDialAndLeaders();
+  });
+
+  jumpNowBtn.addEventListener("click", () => {
+    scrollport.scrollTo({ top: 0, behavior: "smooth" });
+  });
+
+  // Mouse drag-to-scroll simulation (touch feel on desktop)
+  let dragStartY = 0, dragStartScroll = 0, dragging = false;
+  scrollport.addEventListener("pointerdown", (e) => {
+    if (state.heightMode === "before") return;
+    dragging = true;
+    dragStartY = e.clientY;
+    dragStartScroll = scrollport.scrollTop;
+    scrollport.setPointerCapture(e.pointerId);
+  });
+  scrollport.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    scrollport.scrollTop = dragStartScroll - (e.clientY - dragStartY);
+  });
+  scrollport.addEventListener("pointerup", () => { dragging = false; });
+
+  // Segmented controls
+  document.querySelectorAll(".seg").forEach((seg) => {
+    const group = seg.dataset.group;
+    seg.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        seg.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state[group] = btn.dataset.val;
+        boardFrame.classList.toggle("mode-before", state.heightMode === "before");
+        boardFrame.classList.toggle("mode-after", state.heightMode === "after");
+        simStatus.hidden = state.statusMode === "hidden";
+        buildAgenda();
+      });
+    });
+  });
+
+  window.addEventListener("resize", () => renderDialAndLeaders());
+  buildAgenda();
+})();
+</script>
+</body>
+</html>

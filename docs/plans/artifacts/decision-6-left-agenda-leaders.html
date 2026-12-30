@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Decision #6 — Left-Side Agenda Leaders &amp; Card Order (#267)</title>
+<style>
+  :root {
+    --page: #0c0e12;
+    --card: #16181d;
+    --card-foreground: #f2f4f8;
+    --muted-foreground: #9aa3b2;
+    --border: #6b7280;
+    --destructive: #ef4444;
+    --accent: #38bdf8;
+    --good: #4ade80;
+    --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 28px 44px;
+    background: var(--page);
+    color: var(--card-foreground);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    line-height: 1.5;
+  }
+  h1 { margin: 0 0 6px; font-size: 1.6rem; letter-spacing: -0.01em; }
+  .subtitle { color: var(--muted-foreground); margin: 0 0 20px; font-size: 0.95rem; max-width: 1000px; }
+  h2 { margin: 26px 0 10px; font-size: 1.16rem; color: #fff; border-bottom: 1px solid rgba(107,114,128,0.35); padding-bottom: 6px; }
+  h3 { margin: 0 0 6px; font-size: 0.98rem; color: #fff; }
+  code { background: rgba(255,255,255,0.07); padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
+  .tag {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    vertical-align: middle;
+    margin-left: 6px;
+  }
+  .tag.blue { background: rgba(56,189,248,0.16); color: var(--accent); border: 1px solid rgba(56,189,248,0.45); }
+  .tag.green { background: rgba(74,222,128,0.15); color: var(--good); border: 1px solid rgba(74,222,128,0.45); }
+  .tag.warn { background: rgba(251,191,36,0.14); color: var(--warn); border: 1px solid rgba(251,191,36,0.45); }
+  .tag.bad { background: rgba(239,68,68,0.16); color: #f87171; border: 1px solid rgba(239,68,68,0.45); }
+
+  .playground {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.45);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 22px;
+  }
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    align-items: center;
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid rgba(107,114,128,0.3);
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 7px; font-size: 0.84rem; color: var(--muted-foreground); }
+  .ctrl-group label { font-weight: 700; color: var(--card-foreground); }
+  .seg {
+    display: inline-flex;
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.55);
+    border-radius: 999px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground);
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg button.active { background: var(--accent); color: var(--page); }
+  .seg button.bug-active { background: #ef4444; color: #fff; }
+
+  .stage-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 960px) minmax(270px, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 1280px) { .stage-wrap { grid-template-columns: 1fr; } }
+
+  /* Exact 0.5x scale of 1920x1080 board (960x540 inner) with #268 full-height panel on LEFT */
+  .board-frame {
+    position: relative;
+    width: 100%;
+    max-width: 960px;
+    aspect-ratio: 16 / 9;
+    background: var(--page);
+    outline: 2px solid rgba(107,114,128,0.55);
+    border-radius: 10px;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: 0 39.4px;
+  }
+  .sim-bar {
+    height: 44.3px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px dashed rgba(107,114,128,0.28);
+  }
+  .sim-bar-btn {
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--card-foreground);
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+  }
+  .sim-bar-right { display: flex; gap: 8px; }
+
+  /* Left-side layout: panel on LEFT, dial on RIGHT */
+  .sim-board {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    min-height: 0;
+    height: 100%;
+  }
+  .sim-panel-col {
+    flex: 0 0 auto;
+    width: 175.1px; /* 252u * 1.3896 / 2 */
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 4px 4px 6px 0;
+    border-right: 1px solid rgba(107,114,128,0.2);
+    position: relative;
+    z-index: 3;
+  }
+  .sim-allday-sticky {
+    flex: 0 0 auto;
+    padding-bottom: 4px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid rgba(107,114,128,0.28);
+  }
+  .sim-scrollport-wrap {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .sim-scrollport {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(154,163,178,0.45) transparent;
+  }
+  .sim-dial-col {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 39.4px 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+  .sim-dial-svg {
+    height: 100%;
+    aspect-ratio: 1 / 1;
+    max-width: 100%;
+    overflow: visible;
+    display: block;
+    position: relative;
+    z-index: 2;
+  }
+
+  .telemetry {
+    background: var(--page);
+    border: 1px solid rgba(107,114,128,0.35);
+    border-radius: 10px;
+    padding: 14px;
+    font-size: 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(107,114,128,0.18);
+  }
+  .stat-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .stat-k { color: var(--muted-foreground); }
+  .stat-v { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+  .stat-v.good { color: var(--good); }
+  .stat-v.bad { color: #f87171; }
+  .stat-v.warn { color: var(--warn); }
+  .stat-v.accent { color: var(--accent); }
+  .callout {
+    background: rgba(56,189,248,0.08);
+    border: 1px solid rgba(56,189,248,0.35);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 0.81rem;
+    color: #dbeafe;
+  }
+  .callout.warn-box {
+    background: rgba(251,191,36,0.08);
+    border-color: rgba(251,191,36,0.4);
+    color: #fef3c7;
+  }
+
+  /* Comparison Cards */
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    gap: 14px;
+    margin-top: 10px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 14px;
+    margin-top: 10px;
+  }
+  .opt-card {
+    background: var(--card);
+    border: 1px solid rgba(107,114,128,0.4);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .opt-card.rec {
+    border-color: rgba(74,222,128,0.55);
+    box-shadow: inset 0 0 0 1px rgba(74,222,128,0.16);
+  }
+  .opt-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.86rem; color: #d8dde6; }
+  .opt-card li { margin-bottom: 4px; }
+  .pro { color: var(--good); font-weight: 700; }
+  .con { color: #f87171; font-weight: 700; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    font-size: 0.85rem;
+    background: var(--card);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 11px;
+    border-bottom: 1px solid rgba(107,114,128,0.25);
+    font-variant-numeric: tabular-nums;
+  }
+  th { background: rgba(255,255,255,0.03); color: var(--muted-foreground); font-weight: 700; }
+  tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+  <h1>Decision #6 — Left-Side Agenda Leaders &amp; Card Order <span class="tag blue">#267</span></h1>
+  <p class="subtitle">
+    Exact 0.5× scale simulation of a <code>1920×1080</code> smart board with the locked <code>#268</code> full-height (<code>713.5u</code>) wide (<code>252u</code>) agenda on the <strong>left</strong> (<code>edgeX = -208.11u</code>).
+    Switch between options and classroom time-of-day scenarios to compare leader crossings, floating-label fallbacks, and classroom glanceability.
+  </p>
+
+  <div class="playground">
+    <div class="controls-bar">
+      <div class="ctrl-group">
+        <label>Strategy:</label>
+        <div class="seg" data-group="option">
+          <button data-val="bug">Current (Bug: X-Tangle)</button>
+          <button data-val="O1" class="active">O1 Bottom-to-Top + Spine</button>
+          <button data-val="O2">O2 Top-Down + Crossing Guard</button>
+          <button data-val="O3">O3 Top-Down + Floating Only</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <label>Scenario:</label>
+        <div class="seg" data-group="scenario">
+          <button data-val="full" class="active">Full Left Semicircle (6:40→11:40)</button>
+          <button data-val="upper">Upper-Left Morning (8:40→11:40)</button>
+          <button data-val="lower">Lower-Left Early (6:20→9:10)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="stage-wrap">
+      <div class="board-frame">
+        <div class="sim-bar">
+          <span class="sim-bar-btn">☰ Menu</span>
+          <div class="sim-bar-right">
+            <span class="sim-bar-btn">⏱ Timer</span>
+            <span class="sim-bar-btn">Upcoming | Full day</span>
+            <span class="sim-bar-btn">12h | 1h</span>
+          </div>
+        </div>
+        <div class="sim-board">
+          <div class="sim-panel-col">
+            <div id="allDaySticky" class="sim-allday-sticky"></div>
+            <div class="sim-scrollport-wrap">
+              <div id="scrollport" class="sim-scrollport">
+                <svg id="agendaSvg" width="100%"></svg>
+              </div>
+            </div>
+          </div>
+          <div class="sim-dial-col">
+            <svg id="dialSvg" class="sim-dial-svg" viewBox="0 0 600 600"></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="telemetry">
+        <h3 style="margin-bottom:2px;">Live Left-Side Geometry</h3>
+        <div class="stat-row"><span class="stat-k">Board / Left Edge</span><span class="stat-v">1920×1080 · edgeX = -208.1u</span></div>
+        <div class="stat-row"><span class="stat-k">Reading Order</span><span class="stat-v accent" id="tOrder">Bottom → Top (↑ Later)</span></div>
+        <div class="stat-row"><span class="stat-k">Leader Crossings</span><span class="stat-v good" id="tCross">0 / 10 pairs</span></div>
+        <div class="stat-row"><span class="stat-k">Clean Leaders Kept</span><span class="stat-v good" id="tLeaders">5 of 6 arcs</span></div>
+        <div class="stat-row"><span class="stat-k">Floating Label Fallbacks</span><span class="stat-v" id="tFallbacks">1 arc</span></div>
+        <div class="stat-row"><span class="stat-k">Mean Leader Length</span><span class="stat-v" id="tLen">335.5u</span></div>
+        <div id="tNote" class="callout"></div>
+      </div>
+    </div>
+  </div>
+
+  <h2>1. Measured Leader Geometry Across Left-Side Scenarios (<code>1920×1080</code>, <code>252u</code>, <code>#268</code> <code>713.5u</code>)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Scenario (Left Semicircle Arcs)</th>
+        <th>Current (Top-Down)</th>
+        <th>O1 (Bottom-to-Top + Spine)</th>
+        <th>O2 (Top-Down + Crossing Guard)</th>
+        <th>O3 (Top-Down + No Left Leaders)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Full Left</strong> (6 arcs: <code>200°–350°</code>)</td>
+        <td>3 tangent · <strong style="color:#f87171;">3/3 crossings</strong></td>
+        <td><strong style="color:#4ade80;">5 leaders · 0/10 crossings</strong> (335.5u)</td>
+        <td><strong>1 leader</strong> · 0 crossings · 5 floating</td>
+        <td><strong>0 leaders</strong> · 0 crossings · 6 floating</td>
+      </tr>
+      <tr>
+        <td><strong>Lower-Left</strong> (4 arcs: <code>190°–275°</code>)</td>
+        <td>2 tangent · <strong style="color:#f87171;">1/1 crossing</strong></td>
+        <td><strong style="color:#4ade80;">4 leaders · 0/6 crossings</strong> (319.8u)</td>
+        <td><strong>1 leader</strong> · 0 crossings · 3 floating</td>
+        <td><strong>0 leaders</strong> · 0 crossings · 4 floating</td>
+      </tr>
+      <tr>
+        <td><strong>Upper-Left</strong> (4 arcs: <code>260°–350°</code>)</td>
+        <td>3 tangent · <strong style="color:#f87171;">3/3 crossings</strong></td>
+        <td><strong style="color:#4ade80;">2 leaders · 0/1 crossings</strong> (381.8u)</td>
+        <td><strong>1 leader</strong> · 0 crossings · 3 floating</td>
+        <td><strong>0 leaders</strong> · 0 crossings · 4 floating</td>
+      </tr>
+    </tbody>
+  </table>
+  <p style="font-size:0.83rem;color:var(--muted-foreground);margin-top:7px;">
+    <strong>Why O2 can only ever keep 1 leader (Dilworth / LIS theorem):</strong> On the left semicircle <code>[180°, 360°)</code>, arc anchor Y decreases strictly with time while top-to-bottom card Y increases strictly with time. Every pair of straight leaders between opposite-ordered sequences intersects, so the largest crossing-free subset has size <strong>at most 1</strong>. Staggered orthogonal bus elbows also suffer all <code>n(n-1)/2</code> perpendicular crossings by the Jordan Curve Theorem.
+  </p>
+
+  <h2>2. Core Decision — Left-Side Order &amp; Leader Strategy</h2>
+  <div class="grid-3">
+    <div class="opt-card rec">
+      <h3>Option O1 — Bottom-to-Top on Left <span class="tag green">Best Geometry</span></h3>
+      <ul>
+        <li><span class="pro">Pro:</span> <strong>0 crossings</strong> across all scenarios while keeping <strong>2–5 clean parallel leaders</strong> linking arcs to agenda cards.</li>
+        <li><span class="pro">Pro:</span> Explicit upward timeline rail (<code>↑ Later</code>) on the clock-facing edge + high-contrast <strong><code>NOW</code></strong> badge (<code>#0c0e12</code> on <code>#38bdf8</code>, 9.02:1 AAA) at bottom anchor; bottom-anchored scroll (<code>#268</code>) with <code>↓ Back to now</code> pill.</li>
+        <li><span class="pro">Pro:</span> Sticky all-day header stays at top; in Full Day mode elapsed events sit dimmed below <code>NOW</code>.</li>
+        <li><span class="con">Con (Second-Glance Cost):</span> Reading a schedule bottom-to-top fights lifelong top-to-bottom habit — even with strong visual cues, younger students or guests need a moment to parse "earliest is at the bottom".</li>
+      </ul>
+    </div>
+
+    <div class="opt-card">
+      <h3>Option O2 — Top-Down + Pairwise Crossing Guard</h3>
+      <ul>
+        <li><span class="pro">Pro:</span> <strong>Always top-to-bottom</strong> on both sides — zero upside-down reading, zero scroll-direction flip, zero surprise under <code>agendaSide: "auto"</code>.</li>
+        <li><span class="pro">Pro:</span> Adds a universal crossing guard to <code>planAgendaLeaders</code> (protects both left and right sides from any leader intersection).</li>
+        <li><span class="con">Con:</span> By math, only <strong>1</strong> left-side arc keeps a leader while the other 3–5 pop into floating labels in the left corridor — visually asymmetric ("why does only one card have a line?").</li>
+      </ul>
+    </div>
+
+    <div class="opt-card">
+      <h3>Option O3 — Top-Down + Left Floating Labels Only</h3>
+      <ul>
+        <li><span class="pro">Pro:</span> <strong>Always top-to-bottom</strong> on both sides — cleanest reading predictability for a classroom wall display (<code>AGENTS.md</code> second-glance rule).</li>
+        <li><span class="pro">Pro:</span> Clean, uniform visual rule: left-side overflowing arcs use floating labels in the <code>208u</code> corridor (matched by event colour + emoji) with zero awkward 1-leader asymmetry and zero tangles.</li>
+        <li><span class="con">Con:</span> Gives up cross-panel leader lines whenever the agenda sits on the left (though floating labels already fit comfortably at <code>208u</code> margin on 16:9 / <code>173.5u</code> on 16:10).</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>3. Companion Sub-Decision — <code>agendaSide: "auto"</code> Default Behavior</h2>
+  <div class="grid-2">
+    <div class="opt-card">
+      <h3>Option F1 — Keep Current <code>"auto"</code> Default</h3>
+      <ul>
+        <li>Leaves <code>PREFERENCES.agendaSide</code> default at <code>"auto"</code> (flips left when left semicircle leads by ≥ 2 upcoming events).</li>
+        <li><span class="con">Watch-out with O1:</span> Mid-day auto-flip reverses the agenda column's reading direction on a live classroom wall without a teacher gesture (ADR 0008 surprise-mode hazard).</li>
+        <li><span class="pro">Clean with O2/O3:</span> Top-to-bottom reading order never flips even when the column switches sides.</li>
+      </ul>
+    </div>
+    <div class="opt-card rec">
+      <h3>Option F2 — Default <code>agendaSide</code> to <code>"right"</code> (Keep <code>"auto"</code> &amp; <code>"left"</code> in Drawer) <span class="tag green">Recommended if O1</span></h3>
+      <ul>
+        <li><span class="pro">Pro:</span> Classroom walls stay stably right-aligned (top-to-bottom + full right-side leaders) unless a teacher deliberately picks <strong>Auto</strong> or <strong>Left</strong> in the <code>#275</code> drawer.</li>
+        <li><span class="pro">Pro:</span> Eliminates mid-day unprompted reading-order flips under O1 while preserving full Left &amp; Auto support for teachers who want it.</li>
+      </ul>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const state = { option: "O1", scenario: "full" };
+
+  const SCENARIOS = {
+    full: {
+      handH: 200, handM: 240, ampm: "AM",
+      events: [
+        { id: "e1", title: "🌅 Early Arrival", time: "6:40–7:30ᴬ", dur: "30m left", color: "#2563eb", angle: 200, active: true, overflow: true },
+        { id: "e2", title: "📖 Morning Reading", time: "7:30–8:30ᴬ", dur: "1 hr", color: "#16a34a", angle: 230, overflow: true },
+        { id: "e3", title: "🔢 Math Workshop", time: "8:30–9:30ᴬ", dur: "1 hr", color: "#ea580c", angle: 260, overflow: true },
+        { id: "e4", title: "🍎 Snack & Recess", time: "9:30–10:15ᴬ", dur: "45 min", color: "#9333ea", angle: 290, overflow: true },
+        { id: "e5", title: "🧪 Science Lab", time: "10:15–11:15ᴬ", dur: "1 hr", color: "#dc2626", angle: 320, overflow: true },
+        { id: "e6", title: "🎨 Art Studio", time: "11:15–11:55ᴬ", dur: "40 min", color: "#0284c7", angle: 350, overflow: true },
+        { id: "e7", title: "🍽️ Lunch & Yard", time: "12:00–12:45ᴾ", dur: "45 min", color: "#db2777", angle: 12, overflow: false },
+        { id: "e8", title: "🎵 Music Rehearsal", time: "12:45–1:30ᴾ", dur: "45 min", color: "#0d9488", angle: 35, overflow: false },
+      ],
+    },
+    upper: {
+      handH: 260, handM: 240, ampm: "AM",
+      events: [
+        { id: "e1", title: "🔢 Math Workshop", time: "8:40–9:30ᴬ", dur: "40m left", color: "#ea580c", angle: 260, active: true, overflow: true },
+        { id: "e2", title: "🍎 Snack & Recess", time: "9:30–10:15ᴬ", dur: "45 min", color: "#9333ea", angle: 290, overflow: true },
+        { id: "e3", title: "🧪 Science Lab", time: "10:15–11:15ᴬ", dur: "1 hr", color: "#dc2626", angle: 320, overflow: true },
+        { id: "e4", title: "🎨 Art Studio", time: "11:15–11:55ᴬ", dur: "40 min", color: "#0284c7", angle: 350, overflow: true },
+        { id: "e5", title: "🍽️ Lunch & Yard", time: "12:00–12:45ᴾ", dur: "45 min", color: "#db2777", angle: 12, overflow: false },
+        { id: "e6", title: "🎵 Music Rehearsal", time: "12:45–1:30ᴾ", dur: "45 min", color: "#0d9488", angle: 35, overflow: false },
+        { id: "e7", title: "📝 Writing Block", time: "1:30–2:15ᴾ", dur: "45 min", color: "#4f46e5", angle: 58, overflow: false },
+        { id: "e8", title: "🏃 PE Gym Circuits", time: "2:15–3:00ᴾ", dur: "45 min", color: "#65a30d", angle: 82, overflow: false },
+      ],
+    },
+    lower: {
+      handH: 190, handM: 120, ampm: "AM",
+      events: [
+        { id: "e1", title: "🌅 Early Arrival", time: "6:20–7:00ᴬ", dur: "25m left", color: "#2563eb", angle: 190, active: true, overflow: true },
+        { id: "e2", title: "🥣 Breakfast Club", time: "7:00–7:45ᴬ", dur: "45 min", color: "#16a34a", angle: 220, overflow: true },
+        { id: "e3", title: "📖 Morning Reading", time: "7:45–8:45ᴬ", dur: "1 hr", color: "#ea580c", angle: 250, overflow: true },
+        { id: "e4", title: "🔢 Math Warmup", time: "8:45–9:30ᴬ", dur: "45 min", color: "#9333ea", angle: 275, overflow: true },
+        { id: "e5", title: "🍎 Snack & Recess", time: "9:30–10:15ᴬ", dur: "45 min", color: "#dc2626", angle: 300, overflow: false },
+        { id: "e6", title: "🧪 Science Lab", time: "10:15–11:15ᴬ", dur: "1 hr", color: "#0284c7", angle: 328, overflow: false },
+        { id: "e7", title: "🍽️ Lunch & Yard", time: "12:00–12:45ᴾ", dur: "45 min", color: "#db2777", angle: 12, overflow: false },
+        { id: "e8", title: "🎨 Art Studio", time: "12:45–1:30ᴾ", dur: "45 min", color: "#0d9488", angle: 35, overflow: false },
+      ],
+    },
+  };
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs = {}, text = null) => {
+    const n = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    if (text !== null) n.textContent = text;
+    return n;
+  };
+  const segCross = (a, b, c, d) => {
+    const ccw = (p, q, r) => (r.y - p.y) * (q.x - p.x) > (q.y - p.y) * (r.x - p.x);
+    return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+  };
+
+  const dialSvg = document.getElementById("dialSvg");
+  const agendaSvg = document.getElementById("agendaSvg");
+  const allDaySticky = document.getElementById("allDaySticky");
+  const scrollport = document.getElementById("scrollport");
+
+  const tOrder = document.getElementById("tOrder");
+  const tCross = document.getElementById("tCross");
+  const tLeaders = document.getElementById("tLeaders");
+  const tFallbacks = document.getElementById("tFallbacks");
+  const tLen = document.getElementById("tLen");
+  const tNote = document.getElementById("tNote");
+
+  const PANEL_W = 252;
+  const CARD_H = 65.5;
+  const CARD_GAP = 5;
+
+  let currentCardPositions = [];
+  let currentCardW = PANEL_W - 2;
+
+  function render() {
+    const sc = SCENARIOS[state.scenario];
+    const isO1 = state.option === "O1";
+
+    // Sticky all-day header (always at top per #268 A1)
+    allDaySticky.textContent = "";
+    const adSvg = el("svg", { viewBox: `0 0 ${PANEL_W} 32`, width: "100%" });
+    adSvg.style.display = "block";
+    adSvg.append(
+      el("rect", { x: 1, y: 1, width: PANEL_W - 2, height: 28, rx: 6, fill: "#16181d", stroke: "#0284c7", "stroke-width": 2 }),
+      el("rect", { x: 8, y: 8, width: 10, height: 14, rx: 3, fill: "#0284c7" }),
+      el("text", { x: 24, y: 15, fill: "#f2f4f8", "font-size": 15, "font-weight": 600, "dominant-baseline": "central" }, "🚌 Field Trip Day (All-Day)")
+    );
+    allDaySticky.append(adSvg);
+
+    // Build agenda cards
+    agendaSvg.textContent = "";
+    const ordered = isO1 ? [...sc.events].reverse() : [...sc.events];
+    const railReserve = isO1 ? 18 : 0;
+    const cardW = PANEL_W - 2 - railReserve;
+    const cardPositions = [];
+    currentCardPositions = cardPositions;
+    currentCardW = cardW;
+
+    let y = isO1 ? 26 : 2;
+    if (isO1) {
+      // Explicit "↑ LATER" header cue at top of rail
+      agendaSvg.append(
+        el("text", { x: PANEL_W - 24, y: 12, fill: "#38bdf8", "font-size": 12.5, "font-weight": 800, "text-anchor": "end", "dominant-baseline": "central" }, "↑ LATER EVENTS")
+      );
+    }
+
+    for (const ev of ordered) {
+      const h = ev.active ? CARD_H + 5 : CARD_H;
+      cardPositions.push({ ev, y, h });
+      const g = el("g");
+      g.append(
+        el("rect", { x: 1, y, width: cardW, height: h, rx: 8, fill: "#16181d", stroke: ev.color, "stroke-width": 2 }),
+        el("rect", { x: 8, y: y + 8, width: 10, height: h - 16, rx: 3, fill: ev.color }),
+        el("text", { x: 24, y: y + 23, fill: "#f2f4f8", "font-size": 18, "font-weight": 700, "dominant-baseline": "central" }, ev.title),
+        el("text", { x: 24, y: y + 46, fill: "#9aa3b2", "font-size": 15, "font-weight": 500, "dominant-baseline": "central" }, `${ev.time}  ${ev.dur}`)
+      );
+      if (ev.active) {
+        if (isO1) {
+          g.append(
+            el("rect", { x: cardW - 50, y: y + 6, width: 44, height: 18, rx: 9, fill: "#38bdf8" }),
+            el("text", { x: cardW - 28, y: y + 15.5, fill: "#0c0e12", "font-size": 11, "font-weight": 800, "text-anchor": "middle", "dominant-baseline": "central" }, "NOW")
+          );
+        }
+        g.append(
+          el("rect", { x: 7, y: y + h - 7, width: cardW - 14, height: 4, rx: 2, fill: "rgba(255,255,255,0.12)" }),
+          el("rect", { x: cardW - 7 - (cardW - 14) * 0.65, y: y + h - 7, width: (cardW - 14) * 0.65, height: 4, rx: 2, fill: "#f2f4f8" })
+        );
+      }
+      agendaSvg.append(g);
+      y += h + CARD_GAP;
+    }
+
+    const totalH = Math.max(660, y + 6);
+    if (isO1) {
+      // Explicit upward timeline rail on the right (clock-facing) edge
+      const rx = PANEL_W - 8;
+      const yTop = 10;
+      const yBot = y - 14;
+      agendaSvg.append(
+        el("line", { x1: rx, y1: yBot, x2: rx, y2: yTop + 8, stroke: "#38bdf8", "stroke-width": 3, "stroke-linecap": "round" }),
+        el("path", { d: `M ${rx - 6} ${yTop + 14} L ${rx} ${yTop + 3} L ${rx + 6} ${yTop + 14}`, fill: "none", stroke: "#38bdf8", "stroke-width": 3, "stroke-linecap": "round", "stroke-linejoin": "round" }),
+        el("circle", { cx: rx, cy: yBot, r: 5.5, fill: "#38bdf8" })
+      );
+    }
+
+    agendaSvg.setAttribute("viewBox", `0 0 ${PANEL_W} ${totalH}`);
+    agendaSvg.style.display = "block";
+
+    requestAnimationFrame(() => {
+      // Anchor scrollport: bottom for O1, top for O2/O3/bug
+      if (isO1) {
+        scrollport.scrollTop = scrollport.scrollHeight;
+      } else {
+        scrollport.scrollTop = 0;
+      }
+      renderDial(sc, cardPositions, cardW);
+    });
+  }
+
+  function renderDial(sc, cardPositions, cardW) {
+    dialSvg.textContent = "";
+    const cx = 300, cy = 300, faceR = 216, outerR = 292;
+    const polar = (deg, r) => {
+      const rad = ((deg - 90) * Math.PI) / 180;
+      return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+    };
+    const arcPath = (a1, a2, r1, r2) => {
+      const p1 = polar(a1, r2), p2 = polar(a2, r2), p3 = polar(a2, r1), p4 = polar(a1, r1);
+      return `M ${p1.x} ${p1.y} A ${r2} ${r2} 0 0 1 ${p2.x} ${p2.y} L ${p3.x} ${p3.y} A ${r1} ${r1} 0 0 0 ${p4.x} ${p4.y} Z`;
+    };
+
+    dialSvg.append(el("circle", { cx, cy, r: (faceR + outerR) / 2, fill: "none", stroke: "rgba(107,114,128,0.22)", "stroke-width": outerR - faceR }));
+    for (const ev of sc.events) {
+      dialSvg.append(el("path", { d: arcPath(ev.angle - 10, ev.angle + 10, faceR + 2, outerR), fill: ev.color, opacity: 0.9 }));
+    }
+
+    dialSvg.append(el("circle", { cx, cy, r: faceR, fill: "#16181d", stroke: "#6b7280", "stroke-width": 3 }));
+    for (let h = 1; h <= 12; h++) {
+      const p = polar(h * 30, faceR * 0.78);
+      dialSvg.append(el("text", { x: p.x, y: p.y, fill: "#f2f4f8", "font-size": 26, "font-weight": h % 3 === 0 ? 700 : 500, "text-anchor": "middle", "dominant-baseline": "central" }, String(h)));
+    }
+    const hEnd = polar(sc.handH, faceR * 0.5);
+    const mEnd = polar(sc.handM, faceR * 0.72);
+    dialSvg.append(
+      el("line", { x1: cx, y1: cy, x2: hEnd.x, y2: hEnd.y, stroke: "#f2f4f8", "stroke-width": 9, "stroke-linecap": "round" }),
+      el("line", { x1: cx, y1: cy, x2: mEnd.x, y2: mEnd.y, stroke: "#9aa3b2", "stroke-width": 6, "stroke-linecap": "round" }),
+      el("circle", { cx, cy, r: 7, fill: "#f2f4f8" }),
+      el("text", { x: cx, y: cy + faceR * 0.28, fill: "#9aa3b2", "font-size": 20, "font-weight": 600, "text-anchor": "middle" }, sc.ampm)
+    );
+
+    // Map card midpoints into dialSvg viewBox space
+    const dialRect = dialSvg.getBoundingClientRect();
+    const spRect = scrollport.getBoundingClientRect();
+    const agRect = agendaSvg.getBoundingClientRect();
+    const pxPerUnit = dialRect.height / 600;
+    if (!(pxPerUnit > 0)) return;
+
+    const visibleTargets = new Map();
+    for (const item of cardPositions) {
+      const midPx = agRect.top + (item.y + item.h / 2) * pxPerUnit;
+      if (midPx >= spRect.top + 3 && midPx <= spRect.bottom - 3) {
+        const tx = (spRect.right - dialRect.left) / pxPerUnit;
+        const ty = (midPx - dialRect.top) / pxPerUnit;
+        visibleTargets.set(item.ev.id, { x: tx, y: ty });
+      }
+    }
+
+    const overflowEvs = sc.events.filter((e) => e.overflow);
+    const candidates = [];
+    for (const ev of overflowEvs) {
+      const anchor = polar(ev.angle, outerR);
+      const target = visibleTargets.get(ev.id) ?? null;
+      let tangentOk = false;
+      if (target) {
+        const rx = anchor.x - cx, ry = anchor.y - cy;
+        tangentOk = (target.x - anchor.x) * (rx / outerR) + (target.y - anchor.y) * (ry / outerR) >= 0;
+      }
+      candidates.push({ ev, anchor, target, tangentOk });
+    }
+
+    // Determine which candidates draw leaders per strategy
+    let leaders = [];
+    if (state.option === "O3") {
+      leaders = [];
+    } else if (state.option === "O2") {
+      // Greedy crossing-free subset (keeps at most 1 when strictly inverted)
+      for (const c of candidates) {
+        if (!c.tangentOk) continue;
+        const crosses = leaders.some((kept) => segCross(c.anchor, c.target, kept.anchor, kept.target));
+        if (!crosses) leaders.push(c);
+      }
+    } else {
+      leaders = candidates.filter((c) => c.tangentOk);
+    }
+
+    const leaderIds = new Set(leaders.map((l) => l.ev.id));
+    const fallbacks = candidates.filter((c) => !leaderIds.has(c.ev.id));
+
+    // Count crossings among drawn leaders
+    let crossings = 0, pairs = 0;
+    for (let i = 0; i < leaders.length; i++) {
+      for (let j = i + 1; j < leaders.length; j++) {
+        pairs++;
+        if (segCross(leaders[i].anchor, leaders[i].target, leaders[j].anchor, leaders[j].target)) crossings++;
+      }
+    }
+
+    // Draw leaders
+    for (const l of leaders) {
+      dialSvg.append(
+        el("line", {
+          x1: l.anchor.x, y1: l.anchor.y, x2: l.target.x, y2: l.target.y,
+          stroke: l.ev.color, "stroke-width": 2.6, "stroke-opacity": 0.9,
+        }),
+        el("circle", { cx: l.target.x, cy: l.target.y, r: 4.5, fill: l.ev.color })
+      );
+    }
+
+    // Highlight crossing vertex in bug mode
+    if (state.option === "bug" && crossings > 0) {
+      for (let i = 0; i < leaders.length; i++) {
+        for (let j = i + 1; j < leaders.length; j++) {
+          const a = leaders[i].anchor, b = leaders[i].target;
+          const c = leaders[j].anchor, d = leaders[j].target;
+          if (!segCross(a, b, c, d)) continue;
+          const denom = (a.x - b.x) * (c.y - d.y) - (a.y - b.y) * (c.x - d.x);
+          if (Math.abs(denom) > 1e-6) {
+            const px = ((a.x * b.y - a.y * b.x) * (c.x - d.x) - (a.x - b.x) * (c.x * d.y - c.y * d.x)) / denom;
+            const py = ((a.x * b.y - a.y * b.x) * (c.y - d.y) - (a.y - b.y) * (c.x * d.y - c.y * d.x)) / denom;
+            dialSvg.append(el("circle", { cx: px, cy: py, r: 8, fill: "rgba(239,68,68,0.28)", stroke: "#ef4444", "stroke-width": 2 }));
+          }
+        }
+      }
+    }
+
+    // Draw floating labels on left side for fallbacks (stacked cleanly so they never overlap)
+    const placedYs = [];
+    for (const f of fallbacks) {
+      const p = polar(f.ev.angle, outerR + 58);
+      let ly = Math.max(8, Math.min(560, p.y - 16));
+      for (const py of placedYs) {
+        if (Math.abs(ly - py) < 38) ly = py + (ly >= py ? 38 : -38);
+      }
+      ly = Math.max(6, Math.min(562, ly));
+      placedYs.push(ly);
+      const lx = Math.min(-18, p.x - 140);
+      dialSvg.append(
+        el("line", { x1: f.anchor.x, y1: f.anchor.y, x2: lx + 148, y2: ly + 15, stroke: f.ev.color, "stroke-width": 2, "stroke-opacity": 0.85 }),
+        el("rect", { x: lx, y: ly, width: 148, height: 30, rx: 6, fill: "#16181d", stroke: f.ev.color, "stroke-width": 2 }),
+        el("text", { x: lx + 8, y: ly + 15, fill: "#f2f4f8", "font-size": 13.5, "font-weight": 700, "dominant-baseline": "central" }, f.ev.title.slice(0, 15))
+      );
+    }
+
+    // Telemetry
+    const meanLen = leaders.length
+      ? `${(leaders.reduce((s, l) => s + Math.hypot(l.target.x - l.anchor.x, l.target.y - l.anchor.y), 0) / leaders.length).toFixed(1)}u`
+      : "— (no leaders)";
+
+    tOrder.textContent = state.option === "O1" ? "Bottom → Top (↑ Later)" : "Top → Bottom (Standard)";
+    tCross.textContent = `${crossings} / ${pairs} pairs`;
+    tCross.className = "stat-v " + (crossings > 0 ? "bad" : "good");
+    tLeaders.textContent = `${leaders.length} of ${overflowEvs.length} arcs`;
+    tLeaders.className = "stat-v " + (leaders.length >= 2 ? "good" : leaders.length === 1 ? "warn" : "");
+    tFallbacks.textContent = `${fallbacks.length} arc${fallbacks.length === 1 ? "" : "s"}`;
+    tLen.textContent = meanLen;
+
+    if (state.option === "bug") {
+      tNote.className = "callout warn-box";
+      tNote.innerHTML = "<strong>Current bug:</strong> Red circles mark leader intersections. Because left-semicircle time climbs upward while cards run downward, every tangent-clearing leader crosses the others.";
+    } else if (state.option === "O1") {
+      tNote.className = "callout";
+      tNote.innerHTML = "<strong>Option O1:</strong> Zero crossings and maximum parallel leaders! Trade-off: students read the left column bottom-to-top using the <code>NOW</code> anchor and upward <code>↑</code> rail.";
+    } else if (state.option === "O2") {
+      tNote.className = "callout warn-box";
+      tNote.innerHTML = "<strong>Option O2:</strong> Preserves standard top-to-bottom reading and eliminates crossings, but Dilworth's theorem caps straight leaders at <strong>1</strong>; the rest fall back to floating labels.";
+    } else {
+      tNote.className = "callout";
+      tNote.innerHTML = "<strong>Option O3:</strong> Preserves standard top-to-bottom reading with zero awkward 1-leader asymmetry. All left-side overflowing arcs use floating labels in the <code>208u</code> corridor.";
+    }
+  }
+
+  document.querySelectorAll(".seg").forEach((seg) => {
+    const group = seg.dataset.group;
+    seg.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        seg.querySelectorAll("button").forEach((b) => b.classList.remove("active", "bug-active"));
+        btn.classList.add(btn.dataset.val === "bug" ? "bug-active" : "active");
+        state[group] = btn.dataset.val;
+        render();
+      });
+    });
+  });
+
+  scrollport.addEventListener("scroll", () => {
+    const sc = SCENARIOS[state.scenario];
+    renderDial(sc, currentCardPositions, currentCardW);
+  });
+
+  window.addEventListener("resize", () => {
+    const sc = SCENARIOS[state.scenario];
+    renderDial(sc, currentCardPositions, currentCardW);
+  });
+  render();
+})();
+</script>
+</body>
+</html>
