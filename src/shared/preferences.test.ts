@@ -40,7 +40,8 @@ const DEFAULTS: Preferences = {
   timerStyle: "bands",
   timerDirection: "empties",
   timerShowDigital: true,
-  locale: "en"
+  locale: "en",
+  showDate: true
 };
 
 describe("defaults", () => {
@@ -159,7 +160,7 @@ describe("layering sources", () => {
 describe("encoding", () => {
   it("writes every key in registry order", () => {
     expect(encodePreferences(DEFAULTS)).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1;locale=en"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1;locale=en;showDate=1"
     );
   });
 
@@ -196,7 +197,8 @@ describe("encoding", () => {
     timerStyle: ["bands", "pie"],
     timerDirection: ["empties", "fills"],
     timerShowDigital: [true, false],
-    locale: ["en", "es", "zhHans"]
+    locale: ["en", "es", "zhHans"],
+    showDate: [true, false]
   };
 
   it.each(PREFERENCE_KEYS)("keeps %s in an attribute-safe alphabet, for every value", (key) => {
@@ -235,7 +237,8 @@ describe("encoding", () => {
         timerStyle: "pie" as const,
         timerDirection: "fills" as const,
         timerShowDigital: false,
-        locale: "zhHans" as const
+        locale: "zhHans" as const,
+        showDate: false
       }
     ],
     [
@@ -253,7 +256,8 @@ describe("encoding", () => {
         timerStyle: "bands" as const,
         timerDirection: "empties" as const,
         timerShowDigital: true,
-        locale: "es" as const
+        locale: "es" as const,
+        showDate: true
       }
     ]
   ])("round-trips %s through a wire string", (_case, values) => {
@@ -513,7 +517,8 @@ describe("a key list", () => {
 
 describe.each([
   ["showAgendaPanel", "?panel=", PREFERENCES.showAgendaPanel],
-  ["showDigitalTimes", "?times=", PREFERENCES.showDigitalTimes]
+  ["showDigitalTimes", "?times=", PREFERENCES.showDigitalTimes],
+  ["showDate", "?showDate=", PREFERENCES.showDate]
 ])("%s (%s)", (key, _param, definition) => {
   it("defaults to on, so an unconfigured board changes nothing", () => {
     expect(definition.default).toBe(true);

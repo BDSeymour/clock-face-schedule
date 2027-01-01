@@ -68,9 +68,14 @@ export {
   type CardSwatchLayout
 } from './card-swatch';
 export {
+  HEADER_CLEAR_BAND_HEIGHT_UNITS,
+  HEADER_CLEAR_HALF_WIDTH_UNITS,
   PANEL_LABEL_GUTTER_UNITS,
+  clampCardBelowHeader,
   clampLabelPosition,
+  defaultHeaderClearZone,
   faceClearanceLimit,
+  headerClearanceLimit,
   horizontalAllowance,
   labelVerticalBand,
   labelWidthLimit,
@@ -112,6 +117,16 @@ export {
   DIAL_VIEWBOX_SIZE,
   EDGE_MARGIN
 } from './dial-geometry';
+export {
+  formatCompactDate,
+  formatFullDate,
+  formatHeaderDate,
+  formatLocaleDateTime,
+  formatLocaleTime,
+  formatNumericDate,
+  isSameCalendarDay,
+  type DateFormatStyle
+} from './date-format';
 export { formatEventDuration } from './duration';
 // `emoji.ts` is deliberately absent. Its consumers — `clock-utils`, `pack-lines`, `fit-label` —
 // are all inside this directory and import it directly, and re-exporting the pattern here put a

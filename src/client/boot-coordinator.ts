@@ -52,6 +52,7 @@ import {
 } from "../shared/active-timer";
 import { PREFERENCE_KEYS, PREFERENCES, resolveOverride } from "../shared/preferences";
 import { readClockPin } from "./clock-pin";
+import { type DialHeaderHandle, dialHeader } from "./dial-header";
 import {
   type EventDetailsCardHandle,
   computeEventRemainingSeconds,
@@ -64,11 +65,7 @@ import {
   readDeploymentPreferenceWire,
   readPreferenceWire,
 } from "./preferences";
-import {
-  type PreviewControlsHandle,
-  formatPreviewPillLabel,
-  previewControls,
-} from "./preview-controls";
+import { type PreviewControlsHandle, previewControls } from "./preview-controls";
 import { type AgendaCardAnchor, type AgendaPanelHandle, agendaPanel } from "./render/agenda-panel";
 import {
   type AnalogClockHandle,
@@ -141,6 +138,7 @@ export interface OverrideLayers {
   times: [string | undefined, string | null];
   timeFormat: [string | undefined, string | null];
   lang: [string | undefined, string | null];
+  showDate: [string | undefined, string | null];
   agendaSide: [string | undefined, string | null];
   agendaMode: [string | undefined, string | null];
   panel: [string | undefined, string | null];
@@ -160,6 +158,7 @@ export function readOverrideLayers(
     times: [el?.dataset["times"], query.get("times")],
     timeFormat: [el?.dataset["timeFormat"], query.get("timeFormat")],
     lang: [el?.dataset["lang"], query.get("lang")],
+    showDate: [el?.dataset["showDate"], query.get("showDate")],
     agendaSide: [el?.dataset["agendaSide"], query.get("agendaSide")],
     agendaMode: [el?.dataset["agendaMode"], query.get("agendaMode")],
     panel: [el?.dataset["panel"], query.get("panel")],
@@ -834,6 +833,11 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     stored.timeFormat
   );
   let currentLocale = resolveOverride(PREFERENCES.locale, overrides.lang, stored.locale);
+  let currentShowDate = resolveOverride(
+    PREFERENCES.showDate,
+    overrides.showDate,
+    stored.showDate
+  );
   if (typeof document !== "undefined" && document.documentElement) {
     document.documentElement.lang = localeToBcp47(currentLocale);
   }
@@ -841,7 +845,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     deps.panelPermitted ??
     resolveOverride(PREFERENCES.showAgendaPanel, overrides.panel, stored.showAgendaPanel);
 
-  notices = clockPin ? [describeClockPin(clockPin, new Date(), currentTimeFormat)] : [];
+  notices = clockPin
+    ? [describeClockPin(clockPin, new Date(), currentTimeFormat, currentLocale)]
+    : [];
   let currentAgendaSidePreference = resolveOverride(
     PREFERENCES.agendaSide,
     overrides.agendaSide,
@@ -881,8 +887,23 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     labelLocus,
     showElapsedFloatingLabels: currentAgendaMode === "day",
     interactive: true,
+    hasHeader: currentShowDate || previewDate !== null,
   });
   dial.append(clock.element);
+
+  let dialHeaderHandle: DialHeaderHandle | null = null;
+
+  function syncDialHeader(at: Date): void {
+    const hasHeader = currentShowDate || previewDate !== null;
+    clock.setHasHeader(hasHeader);
+    dialHeaderHandle?.update({
+      date: at,
+      showDate: currentShowDate,
+      previewActive: previewDate !== null,
+      locale: currentLocale,
+      timeFormat: currentTimeFormat,
+    });
+  }
 
   const timerHost = document.createElement("div");
   timerHost.id = "timer-view";
@@ -1530,6 +1551,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const handle = eventDetailsCard({
       event,
       now: displayNow(),
+      today: realNow(),
       timeFormat: currentTimeFormat,
       locale: currentLocale,
       isTopmost: () => clearDialogHandle === null && popoverHandle === null,
@@ -1730,6 +1752,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       lastAgendaMinute = minuteNow;
       lastAgendaNamesKey = namesNow;
       updateAgendaSide(displayAt);
+      syncDialHeader(displayAt);
     }
     clock.setTime(displayAt);
     if (activeTimer) {
@@ -1793,6 +1816,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       showEventDurations: currentShowDurations,
       timeFormat: currentTimeFormat,
       locale: currentLocale,
+      showDate: currentShowDate,
       showAgendaPanel: currentPanelPermitted,
       showDigitalTimes: currentShowDigitalTimes,
       agendaSide: currentAgendaSidePreference,
@@ -1800,7 +1824,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   function refreshTimeFormatNotices(): void {
-    notices = clockPin ? [describeClockPin(clockPin, new Date(), currentTimeFormat)] : [];
+    notices = clockPin
+      ? [describeClockPin(clockPin, new Date(), currentTimeFormat, currentLocale)]
+      : [];
     if (showingFixture) {
       renderStatusLine();
     } else {
@@ -1825,9 +1851,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       clock.setTimeFormat(currentTimeFormat);
       panel?.setTimeFormat(currentTimeFormat);
       refreshTimeFormatNotices();
-      if (previewDate !== null) {
-        barHandle?.setPreviewLabel(formatPreviewPillLabel(previewDate, currentTimeFormat));
-      }
+      syncDialHeader(lastTickAt);
+      previewControlsHandle?.setTimeFormat(currentTimeFormat);
       syncControlHandle?.setTimeFormat(currentTimeFormat);
       detailsHandle?.setFormat(currentTimeFormat, currentLocale, lastTickAt);
     }
@@ -1839,10 +1864,19 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       }
       clock.setLocale(currentLocale);
       panel?.setLocale(currentLocale);
+      refreshTimeFormatNotices();
+      syncDialHeader(lastTickAt);
+      previewControlsHandle?.setLocale(currentLocale);
+      syncControlHandle?.setLocale(currentLocale);
       detailsHandle?.setFormat(currentTimeFormat, currentLocale, lastTickAt);
       if (activeTimer) {
         updateTimerFace(realNow());
       }
+    }
+
+    if (patch.showDate !== undefined) {
+      currentShowDate = patch.showDate;
+      syncDialHeader(lastTickAt);
     }
 
     if (patch.showDigitalTimes !== undefined) {
@@ -1876,6 +1910,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     if (patch.locale !== undefined) {
       paramsToClear.push({ datasetKey: "lang", param: "lang" });
     }
+    if (patch.showDate !== undefined) {
+      paramsToClear.push({ datasetKey: "showDate", param: "showDate" });
+    }
     if (patch.showDigitalTimes !== undefined) {
       paramsToClear.push({ datasetKey: "times", param: "times" });
     }
@@ -1905,6 +1942,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         { datasetKey: "times", param: "times" },
         { datasetKey: "timeFormat", param: "timeFormat" },
         { datasetKey: "lang", param: "lang" },
+        { datasetKey: "showDate", param: "showDate" },
         { datasetKey: "panel", param: "panel" },
         { datasetKey: "agendaSide", param: "agendaSide" },
       ],
@@ -1918,6 +1956,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       showEventDurations: defaults.showEventDurations,
       timeFormat: defaults.timeFormat,
       locale: defaults.locale,
+      showDate: defaults.showDate,
       showAgendaPanel: defaults.showAgendaPanel,
       showDigitalTimes: defaults.showDigitalTimes,
       agendaSide: defaults.agendaSide,
@@ -1977,7 +2016,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
     clock.setPreviewMode(true, exitPreviewMode);
     syncPreviewSurfaces(displayAt);
-    barHandle?.setPreviewLabel(formatPreviewPillLabel(displayAt, currentTimeFormat));
+    syncDialHeader(displayAt);
     previewControlsHandle?.setPreviewDate(displayAt);
     armPreviewIdleTimer();
     if (options.closeDrawer) {
@@ -1993,7 +2032,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const displayAt = displayNow();
     clock.setPreviewMode(false);
     syncPreviewSurfaces(displayAt);
-    barHandle?.setPreviewLabel(null);
+    syncDialHeader(displayAt);
     previewControlsHandle?.setPreviewDate(null);
     triggerPreviewScheduleRefresh();
   }
@@ -2016,6 +2055,18 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     drawerHandle.open();
   }
 
+  dialHeaderHandle = dialHeader({
+    initial: {
+      date: loadedAt,
+      showDate: currentShowDate,
+      previewActive: previewDate !== null,
+      locale: currentLocale,
+      timeFormat: currentTimeFormat,
+    },
+    onExitPreview: exitPreviewMode,
+  });
+  dial.insertBefore(dialHeaderHandle.element, clock.element);
+
   if (barHost) {
     drawerHandle = sideDrawer({
       initial: drawerPreferenceSnapshot(),
@@ -2030,6 +2081,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     if (!showingFixture) {
       syncControlHandle = syncCalendarControl({
         timeFormat: currentTimeFormat,
+        locale: currentLocale,
         initialLastSyncedAt: lastSyncedAt,
         onSync: () => triggerManualSync(),
       });
@@ -2037,6 +2089,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     }
     previewControlsHandle = previewControls({
       initialDate: previewDate,
+      timeFormat: currentTimeFormat,
+      locale: currentLocale,
       onApply: (nextDate) => enterPreviewMode(nextDate, { closeDrawer: true }),
       onExit: exitPreviewMode,
       onInteract: () => {
@@ -2054,14 +2108,13 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       onAgendaModeChange: changeAgendaMode,
       onTimerClick: handleTimerBarClick,
       onMenuClick: handleMenuBarClick,
-      onExitPreview: exitPreviewMode,
     });
     barHost.append(barHandle.element);
   }
 
   if (previewDate !== null) {
     clock.setPreviewMode(true, exitPreviewMode);
-    barHandle?.setPreviewLabel(formatPreviewPillLabel(previewDate, currentTimeFormat));
+    syncDialHeader(previewDate);
     previewControlsHandle?.setPreviewDate(previewDate);
     armPreviewIdleTimer();
   }
@@ -2138,6 +2191,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       previewControlsHandle.destroy();
       previewControlsHandle = null;
     }
+    if (dialHeaderHandle) {
+      dialHeaderHandle.destroy();
+      dialHeaderHandle = null;
+    }
     if (drawerHandle) {
       drawerHandle.destroy();
       drawerHandle = null;
@@ -2154,7 +2211,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   let status: ScheduleStatus = { kind: "loading" };
 
   function showStatus(): void {
-    setStatusText(describeStatus(status, currentTimeFormat));
+    setStatusText(describeStatus(status, currentTimeFormat, currentLocale));
   }
 
   function resetPollInterval(): void {

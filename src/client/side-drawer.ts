@@ -14,7 +14,7 @@ import {
   type TimeFormat,
   DISPLAY_LOCALES,
   DISPLAY_LOCALE_ENDONYMS,
-  formatClockTime,
+  formatLocaleTime,
 } from "../shared/clock";
 import { svg } from "./svg";
 
@@ -23,6 +23,7 @@ export interface SideDrawerPreferences {
   showEventDurations: boolean;
   timeFormat: TimeFormat;
   locale: DisplayLocale;
+  showDate: boolean;
   showAgendaPanel: boolean;
   showDigitalTimes: boolean;
   agendaSide: AgendaSide;
@@ -228,6 +229,7 @@ export type SyncCalendarState = "idle" | "syncing" | "error";
 
 export interface SyncCalendarControlParams {
   timeFormat: TimeFormat;
+  locale?: DisplayLocale;
   initialLastSyncedAt?: Date | null;
   onSync(): void;
 }
@@ -237,16 +239,12 @@ export interface SyncCalendarControlHandle {
   button: HTMLButtonElement;
   setState(state: SyncCalendarState, options?: { lastSyncedAt?: Date | null }): void;
   setTimeFormat(timeFormat: TimeFormat): void;
+  setLocale(locale: DisplayLocale): void;
   destroy(): void;
 }
 
-function formatSyncTime(date: Date, timeFormat: TimeFormat): string {
-  if (timeFormat === "24h") return formatClockTime(date, "24h");
-  const hours = date.getHours();
-  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  const period = hours < 12 ? "AM" : "PM";
-  return `${hour12}:${minutes} ${period}`;
+function formatSyncTime(date: Date, timeFormat: TimeFormat, locale: DisplayLocale): string {
+  return formatLocaleTime(date, timeFormat, locale);
 }
 
 /**
@@ -257,11 +255,13 @@ function formatSyncTime(date: Date, timeFormat: TimeFormat): string {
  */
 export function syncCalendarControl({
   timeFormat: initialTimeFormat,
+  locale: initialLocale = "en",
   initialLastSyncedAt = null,
   onSync,
 }: SyncCalendarControlParams): SyncCalendarControlHandle {
   let state: SyncCalendarState = "idle";
   let timeFormat: TimeFormat = initialTimeFormat;
+  let locale: DisplayLocale = initialLocale;
   let lastSyncedAt: Date | null =
     initialLastSyncedAt !== null ? new Date(initialLastSyncedAt.getTime()) : null;
 
@@ -329,7 +329,7 @@ export function syncCalendarControl({
     if (state === "error") {
       nextSubtitle = "Sync failed — tap to retry";
     } else if (lastSyncedAt !== null) {
-      nextSubtitle = `Last synced ${formatSyncTime(lastSyncedAt, timeFormat)}`;
+      nextSubtitle = `Last synced ${formatSyncTime(lastSyncedAt, timeFormat, locale)}`;
     } else if (busy) {
       nextSubtitle = "Fetching calendar…";
     } else {
@@ -362,6 +362,10 @@ export function syncCalendarControl({
     },
     setTimeFormat(nextFormat: TimeFormat): void {
       timeFormat = nextFormat;
+      render();
+    },
+    setLocale(nextLocale: DisplayLocale): void {
+      locale = nextLocale;
       render();
     },
     destroy(): void {
@@ -528,6 +532,15 @@ export function sideDrawer({
     onSelect: (locale) => applyPreferenceChange({ locale }),
   });
 
+  const showDateControl = buildSwitchRow({
+    id: `${idPrefix}-show-date`,
+    label: "Date header",
+    subtitle: "Above the dial",
+    testId: "pref-show-date",
+    initial: currentValues.showDate,
+    onToggle: (showDate) => applyPreferenceChange({ showDate }),
+  });
+
   const agendaPanelControl = buildSwitchRow({
     id: `${idPrefix}-show-agenda-panel`,
     label: "Agenda panel",
@@ -563,6 +576,7 @@ export function sideDrawer({
   prefsSection.append(
     prefsHeading,
     localeControl.row,
+    showDateControl.row,
     secondsControl.row,
     durationsControl.row,
     timeFormatControl.row,
@@ -620,6 +634,7 @@ export function sideDrawer({
     durationsControl.setChecked(values.showEventDurations);
     timeFormatControl.setValue(values.timeFormat);
     localeControl.setValue(values.locale);
+    showDateControl.setChecked(values.showDate);
     agendaPanelControl.setChecked(values.showAgendaPanel);
     digitalTimesControl.setChecked(values.showDigitalTimes);
     agendaSideControl.setValue(values.agendaSide);

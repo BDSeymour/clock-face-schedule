@@ -1367,7 +1367,7 @@ describe("analogClock", () => {
 
       clock.setScale("1h");
 
-      expect(clock.element.getAttribute("aria-label")).toContain(AFTERNOON.toLocaleTimeString());
+      expect(clock.element.getAttribute("aria-label")).toContain("1:00:00 PM");
     });
 
     it("does nothing when asked for the scale it is already drawing", () => {
@@ -1456,9 +1456,7 @@ describe("analogClock", () => {
 
       clock.setTime(AFTERNOON);
 
-      expect(clock.element.getAttribute("aria-label")).toContain(
-        AFTERNOON.toLocaleTimeString()
-      );
+      expect(clock.element.getAttribute("aria-label")).toContain("1:00:00 PM");
     });
   });
 });
@@ -2939,5 +2937,73 @@ describe("analogClock showElapsedFloatingLabels (#295)", () => {
     clock.setTimeFormat("12h");
     expect(indicator()?.getAttribute("display")).toBeNull();
     expect(indicator()?.textContent).toBe("a. m.");
+  });
+
+  it("keeps overflowing 12:00 floating cards clear of the centered above-dial header slot in both sides and ring modes (#283, #298)", () => {
+    const noonTime = new Date(2026, 8, 15, 11, 30, 0);
+    const sixteenNineMargin = 244.1;
+    const headerZone = { x: CX - 210, y: -56.74, width: 420, height: 56.74 };
+    const eventAtTwelve: ClockEventInput = {
+      id: "noon-overflow",
+      title: "🔴 Super Long Special Assembly and Student Showcase Presentation Planning Meeting",
+      startDate: new Date(2026, 8, 15, 11, 45, 0).toISOString(),
+      endDate: new Date(2026, 8, 15, 12, 15, 0).toISOString(),
+      isAllDay: false,
+      fallbackColor: "#ef4444",
+    };
+
+    // Sides mode with wide 16:9 margin: card stays cleanly to the right of the centered header zone.
+    const sidesClock = analogClock({
+      events: [eventAtTwelve],
+      time: noonTime,
+      labelMargin: sixteenNineMargin,
+      labelPlacement: "sides",
+      hasHeader: true,
+    });
+    const sidesRectEl = sidesClock.element.querySelector(
+      '[data-testid="floating-label-rect-noon-overflow"]'
+    );
+    expect(sidesRectEl).not.toBeNull();
+    const sidesRect = {
+      x: Number(sidesRectEl?.getAttribute("x")),
+      y: Number(sidesRectEl?.getAttribute("y")),
+      width: Number(sidesRectEl?.getAttribute("width")),
+      height: Number(sidesRectEl?.getAttribute("height")),
+    };
+    expect(rectsOverlap(sidesRect, headerZone)).toBe(false);
+    expect(sidesRect.x).toBeGreaterThanOrEqual(headerZone.x + headerZone.width - 0.01);
+
+    // Ring mode directly at 12:00: card shifts cleanly below headerZone.
+    const ringClock = analogClock({
+      events: [eventAtTwelve],
+      time: noonTime,
+      labelMargin: sixteenNineMargin,
+      labelPlacement: "ring",
+      hasHeader: true,
+    });
+    const ringRectEl = ringClock.element.querySelector(
+      '[data-testid="floating-label-rect-noon-overflow"]'
+    );
+    expect(ringRectEl).not.toBeNull();
+    const ringRect = {
+      x: Number(ringRectEl?.getAttribute("x")),
+      y: Number(ringRectEl?.getAttribute("y")),
+      width: Number(ringRectEl?.getAttribute("width")),
+      height: Number(ringRectEl?.getAttribute("height")),
+    };
+    expect(rectsOverlap(ringRect, headerZone)).toBe(false);
+    expect(ringRect.y).toBeGreaterThanOrEqual(headerZone.y + headerZone.height - 0.01);
+
+    // Toggling hasHeader off and on updates the clearance live.
+    ringClock.setHasHeader(false);
+    const unguardedRect = ringClock.element.querySelector(
+      '[data-testid="floating-label-rect-noon-overflow"]'
+    );
+    expect(Number(unguardedRect?.getAttribute("y"))).toBeLessThan(0);
+    ringClock.setHasHeader(true);
+    const reguardedRect = ringClock.element.querySelector(
+      '[data-testid="floating-label-rect-noon-overflow"]'
+    );
+    expect(Number(reguardedRect?.getAttribute("y"))).toBeGreaterThanOrEqual(0);
   });
 });

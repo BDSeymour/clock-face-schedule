@@ -218,4 +218,73 @@ describe("eventDetailsCard (#231)", () => {
 
     card.destroy();
   });
+
+  it("shows localized event date above the time range when viewing a non-today or preview date (#283)", () => {
+    const today = new Date(2026, 8, 15, 9, 0, 0);
+    // Same day -> date line stays hidden.
+    const sameDayCard = eventDetailsCard({
+      event: makeEvent({
+        startDate: new Date(2026, 8, 15, 11, 0, 0).toISOString(),
+        endDate: new Date(2026, 8, 15, 12, 0, 0).toISOString(),
+      }),
+      now: today,
+      today,
+      timeFormat: "12h",
+      locale: "en",
+      onStartTimerUntilEnd: vi.fn(),
+      onClose: vi.fn(),
+    });
+    expect(
+      sameDayCard.element.querySelector('[data-testid="event-details-date"]')?.hasAttribute("hidden")
+    ).toBe(true);
+    sameDayCard.destroy();
+
+    // Same year, different day -> header date without year.
+    const tomorrowCard = eventDetailsCard({
+      event: makeEvent({
+        startDate: new Date(2026, 8, 16, 11, 0, 0).toISOString(),
+        endDate: new Date(2026, 8, 16, 12, 0, 0).toISOString(),
+      }),
+      now: new Date(2026, 8, 16, 10, 0, 0),
+      today,
+      timeFormat: "12h",
+      locale: "es",
+      onStartTimerUntilEnd: vi.fn(),
+      onClose: vi.fn(),
+    });
+    const dateEl = tomorrowCard.element.querySelector(
+      '[data-testid="event-details-date"]'
+    ) as HTMLElement;
+    expect(dateEl.hasAttribute("hidden")).toBe(false);
+    expect(dateEl.textContent).toBe("miércoles, 16 de septiembre");
+    tomorrowCard.setFormat("12h", "zhHans", new Date(2026, 8, 16, 10, 0, 0));
+    expect(dateEl.textContent).toBe("9月16日 星期三");
+    tomorrowCard.destroy();
+
+    // Different year (e.g. preview in another year) -> full date with year.
+    const nextYearCard = eventDetailsCard({
+      event: makeEvent({
+        startDate: new Date(2027, 8, 15, 11, 0, 0).toISOString(),
+        endDate: new Date(2027, 8, 15, 12, 0, 0).toISOString(),
+      }),
+      now: new Date(2027, 8, 15, 10, 0, 0),
+      today,
+      timeFormat: "12h",
+      locale: "en",
+      onStartTimerUntilEnd: vi.fn(),
+      onClose: vi.fn(),
+    });
+    expect(
+      nextYearCard.element.querySelector('[data-testid="event-details-date"]')?.textContent
+    ).toBe("Wednesday, September 15, 2027");
+    nextYearCard.setFormat("12h", "es", new Date(2027, 8, 15, 10, 0, 0));
+    expect(
+      nextYearCard.element.querySelector('[data-testid="event-details-date"]')?.textContent
+    ).toBe("miércoles, 15 de septiembre de 2027");
+    nextYearCard.setFormat("12h", "zhHans", new Date(2027, 8, 15, 10, 0, 0));
+    expect(
+      nextYearCard.element.querySelector('[data-testid="event-details-date"]')?.textContent
+    ).toBe("2027年9月15日 星期三");
+    nextYearCard.destroy();
+  });
 });

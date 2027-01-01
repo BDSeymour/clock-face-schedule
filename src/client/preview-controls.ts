@@ -5,10 +5,18 @@
  * dial and agenda to any past or future date/time without persisting anything to
  * `PropertiesService`. Pure HTML DOM builder (zero `innerHTML`, ES2019).
  */
-import { type TimeFormat, formatClockTime } from "../shared/clock";
+import {
+  type DisplayLocale,
+  type TimeFormat,
+  formatCompactDate,
+  formatLocaleDateTime,
+  formatLocaleTime,
+} from "../shared/clock";
 
 export interface PreviewControlsParams {
   initialDate?: Date | null;
+  timeFormat?: TimeFormat;
+  locale?: DisplayLocale;
   onApply(date: Date): void;
   onExit(): void;
   onInteract?(): void;
@@ -18,6 +26,8 @@ export interface PreviewControlsHandle {
   element: HTMLElement;
   setPreviewDate(date: Date | null): void;
   prefill(date: Date): void;
+  setTimeFormat(timeFormat: TimeFormat): void;
+  setLocale(locale: DisplayLocale): void;
   isActive(): boolean;
   destroy(): void;
 }
@@ -60,31 +70,21 @@ export function parseDatetimeLocalValue(raw: string): Date | null {
   return parsed;
 }
 
-function format12hPillTime(date: Date): string {
-  const hours = date.getHours();
-  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
-  const period = hours < 12 ? "AM" : "PM";
-  return `${hour12}:${pad2(date.getMinutes())} ${period}`;
-}
-
-/** Formats the top-bar preview pill label (e.g. `Preview: Thu, Jan 4 · 9:15 AM` or `09:15`). */
-export function formatPreviewPillLabel(date: Date, timeFormat: TimeFormat): string {
-  let datePart: string;
-  try {
-    datePart = new Intl.DateTimeFormat(undefined, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    }).format(date);
-  } catch {
-    datePart = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
-  }
-  const timePart = timeFormat === "24h" ? formatClockTime(date, "24h") : format12hPillTime(date);
+/** Formats the above-dial preview pill label (e.g. `Preview: Tue, Sep 15 · 9:15 AM`). */
+export function formatPreviewPillLabel(
+  date: Date,
+  timeFormat: TimeFormat,
+  locale: DisplayLocale = "en"
+): string {
+  const datePart = formatCompactDate(date, locale);
+  const timePart = formatLocaleTime(date, timeFormat, locale);
   return `Preview: ${datePart} · ${timePart}`;
 }
 
 export function previewControls({
   initialDate = null,
+  timeFormat: initialTimeFormat = "12h",
+  locale: initialLocale = "en",
   onApply,
   onExit,
   onInteract,
@@ -93,6 +93,8 @@ export function previewControls({
   const inputId = `preview-datetime-input-${previewInstanceCounter}`;
 
   let active = initialDate !== null;
+  let currentTimeFormat: TimeFormat = initialTimeFormat;
+  let currentLocale: DisplayLocale = initialLocale;
 
   const element = document.createElement("div");
   element.className = "preview-controls";
@@ -113,6 +115,25 @@ export function previewControls({
     input.value = formatDatetimeLocalValue(initialDate);
   }
 
+  // DT3-A: live target-locale echo beneath the native datetime-local input.
+  const localeEcho = document.createElement("p");
+  localeEcho.className = "preview-locale-echo";
+  localeEcho.dataset["testid"] = "preview-locale-echo";
+  localeEcho.setAttribute("aria-live", "polite");
+
+  function updateLocaleEcho(): void {
+    const parsed = parseDatetimeLocalValue(input.value);
+    if (!parsed) {
+      localeEcho.textContent = "";
+      localeEcho.toggleAttribute("hidden", true);
+      return;
+    }
+    localeEcho.textContent = formatLocaleDateTime(parsed, currentTimeFormat, currentLocale, {
+      dateStyle: "full",
+    });
+    localeEcho.toggleAttribute("hidden", false);
+  }
+
   const actions = document.createElement("div");
   actions.className = "preview-controls-actions";
 
@@ -130,14 +151,21 @@ export function previewControls({
   exitButton.disabled = !active;
 
   actions.append(applyButton, exitButton);
-  element.append(label, input, actions);
+  element.append(label, input, localeEcho, actions);
+  updateLocaleEcho();
 
   const notifyInteract = (): void => {
     onInteract?.();
   };
 
-  input.addEventListener("input", notifyInteract);
-  input.addEventListener("change", notifyInteract);
+  input.addEventListener("input", () => {
+    updateLocaleEcho();
+    notifyInteract();
+  });
+  input.addEventListener("change", () => {
+    updateLocaleEcho();
+    notifyInteract();
+  });
   input.addEventListener("pointerdown", notifyInteract);
   input.addEventListener("keydown", (event) => {
     notifyInteract();
@@ -170,16 +198,30 @@ export function previewControls({
     if (date !== null) {
       input.value = formatDatetimeLocalValue(date);
     }
+    updateLocaleEcho();
   }
 
   function prefill(date: Date): void {
     input.value = formatDatetimeLocalValue(date);
+    updateLocaleEcho();
+  }
+
+  function setTimeFormat(timeFormat: TimeFormat): void {
+    currentTimeFormat = timeFormat;
+    updateLocaleEcho();
+  }
+
+  function setLocale(locale: DisplayLocale): void {
+    currentLocale = locale;
+    updateLocaleEcho();
   }
 
   return {
     element,
     setPreviewDate,
     prefill,
+    setTimeFormat,
+    setLocale,
     isActive: () => active,
     destroy(): void {
       element.remove();

@@ -82,7 +82,7 @@ describe("main.ts entry-point wiring", () => {
     expect(checkFn).toMatch(/callServerWithDeadline<string>\(\s*["']savePreferences["']/);
     expect(checkFn).toMatch(/callServerWithDeadline<string>\(\s*["']resetPreferences["']/);
     expect(checkFn).toMatch(
-      /addPreferenceWritesRow\(\s*list,\s*preferences,\s*timeFormat,\s*probeFailures\s*\)/
+      /addPreferenceWritesRow\(\s*list,\s*preferences,\s*timeFormat,\s*locale,\s*probeFailures\s*\)/
     );
 
     const [rowFn] = sourceSays(

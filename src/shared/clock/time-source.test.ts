@@ -201,7 +201,7 @@ describe("describeClockPin", () => {
     const label = describeClockPin({ origin, frozen: false, displaced: true }, REFERENCE);
 
     expect(label).toContain("pinned to");
-    expect(label).toContain(origin.toLocaleTimeString());
+    expect(label).toContain("4:15:00 AM");
     expect(label).toContain("not the real time");
   });
 
@@ -218,7 +218,36 @@ describe("describeClockPin", () => {
     const christmas = new Date(2026, 11, 25, 9, 5, 0);
     const label = describeClockPin({ origin: christmas, frozen: true, displaced: true }, REFERENCE);
 
-    expect(label).toContain(christmas.toLocaleString());
+    expect(label).toContain("12/25/2026 9:05:00 AM");
+  });
+
+  it("formats same-day and cross-day pins using target locale instead of OS locale (#283)", () => {
+    const christmas = new Date(2026, 11, 25, 9, 5, 0);
+    expect(
+      describeClockPin({ origin, frozen: true, displaced: true }, REFERENCE, "12h", "es")
+    ).toBe("Clock frozen at 4:15:00 a. m. — not the real time");
+    expect(
+      describeClockPin({ origin: christmas, frozen: true, displaced: true }, REFERENCE, "12h", "es")
+    ).toBe("Clock frozen at 25/12/2026 9:05:00 a. m. — not the real time");
+    expect(
+      describeClockPin({ origin, frozen: true, displaced: true }, REFERENCE, "12h", "zhHans")
+    ).toBe("Clock frozen at 上午4:15:00 — not the real time");
+    expect(
+      describeClockPin(
+        { origin: christmas, frozen: true, displaced: true },
+        REFERENCE,
+        "12h",
+        "zhHans"
+      )
+    ).toBe("Clock frozen at 2026/12/25 上午9:05:00 — not the real time");
+    expect(
+      describeClockPin(
+        { origin: christmas, frozen: true, displaced: true },
+        REFERENCE,
+        "24h",
+        "es"
+      )
+    ).toBe("Clock frozen at 25/12/2026 09:05:00 — not the real time");
   });
 
   // #241: the banner has to agree with the cards beside it, which a 24h board prints as HH:MM.
@@ -242,14 +271,14 @@ describe("describeClockPin", () => {
     const pin = { origin, frozen: true, displaced: true };
 
     expect(describeClockPin(pin, REFERENCE, "12h")).toBe(describeClockPin(pin, REFERENCE));
-    expect(describeClockPin(pin, REFERENCE, "12h")).toContain(origin.toLocaleTimeString());
+    expect(describeClockPin(pin, REFERENCE, "12h")).toContain("4:15:00 AM");
   });
 
   it("still names the date for another day in 24h, without a 12h time", () => {
     const christmas = new Date(2026, 11, 25, 21, 5, 0);
     const label = describeClockPin({ origin: christmas, frozen: true, displaced: true }, REFERENCE, "24h");
 
-    expect(label).toContain(christmas.toLocaleDateString());
+    expect(label).toContain("12/25/2026");
     expect(label).toContain("21:05:00");
     expect(label).not.toMatch(/[AP]M/i);
   });
@@ -257,8 +286,7 @@ describe("describeClockPin", () => {
   it("stays short when the pinned time is today", () => {
     const label = describeClockPin({ origin, frozen: true, displaced: true }, REFERENCE);
 
-    expect(label).toContain(origin.toLocaleTimeString());
-    expect(label).not.toContain(origin.toLocaleString());
+    expect(label).toBe("Clock frozen at 4:15:00 AM — not the real time");
   });
 });
 

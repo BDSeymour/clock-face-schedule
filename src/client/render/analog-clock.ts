@@ -21,6 +21,7 @@ import {
   calculateTrueArcAngles,
   combineTitleWithEmoji,
   computeArcTitleLayout,
+  defaultHeaderClearZone,
   dialOrigin,
   dialScale,
   dialWindow,
@@ -28,6 +29,7 @@ import {
   eventsToClockEvents,
   filterEventsForPeriod,
   formatEventDuration,
+  formatLocaleTime,
   hasEventInProgress,
   horizontalAllowance,
   labelVerticalBand,
@@ -257,6 +259,11 @@ export interface AnalogClockParams {
   timeFormat?: TimeFormat;
   /** Display locale for center period indicator and arc/label durations (#282). */
   locale?: DisplayLocale;
+  /**
+   * Whether the centered above-dial header slot is visible (#283, #298). When `true`, overflowing
+   * floating label cards near 12 o'clock keep clear of the upper `--label-frame` header zone.
+   */
+  hasHeader?: boolean;
 }
 
 /** #138's fork, as something a render can be asked for. */
@@ -321,6 +328,8 @@ export interface AnalogClockHandle {
   setTimeFormat(format: TimeFormat): void;
   /** Update center period indicator and arc/label durations for `locale` in place (#282). */
   setLocale(locale: DisplayLocale): void;
+  /** Update whether the centered above-dial header slot reserves 12:00 clearance (#283, #298). */
+  setHasHeader(hasHeader: boolean): void;
 }
 
 export function analogClock({
@@ -344,6 +353,7 @@ export function analogClock({
   onExitPreview,
   timeFormat = "12h",
   locale = "en",
+  hasHeader = false,
 }: AnalogClockParams): AnalogClockHandle {
   /**
    * Both re-bound by `setScale`, so the parameter is the dial's opening scale rather than its
@@ -491,6 +501,8 @@ export function analogClock({
   let currentOnExitPreview = onExitPreview;
   let currentTimeFormat: TimeFormat = timeFormat;
   let currentLocale: DisplayLocale = locale;
+  let currentHasHeader = hasHeader;
+  const headerClearZone = defaultHeaderClearZone(cx, 0);
   let face = clockFace({
     faceRadius,
     cx,
@@ -544,7 +556,7 @@ export function analogClock({
     const plural = renderedCount === 1 ? "event" : "events";
     element.setAttribute(
       "aria-label",
-      `Analog clock showing ${currentTime.toLocaleTimeString()} with ${renderedCount} ${plural}`
+      `Analog clock showing ${formatLocaleTime(currentTime, currentTimeFormat, currentLocale, { seconds: true })} with ${renderedCount} ${plural}`
     );
   }
 
@@ -712,6 +724,7 @@ export function analogClock({
               ? formatEventDuration(event.durationMinutes, currentLocale) || undefined
               : undefined,
             interactive,
+            headerClearZone: currentHasHeader ? headerClearZone : null,
           },
         });
       }
@@ -992,12 +1005,20 @@ export function analogClock({
       if (next === currentTimeFormat) return;
       currentTimeFormat = next;
       face.setTimeFormat(next);
+      describe();
     },
 
     setLocale(next: DisplayLocale): void {
       if (next === currentLocale) return;
       currentLocale = next;
       face.setLocale(next);
+      renderEvents();
+      describe();
+    },
+
+    setHasHeader(next: boolean): void {
+      if (next === currentHasHeader) return;
+      currentHasHeader = next;
       renderEvents();
       describe();
     },

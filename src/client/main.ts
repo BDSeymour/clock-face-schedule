@@ -7,10 +7,11 @@
  */
 import {
   type ClockEventInput,
+  type DisplayLocale,
   type TimeFormat,
   createTimeSource,
   describePinnedInstant,
-  formatClockTime,
+  formatLocaleTime,
   getPeriodBounds,
 } from "../shared/clock";
 import { PREFERENCES, decodePreferences, encodePreferences, resolveOverride } from "../shared/preferences";
@@ -133,14 +134,19 @@ function callServerWithDeadline<T>(
   });
 }
 
-function formatAbandonedTimestamp(at: Date, timeFormat: TimeFormat): string {
-  return timeFormat === "24h" ? formatClockTime(at, "24h") : at.toLocaleTimeString();
+function formatAbandonedTimestamp(
+  at: Date,
+  timeFormat: TimeFormat,
+  locale: DisplayLocale = "en"
+): string {
+  return formatLocaleTime(at, timeFormat, locale);
 }
 
 function addPreferenceWritesRow(
   list: Element,
   preferences: PreferenceStore | null,
   timeFormat: TimeFormat,
+  locale: DisplayLocale,
   probeFailures: readonly string[]
 ): void {
   const abandonedCount = preferences?.abandonedWriteCount() ?? 0;
@@ -159,7 +165,7 @@ function addPreferenceWritesRow(
   }
 
   const when = lastAbandonedAt
-    ? formatAbandonedTimestamp(lastAbandonedAt, timeFormat)
+    ? formatAbandonedTimestamp(lastAbandonedAt, timeFormat, locale)
     : "unknown time";
   const summary = `${abandonedCount} abandoned (last at ${when})`;
   addRow(list, "preference writes", probeNote ? `${summary}; ${probeNote}` : summary, "fail");
@@ -175,23 +181,25 @@ async function checkPreferences(
   if (wire === null) {
     // The attribute is emitted whatever the conditions are, so its absence means templating broke.
     addRow(list, "preferences", "no data-preferences on the mount", "fail");
-    addPreferenceWritesRow(list, preferences, chosenTimeFormat(dial, "12h"), []);
+    addPreferenceWritesRow(list, preferences, chosenTimeFormat(dial, "12h"), "en", []);
     return;
   }
-  const timeFormat = chosenTimeFormat(dial, decodePreferences(wire).timeFormat);
+  const decoded = decodePreferences(wire);
+  const timeFormat = chosenTimeFormat(dial, decoded.timeFormat);
+  const locale = resolveOverride(PREFERENCES.locale, pageOverrides.lang, decoded.locale);
   addRow(list, "preferences", wire === "" ? "none stored — using defaults" : wire, "ok");
   addRow(list, "time format", timeFormat, "ok");
-  addRow(list, "agenda side", chosenAgendaSide(dial, decodePreferences(wire).agendaSide), "ok");
+  addRow(list, "agenda side", chosenAgendaSide(dial, decoded.agendaSide), "ok");
   addRow(
     list,
     "agenda panel",
-    chosenShowAgendaPanel(dial, decodePreferences(wire).showAgendaPanel) ? "shown" : "hidden",
+    chosenShowAgendaPanel(dial, decoded.showAgendaPanel) ? "shown" : "hidden",
     "ok"
   );
   addRow(
     list,
     "digital times",
-    chosenDigitalTimes(dial, decodePreferences(wire).showDigitalTimes) ? "shown" : "hidden",
+    chosenDigitalTimes(dial, decoded.showDigitalTimes) ? "shown" : "hidden",
     "ok"
   );
 
@@ -250,7 +258,7 @@ async function checkPreferences(
     addRow(list, "preference reset", `unreachable — ${reason}`, "fail");
   }
 
-  addPreferenceWritesRow(list, preferences, timeFormat, probeFailures);
+  addPreferenceWritesRow(list, preferences, timeFormat, locale, probeFailures);
 }
 
 async function renderDiagnostics(
