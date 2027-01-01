@@ -8,13 +8,21 @@
  *
  * Pure HTML DOM builder (strictly `document.createElement` and `textContent`, zero `innerHTML`).
  */
-import { type AgendaSide, type TimeFormat, formatClockTime } from "../shared/clock";
+import {
+  type AgendaSide,
+  type DisplayLocale,
+  type TimeFormat,
+  DISPLAY_LOCALES,
+  DISPLAY_LOCALE_ENDONYMS,
+  formatClockTime,
+} from "../shared/clock";
 import { svg } from "./svg";
 
 export interface SideDrawerPreferences {
   showSeconds: boolean;
   showEventDurations: boolean;
   timeFormat: TimeFormat;
+  locale: DisplayLocale;
   showAgendaPanel: boolean;
   showDigitalTimes: boolean;
   agendaSide: AgendaSide;
@@ -46,6 +54,10 @@ const TIME_FORMAT_OPTIONS: readonly { id: TimeFormat; label: string }[] = [
   { id: "12h", label: "12h" },
   { id: "24h", label: "24h" },
 ];
+
+const LOCALE_OPTIONS: readonly { id: DisplayLocale; label: string }[] = DISPLAY_LOCALES.map(
+  (id) => ({ id, label: DISPLAY_LOCALE_ENDONYMS[id] })
+);
 
 const AGENDA_SIDE_OPTIONS: readonly { id: AgendaSide; label: string }[] = [
   { id: "auto", label: "Auto" },
@@ -507,6 +519,15 @@ export function sideDrawer({
     onSelect: (timeFormat) => applyPreferenceChange({ timeFormat }),
   });
 
+  const localeControl = buildSegmentedRow<DisplayLocale>({
+    label: "Language",
+    inputName: `${idPrefix}-locale`,
+    testId: "pref-locale",
+    options: LOCALE_OPTIONS,
+    initial: currentValues.locale,
+    onSelect: (locale) => applyPreferenceChange({ locale }),
+  });
+
   const agendaPanelControl = buildSwitchRow({
     id: `${idPrefix}-show-agenda-panel`,
     label: "Agenda panel",
@@ -541,6 +562,7 @@ export function sideDrawer({
 
   prefsSection.append(
     prefsHeading,
+    localeControl.row,
     secondsControl.row,
     durationsControl.row,
     timeFormatControl.row,
@@ -597,6 +619,7 @@ export function sideDrawer({
     secondsControl.setChecked(values.showSeconds);
     durationsControl.setChecked(values.showEventDurations);
     timeFormatControl.setValue(values.timeFormat);
+    localeControl.setValue(values.locale);
     agendaPanelControl.setChecked(values.showAgendaPanel);
     digitalTimesControl.setChecked(values.showDigitalTimes);
     agendaSideControl.setValue(values.agendaSide);

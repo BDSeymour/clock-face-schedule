@@ -25,6 +25,7 @@
 import type {
   AgendaSide,
   DialScaleId,
+  DisplayLocale,
   TimeFormat,
   TimerDirection,
   TimerStyle
@@ -108,6 +109,9 @@ const DIAL_SCALE_IDS: readonly DialScaleId[] = ["12h", "1h"];
 
 /** Restated locally rather than read from `TIME_FORMATS` for the same ADR 0003 bundle rule. */
 const TIME_FORMATS_LOCAL: readonly TimeFormat[] = ["12h", "24h"];
+
+/** Restated locally rather than read from `DISPLAY_LOCALES` for the same ADR 0003 bundle rule. */
+const DISPLAY_LOCALES_LOCAL: readonly DisplayLocale[] = ["en", "es", "zhHans"];
 
 /** Restated locally rather than read from `AGENDA_SIDES` for the same ADR 0003 bundle rule. */
 const AGENDA_SIDES_LOCAL: readonly AgendaSide[] = ["auto", "right", "left"];
@@ -230,7 +234,14 @@ export const PREFERENCES = {
    * Scaled-band timers and the final minute (`<= 60s`) auto-enable the readout via
    * `effectiveTimerShowDigital` regardless of this preference.
    */
-  timerShowDigital: flag(true)
+  timerShowDigital: flag(true),
+
+  /**
+   * Display locale for digital times, clock-face period indicator, and durations (#282).
+   * Strictly alphanumeric wire IDs (`en`, `es`, `zhHans`), orthogonal to `timeFormat`, and
+   * overridable via `?lang=`.
+   */
+  locale: oneOf<DisplayLocale>("en", DISPLAY_LOCALES_LOCAL)
 };
 
 /**

@@ -161,8 +161,16 @@ export {
   type DrawingBox
 } from './label-margin';
 export {
+  DISPLAY_LOCALES,
+  DISPLAY_LOCALE_ENDONYMS,
+  DISPLAY_LOCALE_TAGS,
+  localeToBcp47,
+  type DisplayLocale
+} from './locale';
+export {
   AGENDA_MODES,
   EVENT_GAP_CARD_ID,
+  MIN_TIME_LINE_SCALE,
   PANEL_BOTTOM_ALL_DAY_WIDTH_UNITS,
   PANEL_BOTTOM_DEFAULT_WIDTH_UNITS,
   PANEL_BOTTOM_HEIGHT_UNITS,
@@ -241,6 +249,7 @@ export {
 export { assignRings, type RingAssignment, type RingCandidate } from './ring-layout';
 export { describeTextArc } from './text-arc';
 export {
+  PERIOD_PREFIX_SCALE,
   SUPERSCRIPT_SCALE,
   TIME_FORMATS,
   formatClockTime,

@@ -50,4 +50,17 @@ describe('formatEventDuration', () => {
   ])('keeps %i minutes within %i visual units', (minutes, width) => {
     expect(visualWidth(formatEventDuration(minutes))).toBe(width);
   });
+
+  it.each([
+    [45, 'es', '45 min'],
+    [60, 'es', '1 h'],
+    [90, 'es', '1 h 30'],
+    [120, 'es', '2 h'],
+    [45, 'zhHans', '45分钟'],
+    [60, 'zhHans', '1小时'],
+    [90, 'zhHans', '1小时30分'],
+    [120, 'zhHans', '2小时']
+  ] as const)('formats %i minutes in %s as %s (#282 L5-A)', (minutes, locale, expected) => {
+    expect(formatEventDuration(minutes, locale)).toBe(expected);
+  });
 });

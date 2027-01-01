@@ -2339,4 +2339,83 @@ describe("bootDisplay coordinator (#156)", () => {
     expect(fixtures.dial.querySelector('[data-testid="event-arc-ev-updated"]')).not.toBeNull();
     expect(fixtures.dial.querySelector('[data-testid="event-arc-ev-initial"]')).toBeNull();
   });
+
+  it("applies ?lang= override, updates <html lang>, keeps timeFormat orthogonal, hides 24h center indicator, and resets cleanly (#282)", async () => {
+    const savedCalls: string[] = [];
+    const resetCalls: string[] = [];
+    const replacedUrls: string[] = [];
+    let currentSearch = "?demo=1&now=04:15&freeze=1&lang=zhHans";
+
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    const at = new Date(2026, 11, 28, 4, 15, 0, 0);
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      clockPin: { origin: at, frozen: true, displaced: true },
+      panelPermitted: true,
+      callServer: async <T>(name: string, ...args: unknown[]): Promise<T> => {
+        if (name === "savePreferences") savedCalls.push(String(args[0] ?? ""));
+        if (name === "resetPreferences") resetCalls.push(String(args[0] ?? ""));
+        return "" as unknown as T;
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: () => currentSearch,
+      replaceUrl: (next) => {
+        replacedUrls.push(next);
+        currentSearch = next;
+      },
+      reducedMotion: () => true,
+    });
+
+    // URL ?lang=zhHans sets <html lang="zh-Hans"> without writing PropertiesService.
+    expect(document.documentElement.lang).toBe("zh-Hans");
+    expect(savedCalls).toHaveLength(0);
+    expect(
+      fixtures.dial.querySelector('[data-testid="period-indicator"]')?.textContent
+    ).toBe("上午");
+
+    // Switching locale in drawer to es updates <html lang>, indicator, persists, clears ?lang=, and preserves timeFormat.
+    (fixtures.bar.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement).click();
+    const drawer = fixtures.display.querySelector('[data-testid="side-drawer-backdrop"]') as HTMLElement;
+    (drawer.querySelector('[data-testid="pref-locale-es"]') as HTMLInputElement).click();
+    expect(document.documentElement.lang).toBe("es-US");
+    expect(
+      fixtures.dial.querySelector('[data-testid="period-indicator"]')?.textContent
+    ).toBe("a. m.");
+    expect(savedCalls).toContain("locale=es");
+    expect(currentSearch).not.toContain("lang=");
+    expect(
+      (drawer.querySelector('[data-testid="pref-time-format-12h"]') as HTMLInputElement).checked
+    ).toBe(true);
+
+    // Switching timeFormat to 24h hides center indicator without mutating locale.
+    (drawer.querySelector('[data-testid="pref-time-format-24h"]') as HTMLInputElement).click();
+    expect(
+      fixtures.dial.querySelector('[data-testid="period-indicator"]')?.getAttribute("display")
+    ).toBe("none");
+    expect(document.documentElement.lang).toBe("es-US");
+
+    // Reset to defaults restores en-US and shows AM again.
+    (drawer.querySelector('[data-testid="pref-reset-button"]') as HTMLButtonElement).click();
+    (drawer.querySelector('[data-testid="pref-reset-confirm"]') as HTMLButtonElement).click();
+    // Flush single-flight preference queue so resetPreferences drains after the earlier save.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.documentElement.lang).toBe("en-US");
+    expect(
+      fixtures.dial.querySelector('[data-testid="period-indicator"]')?.getAttribute("display")
+    ).toBeNull();
+    expect(
+      fixtures.dial.querySelector('[data-testid="period-indicator"]')?.textContent
+    ).toBe("AM");
+    expect(resetCalls.length).toBeGreaterThan(0);
+    expect(resetCalls[0]).toContain("locale");
+    expect(replacedUrls.length).toBeGreaterThan(0);
+  });
 });

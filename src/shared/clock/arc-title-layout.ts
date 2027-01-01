@@ -12,6 +12,7 @@ import { formatEventDuration } from './duration';
 import { visualWidth } from './emoji';
 import { DURATION_FONT_RATIO } from './fit-label';
 import { arcCharBudget, type FitTitleResult, fitTitleToArc } from './fit-title';
+import type { DisplayLocale } from './locale';
 import { proportionalTextWidth } from './pack-lines';
 
 /** Arc span below which a title stays on one line. */
@@ -296,6 +297,8 @@ export function fitDurationLine(params: {
   bandThickness: number;
   /** Width of the widest stroke the caller draws on the ring's own outline. */
   edgeStrokeWidth: number;
+  /** Display locale for duration text formatting (#282). Defaults to `'en'`. */
+  locale?: DisplayLocale;
 }): string | undefined {
   const {
     durationMinutes,
@@ -306,10 +309,11 @@ export function fitDurationLine(params: {
     innerRadius,
     outerRadius,
     bandThickness,
-    edgeStrokeWidth
+    edgeStrokeWidth,
+    locale = 'en'
   } = params;
 
-  const text = formatEventDuration(durationMinutes);
+  const text = formatEventDuration(durationMinutes, locale);
   if (text.length === 0) return undefined;
 
   // Tolerance rather than equality: a ring is derived by dividing the band, so a lone arc's own
@@ -355,6 +359,8 @@ export function fitInlineDuration(params: {
   outerRadius: number;
   bandThickness: number;
   edgeStrokeWidth: number;
+  /** Display locale for duration text formatting (#282). Defaults to `'en'`. */
+  locale?: DisplayLocale;
 }): string | undefined {
   const {
     durationMinutes,
@@ -365,10 +371,11 @@ export function fitInlineDuration(params: {
     innerRadius,
     outerRadius,
     bandThickness,
-    edgeStrokeWidth
+    edgeStrokeWidth,
+    locale = 'en'
   } = params;
 
-  const text = formatEventDuration(durationMinutes);
+  const text = formatEventDuration(durationMinutes, locale);
   if (text.length === 0) return undefined;
   if (outerRadius - innerRadius < bandThickness - RING_EQUALITY_TOLERANCE) return undefined;
 

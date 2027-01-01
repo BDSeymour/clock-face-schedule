@@ -54,6 +54,20 @@ describe('formatRemainingDuration', () => {
     expect(formatRemainingDuration(80 * 60_000)).toBe('1h 20m left');
     expect(formatRemainingDuration(120 * 60_000)).toBe('2h left');
   });
+
+  it('formats localized Spanish and Mandarin remaining durations (#282 L5-A)', () => {
+    expect(formatRemainingDuration(10_000, 'es')).toBe('Queda <1 min');
+    expect(formatRemainingDuration(60_000, 'es')).toBe('Queda 1 min');
+    expect(formatRemainingDuration(14 * 60_000, 'es')).toBe('Quedan 14 min');
+    expect(formatRemainingDuration(60 * 60_000, 'es')).toBe('Queda 1 h');
+    expect(formatRemainingDuration(75 * 60_000, 'es')).toBe('Quedan 1 h 15');
+    expect(formatRemainingDuration(120 * 60_000, 'es')).toBe('Quedan 2 h');
+
+    expect(formatRemainingDuration(10_000, 'zhHans')).toBe('剩<1分');
+    expect(formatRemainingDuration(14 * 60_000, 'zhHans')).toBe('剩14分钟');
+    expect(formatRemainingDuration(60 * 60_000, 'zhHans')).toBe('剩1小时');
+    expect(formatRemainingDuration(75 * 60_000, 'zhHans')).toBe('剩1小时15分');
+  });
 });
 
 describe('eventProgress', () => {

@@ -6,6 +6,7 @@
  * strictly via `svg()` / `document.createElement` + `textContent` with kebab-case SVG attributes.
  */
 import {
+  type DisplayLocale,
   type TimerDirection,
   type TimerState,
   type TimerStyle,
@@ -93,6 +94,8 @@ export interface TimerFaceSnapshot {
   showDigital: boolean;
   /** Optional raw event color hex (#274); omitted for standalone timers (uses default sky blue). */
   accentColor?: string;
+  /** Display locale for the band-scale caption (#282). Defaults to `"en"`. */
+  locale?: DisplayLocale;
 }
 
 export interface TimerFaceParams extends TimerFaceSnapshot {
@@ -385,6 +388,7 @@ export function timerFace({
   direction,
   showDigital,
   accentColor,
+  locale = "en",
   onPause,
   onResume,
   onRestart,
@@ -605,7 +609,7 @@ export function timerFace({
 
     const caption =
       snapshot.style === "bands"
-        ? formatTimerBandScaleCaption(snapshot.state.durationSeconds)
+        ? formatTimerBandScaleCaption(snapshot.state.durationSeconds, snapshot.locale ?? "en")
         : "";
     bandScaleCaption.textContent = caption;
     bandScaleCaption.toggleAttribute("hidden", caption === "");
@@ -613,7 +617,7 @@ export function timerFace({
     renderControls(mode);
   }
 
-  update({ state, now, style, direction, showDigital, accentColor });
+  update({ state, now, style, direction, showDigital, accentColor, locale });
 
   return {
     element,

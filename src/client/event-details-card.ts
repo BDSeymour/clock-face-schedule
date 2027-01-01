@@ -10,6 +10,7 @@
  */
 import {
   type ClockEventInput,
+  type DisplayLocale,
   type TimeFormat,
   formatClockTimeRangeSegments,
   formatEventDuration,
@@ -24,6 +25,8 @@ export interface EventDetailsCardParams {
   event: ClockEventInput;
   now: Date;
   timeFormat: TimeFormat;
+  /** Display locale for digital time range and durations (#282). Defaults to `"en"`. */
+  locale?: DisplayLocale;
   /** Invoked synchronously inside the shortcut button's click handler (preserving Web Audio unlock). */
   onStartTimerUntilEnd(remainingSeconds: number): void;
   /** Invoked when the split dropdown toggle is pressed to configure timer options for this event. */
@@ -37,6 +40,8 @@ export interface EventDetailsCardHandle {
   element: HTMLElement;
   /** Refresh live active/ended status, remaining duration, and timer shortcut countdown on each tick. */
   update(at: Date): void;
+  /** Update time range and duration locale formatting live in place (#282). */
+  setFormat(timeFormat: TimeFormat, locale: DisplayLocale, at: Date): void;
   /** Sync `aria-expanded` on the split dropdown toggle when the options popover opens or closes. */
   setTimerOptionsExpanded(open: boolean): void;
   destroy(): void;
@@ -58,16 +63,26 @@ function appendTimeRange(
   container: HTMLElement,
   start: Date,
   end: Date,
-  timeFormat: TimeFormat
+  timeFormat: TimeFormat,
+  locale: DisplayLocale
 ): void {
   container.textContent = "";
-  const segments = formatClockTimeRangeSegments(start, end, timeFormat);
+  const segments = formatClockTimeRangeSegments(start, end, timeFormat, locale);
   for (const segment of segments) {
     if (segment.superscript) {
       const sup = document.createElement("sup");
       sup.className = "event-details-sup";
       sup.textContent = segment.text;
       container.append(sup);
+    } else if (segment.scale !== undefined) {
+      const prefix = document.createElement("span");
+      prefix.className = "event-details-period-prefix";
+      prefix.style.fontSize = `${segment.scale}em`;
+      if (segment.fontWeight !== undefined) {
+        prefix.style.fontWeight = String(segment.fontWeight);
+      }
+      prefix.textContent = segment.text;
+      container.append(prefix);
     } else {
       container.append(document.createTextNode(segment.text));
     }
@@ -81,6 +96,7 @@ export function eventDetailsCard({
   event,
   now,
   timeFormat,
+  locale = "en",
   onStartTimerUntilEnd,
   onOpenTimerOptions,
   onClose,
@@ -91,13 +107,16 @@ export function eventDetailsCard({
   const parsed = parseEventTitle(event.title, event.fallbackColor);
   const accentColor = arcOutlineColor(parsed.color);
 
+  let currentTimeFormat: TimeFormat = timeFormat;
+  let currentLocale: DisplayLocale = locale;
+
   const start = new Date(event.startDate);
   const end = new Date(event.endDate);
   const startMs = start.getTime();
   const endMs = end.getTime();
   const validRange = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs;
   const totalMinutes = validRange ? Math.round((endMs - startMs) / 60_000) : 0;
-  const totalDurationText = !event.isAllDay ? formatEventDuration(totalMinutes) : "";
+  let totalDurationText = !event.isAllDay ? formatEventDuration(totalMinutes, currentLocale) : "";
 
   const backdrop = document.createElement("div");
   backdrop.className = "event-details-backdrop";
@@ -165,7 +184,7 @@ export function eventDetailsCard({
   if (event.isAllDay) {
     timeEl.textContent = "All day";
   } else if (validRange) {
-    appendTimeRange(timeEl, start, end, timeFormat);
+    appendTimeRange(timeEl, start, end, currentTimeFormat, currentLocale);
   }
   meta.append(timeEl);
 
@@ -257,7 +276,7 @@ export function eventDetailsCard({
     if (active) {
       statusBadge.textContent = "In progress";
       statusBadge.dataset["state"] = "active";
-      const remainingText = formatRemainingDuration(endMs - atMs);
+      const remainingText = formatRemainingDuration(endMs - atMs, currentLocale);
       durationEl.textContent = totalDurationText
         ? `${remainingText} (${totalDurationText} total)`
         : remainingText;
@@ -289,6 +308,15 @@ export function eventDetailsCard({
   return {
     element: backdrop,
     update,
+    setFormat(nextFormat: TimeFormat, nextLocale: DisplayLocale, at: Date): void {
+      currentTimeFormat = nextFormat;
+      currentLocale = nextLocale;
+      totalDurationText = !event.isAllDay ? formatEventDuration(totalMinutes, currentLocale) : "";
+      if (!event.isAllDay && validRange) {
+        appendTimeRange(timeEl, start, end, currentTimeFormat, currentLocale);
+      }
+      update(at);
+    },
     setTimerOptionsExpanded(open: boolean): void {
       optionsButton.setAttribute("aria-expanded", String(open));
     },

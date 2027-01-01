@@ -1246,4 +1246,66 @@ describe("agendaPanel", () => {
       }
     });
   });
+
+  it("renders localized times (es superscript, zhHans 0.65x prefix) and durations via setLocale (#282)", () => {
+    const start = new Date(2026, 7, 22, 11, 30, 0);
+    const end = new Date(2026, 7, 22, 12, 15, 0);
+    const panel = agendaPanel({
+      events: [
+        {
+          id: "cross",
+          title: "Lunch",
+          startDate: start.toISOString(),
+          endDate: end.toISOString(),
+          isAllDay: false,
+          fallbackColor: "#2563eb",
+        },
+      ],
+      time: new Date(2026, 7, 22, 9, 0, 0),
+      mode: "narrow",
+      timeFormat: "12h",
+      locale: "zhHans",
+    });
+
+    const timeLine = () => panel.element.querySelector('[data-testid="agenda-card-text-cross-1"]');
+    const durLine = () => panel.element.querySelector('[data-testid="agenda-card-text-cross-2"]');
+    expect(timeLine()?.textContent).toBe("上午11:30–下午12:15");
+    expect(durLine()?.textContent).toBe("45分钟");
+
+    // Option E (#282): narrow zhHans cross-noon scales down cleanly while keeping 0.65x prefix ratio.
+    const renderedTimeFs = Number(timeLine()?.getAttribute("font-size"));
+    expect(renderedTimeFs).toBeLessThan(PANEL_CARD_FONT_SIZE);
+    expect(renderedTimeFs).toBeGreaterThanOrEqual(PANEL_CARD_FONT_SIZE * 0.85 - 1e-3);
+
+    const prefixSpans = Array.from(timeLine()?.querySelectorAll("tspan") ?? []).filter(
+      (t) => t.textContent === "上午" || t.textContent === "下午"
+    );
+    expect(prefixSpans).toHaveLength(2);
+    for (const span of prefixSpans) {
+      expect(Number(span.getAttribute("font-size"))).toBeCloseTo(renderedTimeFs * 0.65, 3);
+      expect(span.getAttribute("font-weight")).toBe("600");
+      expect(span.getAttribute("dy")).toBeNull();
+    }
+
+    panel.setLocale("es");
+    expect(Number(timeLine()?.getAttribute("font-size"))).toBe(PANEL_CARD_FONT_SIZE);
+    const esSpans = Array.from(timeLine()?.querySelectorAll("tspan") ?? []).filter(
+      (t) => t.textContent === "a" || t.textContent === "p"
+    );
+    expect(esSpans).toHaveLength(2);
+    for (const span of esSpans) {
+      expect(Number(span.getAttribute("font-size"))).toBeCloseTo(
+        PANEL_CARD_FONT_SIZE * SUPERSCRIPT_SCALE,
+        3
+      );
+      expect(span.getAttribute("font-weight")).toBe("600");
+    }
+    expect(durLine()?.textContent).toBe("45 min");
+
+    panel.setTimeFormat("24h");
+    expect(timeLine()?.textContent).toBe("11:30–12:15");
+    expect(Number(timeLine()?.getAttribute("font-size"))).toBe(PANEL_CARD_FONT_SIZE);
+
+    panel.destroy();
+  });
 });

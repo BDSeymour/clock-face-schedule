@@ -122,13 +122,13 @@ describe("reading", () => {
 describe("the wire form doGet templates", () => {
   it("is the encoded resolved set", () => {
     expect(preferencesWire(from(stores({ "pref.showSeconds": "0" })))).toBe(
-      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
+      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1;locale=en"
     );
   });
 
   it("is the encoded defaults when nothing is stored", () => {
     expect(preferencesWire(from(stores()))).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1;locale=en"
     );
   });
 });
@@ -141,13 +141,13 @@ describe("the wire form doGet templates", () => {
 describe("the deployment's own wire form", () => {
   it("is the encoded defaults when nothing is stored anywhere", () => {
     expect(deploymentPreferencesWire(from(stores()))).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1;locale=en"
     );
   });
 
   it("takes the deployment's value from the script store", () => {
     expect(deploymentPreferencesWire(from(stores({}, { "pref.showSeconds": "0" })))).toBe(
-      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
+      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1;locale=en"
     );
   });
 
@@ -287,7 +287,7 @@ describe("saving", () => {
     const batched = vi.spyOn(live.user, "setProperties");
 
     expect(savePreferences("", from(live))).toBe(
-      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
+      "showSeconds=0;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1;locale=en"
     );
     expect(batched).not.toHaveBeenCalled();
   });

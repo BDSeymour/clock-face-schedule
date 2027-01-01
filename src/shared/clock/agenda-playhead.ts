@@ -6,6 +6,7 @@
  */
 import { getDayStart } from './clock-utils';
 import { formatEventDuration } from './duration';
+import type { DisplayLocale } from './locale';
 import type { ClockEventInput } from './types';
 
 const MS_PER_MINUTE = 60_000;
@@ -46,14 +47,38 @@ function toMs(value: TimestampInput): number {
 }
 
 /**
- * Format positive remaining time compactly for active agenda cards:
+ * Format positive remaining time compactly for active agenda cards (#40, #282 L5-A):
  * - `<= 0` or non-finite -> `""`
- * - `(0, 60_000)` ms -> `"<1m left"` (never `"0m left"` while running)
- * - `< 60` min -> `"<M>m left"`
- * - `>= 60` min -> `"<H>h left"` or `"<H>h <M>m left"`
+ * - `en`: `"<1m left"`, `"10m left"`, `"1h left"`, `"1h 20m left"`
+ * - `es`: `"Queda <1 min"`, `"Queda 1 min"`, `"Quedan 14 min"`, `"Queda 1 h"`, `"Quedan 1 h 15"`
+ * - `zhHans`: `"剩<1分"`, `"剩14分钟"`, `"剩1小时"`, `"剩1小时15分"`
  */
-export function formatRemainingDuration(remainingMs: number): string {
+export function formatRemainingDuration(
+  remainingMs: number,
+  locale: DisplayLocale = 'en'
+): string {
   if (!Number.isFinite(remainingMs) || remainingMs <= 0) return '';
+
+  if (locale === 'zhHans') {
+    if (remainingMs < MS_PER_MINUTE) return '剩<1分';
+    const totalMinutes = Math.ceil(remainingMs / MS_PER_MINUTE);
+    if (totalMinutes < MINUTES_PER_HOUR) return `剩${totalMinutes}分钟`;
+    const hours = Math.floor(totalMinutes / MINUTES_PER_HOUR);
+    const minutes = totalMinutes % MINUTES_PER_HOUR;
+    return minutes === 0 ? `剩${hours}小时` : `剩${hours}小时${minutes}分`;
+  }
+
+  if (locale === 'es') {
+    if (remainingMs < MS_PER_MINUTE) return 'Queda <1 min';
+    const totalMinutes = Math.ceil(remainingMs / MS_PER_MINUTE);
+    if (totalMinutes === 1) return 'Queda 1 min';
+    if (totalMinutes < MINUTES_PER_HOUR) return `Quedan ${totalMinutes} min`;
+    const hours = Math.floor(totalMinutes / MINUTES_PER_HOUR);
+    const minutes = totalMinutes % MINUTES_PER_HOUR;
+    if (minutes === 0) return `${hours === 1 ? 'Queda' : 'Quedan'} ${hours} h`;
+    return `Quedan ${hours} h ${minutes}`;
+  }
+
   if (remainingMs < MS_PER_MINUTE) return '<1m left';
 
   const totalMinutes = Math.ceil(remainingMs / MS_PER_MINUTE);
@@ -105,9 +130,19 @@ export function eventProgress(
   };
 }
 
-function formatGapSubtitle(remainingMs: number): string {
+function formatGapSubtitle(remainingMs: number, locale: DisplayLocale = 'en'): string {
+  if (locale === 'zhHans') {
+    if (remainingMs < MS_PER_MINUTE) return '<1分钟后开始';
+    const duration = formatEventDuration(Math.ceil(remainingMs / MS_PER_MINUTE), locale);
+    return duration ? `${duration}后开始` : '<1分钟后开始';
+  }
+  if (locale === 'es') {
+    if (remainingMs < MS_PER_MINUTE) return '<1 min para el siguiente';
+    const duration = formatEventDuration(Math.ceil(remainingMs / MS_PER_MINUTE), locale);
+    return duration ? `${duration} para el siguiente` : '<1 min para el siguiente';
+  }
   if (remainingMs < MS_PER_MINUTE) return '<1 min until next';
-  const duration = formatEventDuration(Math.ceil(remainingMs / MS_PER_MINUTE));
+  const duration = formatEventDuration(Math.ceil(remainingMs / MS_PER_MINUTE), locale);
   return duration ? `${duration} until next` : '<1 min until next';
 }
 
@@ -121,7 +156,8 @@ function formatGapSubtitle(remainingMs: number): string {
  */
 export function findCurrentEventGap(
   events: readonly ClockEventInput[],
-  now: Date
+  now: Date,
+  locale: DisplayLocale = 'en'
 ): EventGap | null {
   const nowMs = now.getTime();
   if (!Number.isFinite(nowMs)) return null;
@@ -166,7 +202,7 @@ export function findCurrentEventGap(
     remainingMs,
     remainingFraction,
     title: 'Now \u00b7 Free',
-    subtitle: formatGapSubtitle(remainingMs)
+    subtitle: formatGapSubtitle(remainingMs, locale)
   };
 }
 

@@ -6,6 +6,8 @@
  * docs/brainstorms/2026-08-17-class-timer.md and issue #43.
  */
 
+import type { DisplayLocale } from './locale';
+
 export type TimerStatus = 'running' | 'paused' | 'finished';
 
 /**
@@ -292,8 +294,22 @@ export function timerBandCapacities(durationSeconds: number): number[] {
   return [...Array.from({ length: full }, () => step), remainder];
 }
 
-function formatBandCapacity(seconds: number): string {
+function formatBandCapacity(seconds: number, locale: DisplayLocale = 'en'): string {
   const rounded = Math.round(seconds);
+  if (locale === 'zhHans') {
+    if (rounded < MINUTE_SECONDS) return `${rounded}秒`;
+    if (rounded % MINUTE_SECONDS === 0) return `${rounded / MINUTE_SECONDS}分钟`;
+    const mins = Math.floor(rounded / MINUTE_SECONDS);
+    const secs = rounded % MINUTE_SECONDS;
+    return `${mins}分${secs}秒`;
+  }
+  if (locale === 'es') {
+    if (rounded < MINUTE_SECONDS) return `${rounded} s`;
+    if (rounded % MINUTE_SECONDS === 0) return `${rounded / MINUTE_SECONDS} min`;
+    const mins = Math.floor(rounded / MINUTE_SECONDS);
+    const secs = rounded % MINUTE_SECONDS;
+    return `${mins} min ${secs} s`;
+  }
   if (rounded < MINUTE_SECONDS) {
     return `${rounded} sec`;
   }
@@ -313,19 +329,30 @@ function isOneMinute(seconds: number): boolean {
  * Human-readable caption describing the band scale when non-default (anything other than uniform
  * `1 min / band`), or `""` when every band is an exact 60-second minute.
  */
-export function formatTimerBandScaleCaption(durationSeconds: number): string {
+export function formatTimerBandScaleCaption(
+  durationSeconds: number,
+  locale: DisplayLocale = 'en'
+): string {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return '';
   const capacities = timerBandCapacities(durationSeconds);
   const first = capacities[0]!;
   const last = capacities[capacities.length - 1]!;
 
   if (capacities.length === 1) {
-    return isOneMinute(first) ? '' : formatBandCapacity(first);
+    return isOneMinute(first) ? '' : formatBandCapacity(first, locale);
   }
   if (Math.abs(first - last) <= CAP_EPSILON) {
-    return isOneMinute(first) ? '' : `${formatBandCapacity(first)} / band`;
+    if (isOneMinute(first)) return '';
+    const cap = formatBandCapacity(first, locale);
+    if (locale === 'zhHans') return `${cap}/圈`;
+    if (locale === 'es') return `${cap} / banda`;
+    return `${cap} / band`;
   }
-  return `${formatBandCapacity(first)} inner bands · outer ${formatBandCapacity(last)}`;
+  const firstCap = formatBandCapacity(first, locale);
+  const lastCap = formatBandCapacity(last, locale);
+  if (locale === 'zhHans') return `内圈${firstCap} · 外圈${lastCap}`;
+  if (locale === 'es') return `Bandas int. ${firstCap} · ext. ${lastCap}`;
+  return `${firstCap} inner bands · outer ${lastCap}`;
 }
 
 /**

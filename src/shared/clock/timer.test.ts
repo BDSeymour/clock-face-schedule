@@ -316,6 +316,17 @@ describe('timerBandCapacities & formatTimerBandScaleCaption (Option C, #272)', (
     expect(timerBandCapacities(duration)).toEqual(expectedCaps);
     expect(formatTimerBandScaleCaption(duration)).toBe(expectedCaption);
   });
+
+  it('localizes band scale captions for es and zhHans (#282 L5-A)', () => {
+    expect(formatTimerBandScaleCaption(30, 'es')).toBe('30 s');
+    expect(formatTimerBandScaleCaption(900, 'es')).toBe('5 min / banda');
+    expect(formatTimerBandScaleCaption(150, 'es')).toBe('Bandas int. 1 min · ext. 30 s');
+
+    expect(formatTimerBandScaleCaption(30, 'zhHans')).toBe('30秒');
+    expect(formatTimerBandScaleCaption(900, 'zhHans')).toBe('5分钟/圈');
+    expect(formatTimerBandScaleCaption(150, 'zhHans')).toBe('内圈1分钟 · 外圈30秒');
+    expect(formatTimerBandScaleCaption(60, 'zhHans')).toBe('');
+  });
 });
 
 describe('planTimerBands', () => {

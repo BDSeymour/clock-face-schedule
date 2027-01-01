@@ -2908,4 +2908,36 @@ describe("analogClock showElapsedFloatingLabels (#295)", () => {
         clock.element.querySelector('[data-testid="agenda-leader-n"]')
     ).not.toBeNull();
   });
+
+  it("updates clock-face period indicator and arc/label durations live via setTimeFormat and setLocale (#282)", () => {
+    const clock = analogClock({
+      events: [input("solo", 5, 6.5, { title: "Music" })],
+      time: MORNING,
+      timeFormat: "12h",
+      locale: "en",
+    });
+
+    const indicator = () =>
+      clock.element.querySelector('[data-testid="period-indicator"]');
+    const arcGroup = () =>
+      clock.element.querySelector('[data-testid="event-arc-group-solo"]');
+
+    expect(indicator()?.textContent).toBe("AM");
+    expect(arcGroup()?.getAttribute("aria-label")).toContain("1 hr 30");
+
+    clock.setLocale("zhHans");
+    expect(indicator()?.textContent).toBe("上午");
+    expect(arcGroup()?.getAttribute("aria-label")).toContain("1小时30分");
+
+    clock.setTimeFormat("24h");
+    expect(indicator()?.getAttribute("display")).toBe("none");
+
+    clock.setLocale("es");
+    expect(indicator()?.getAttribute("display")).toBe("none");
+    expect(arcGroup()?.getAttribute("aria-label")).toContain("1 h 30");
+
+    clock.setTimeFormat("12h");
+    expect(indicator()?.getAttribute("display")).toBeNull();
+    expect(indicator()?.textContent).toBe("a. m.");
+  });
 });
