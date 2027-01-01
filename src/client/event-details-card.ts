@@ -77,6 +77,10 @@ function appendTimeRange(
     } else if (segment.scale !== undefined) {
       const prefix = document.createElement("span");
       prefix.className = "event-details-period-prefix";
+      prefix.style.fontSize = `${segment.scale}em`;
+      if (segment.fontWeight !== undefined) {
+        prefix.style.fontWeight = String(segment.fontWeight);
+      }
       prefix.textContent = segment.text;
       container.append(prefix);
     } else {

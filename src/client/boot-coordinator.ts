@@ -11,7 +11,6 @@ import {
   type ClockEventInput,
   type ClockPin,
   type DialScaleId,
-  type DisplayLocale,
   type PanelModeConfig,
   type ResolvedAgendaSide,
   type TimeFormat,
@@ -330,18 +329,6 @@ export function chosenTimeFormat(
   const query = new URLSearchParams(search).get("timeFormat");
 
   return resolveOverride(PREFERENCES.timeFormat, [templated, query], stored);
-}
-
-/** Resolves `locale` (#282) over `?lang=`, templated attribute ahead of query. */
-export function chosenLocale(
-  mount: Element | null,
-  stored: DisplayLocale,
-  search = window.location.search
-): DisplayLocale {
-  const templated = mount instanceof HTMLElement ? mount.dataset["lang"] : undefined;
-  const query = new URLSearchParams(search).get("lang");
-
-  return resolveOverride(PREFERENCES.locale, [templated, query], stored);
 }
 
 /**

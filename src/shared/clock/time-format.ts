@@ -7,6 +7,7 @@
  * (`上午`/`下午`) at `0.65×` with Semi-Bold 600 weight while keeping plain-text and width-budget
  * calculations in lockstep.
  */
+import { CJK_WIDTH_UNITS, isCjkOrFullwidth } from "./emoji";
 import type { DisplayLocale } from "./locale";
 
 export type TimeFormat = "12h" | "24h";
@@ -193,7 +194,8 @@ export function formatClockTimeRange(
 
 /**
  * Visual character width of formatted time segments, counting superscript segments at
- * `superscriptScale` (default `0.55×`) and scaled prefix segments at their own `scale`.
+ * `superscriptScale` (default `0.55×`), scaled prefix segments at their own `scale`, and
+ * fullwidth CJK characters at `CJK_WIDTH_UNITS` (`1 / 0.6`).
  */
 export function timeSegmentsVisualWidth(
   segments: readonly TimeSegment[],
@@ -209,7 +211,11 @@ export function timeSegmentsVisualWidth(
       : segment.scale !== undefined && Number.isFinite(segment.scale)
         ? Math.max(0, segment.scale)
         : 1;
-    width += segment.text.length * segScale;
+    let textUnits = 0;
+    for (const ch of segment.text) {
+      textUnits += isCjkOrFullwidth(ch) ? CJK_WIDTH_UNITS : 1;
+    }
+    width += textUnits * segScale;
   }
   return width;
 }

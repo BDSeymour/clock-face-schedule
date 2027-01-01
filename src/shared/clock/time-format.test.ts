@@ -233,4 +233,13 @@ describe("localized 12h formatting (#282 L3-A)", () => {
       "14:30–15:15"
     );
   });
+
+  it("counts fullwidth CJK prefix glyphs at CJK_WIDTH_UNITS × scale in timeSegmentsVisualWidth (#282)", () => {
+    const cjkUnit = 1 / 0.6;
+    const single = formatClockTimeSegments(localTime(9, 0), "12h", "zhHans");
+    expect(timeSegmentsVisualWidth(single)).toBeCloseTo(2 * cjkUnit * PERIOD_PREFIX_SCALE + 4, 6);
+
+    const cross = formatClockTimeRangeSegments(localTime(11, 30), localTime(12, 15), "12h", "zhHans");
+    expect(timeSegmentsVisualWidth(cross)).toBeCloseTo(4 * cjkUnit * PERIOD_PREFIX_SCALE + 11, 6);
+  });
 });

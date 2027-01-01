@@ -1,6 +1,6 @@
 # Display Locale Preference: Times, Period Indicator & Durations
 
-**Status:** in progress — tracked in #282
+**Status:** done — shipped in #302
 **Issue:** #282
 **Docs:** Owner Ruling Decision #8 (`docs/plans/artifacts/decision-8-locale-time-duration.html`)
 
