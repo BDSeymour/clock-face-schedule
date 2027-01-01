@@ -43,6 +43,9 @@ function installGlobals(options: {
     put: vi.fn((k: string, value: string, _ttl: number) => {
       store.set(k, value);
     }),
+    remove: vi.fn((k: string) => {
+      store.delete(k);
+    }),
   };
 
   const calendar = options.noCalendar
@@ -120,9 +123,18 @@ describe("getEvents cache behavior (#291)", () => {
     expect(calendar?.getEvents).toHaveBeenCalledTimes(1);
   });
 
-  it("skips cache write when payload exceeds CACHE_MAX_CHARS even during bypassCache", () => {
+  it("skips cache write and removes any stale entry when payload exceeds CACHE_MAX_CHARS during bypassCache", () => {
+    const staleEvent: ClockEventInput = {
+      id: "stale-1",
+      title: "Old Smaller Block",
+      startDate: "2027-01-01T09:00:00.000Z",
+      endDate: "2027-01-01T10:00:00.000Z",
+      isAllDay: false,
+      fallbackColor: "#0b8043",
+    };
     const hugeTitle = "x".repeat(101 * 1024);
-    const { start, end, cache, calendar } = installGlobals({
+    const { start, end, key, store, cache, calendar } = installGlobals({
+      cachedValue: JSON.stringify([staleEvent]),
       events: [
         makeFakeEvent(
           "huge-1",
@@ -137,6 +149,9 @@ describe("getEvents cache behavior (#291)", () => {
     expect(result).toHaveLength(1);
     expect(calendar?.getEvents).toHaveBeenCalledTimes(1);
     expect(cache.put).not.toHaveBeenCalled();
+    expect(cache.remove).toHaveBeenCalledTimes(1);
+    expect(cache.remove).toHaveBeenCalledWith(key);
+    expect(store.has(key)).toBe(false);
   });
 
   it("throws when no default calendar is available", () => {

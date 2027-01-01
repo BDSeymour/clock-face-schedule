@@ -1,6 +1,6 @@
 # Manual calendar sync button (#291)
 
-**Status:** in progress — tracked in #291
+**Status:** done — shipped in #301
 **Issue:** #291
 **Docs:** ADR 0002 (generated server footer), ADR 0003 (pure server/client split), ADR 0006 (cache TTL, poll interval, and last-good dial preservation), #275/#289 (`sideDrawer` and `liveSlot`), #277 (`previewControls` coexistence)
 

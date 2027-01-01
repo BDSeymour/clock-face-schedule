@@ -976,6 +976,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   let barHandle: TeacherBarHandle | null = null;
   let drawerHandle: SideDrawerHandle | null = null;
   let syncControlHandle: SyncCalendarControlHandle | null = null;
+  let manualSync: { generation: number; promise: Promise<void> } | null = null;
   let previewControlsHandle: PreviewControlsHandle | null = null;
   let lastSyncedAt: Date | null = null;
   let triggerManualSync = (): void => undefined;
@@ -2095,6 +2096,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     closePopover();
     closeEventDetails();
     closeClearConfirmDialog();
+    manualSync = null;
     if (syncControlHandle) {
       syncControlHandle.destroy();
       syncControlHandle = null;
@@ -2117,14 +2119,6 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
   }
 
   let status: ScheduleStatus = { kind: "loading" };
-  let manualRefreshInFlight: Promise<void> | null = null;
-  let activeManualGeneration: number | null = null;
-  let syncButtonBusy = false;
-
-  function setSyncUiState(state: "idle" | "syncing" | "error", at: Date | null = lastSyncedAt): void {
-    syncButtonBusy = state === "syncing";
-    syncControlHandle?.setState(state, { lastSyncedAt: at });
-  }
 
   function showStatus(): void {
     setStatusText(describeStatus(status, currentTimeFormat));
@@ -2163,20 +2157,19 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     const bypassCache = options.bypassCache === true;
     const supersede = options.supersede === true;
 
-    if (manualRefreshInFlight !== null && !supersede) {
-      return manualRefreshInFlight;
+    if (manualSync !== null && !supersede) {
+      return manualSync.promise;
     }
 
     const generation = ++fetchGeneration;
     if (bypassCache) {
-      activeManualGeneration = generation;
-      setSyncUiState("syncing");
-    } else if (supersede && activeManualGeneration !== null) {
-      activeManualGeneration = null;
-      manualRefreshInFlight = null;
+      syncControlHandle?.setState("syncing", { lastSyncedAt });
+    } else if (supersede && manualSync !== null) {
+      manualSync = null;
+      syncControlHandle?.setState("idle", { lastSyncedAt });
     }
 
-    const request = (async (): Promise<void> => {
+    const promise = (async (): Promise<void> => {
       try {
         const events = await fetchWindow(bypassCache);
         if (disposed || generation !== fetchGeneration) return;
@@ -2191,8 +2184,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         if (bypassCache) {
           resetPollInterval();
         }
-        if (activeManualGeneration === null || activeManualGeneration === generation) {
-          setSyncUiState("idle", lastSyncedAt);
+        if (manualSync === null || manualSync.generation === generation) {
+          syncControlHandle?.setState("idle", { lastSyncedAt });
         }
       } catch (error) {
         if (disposed || generation !== fetchGeneration) return;
@@ -2200,22 +2193,19 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         status = nextStatus(status, { ok: false, reason: (error as Error).message });
         showStatus();
         if (bypassCache) {
-          setSyncUiState("error");
-        } else if (syncButtonBusy && activeManualGeneration === null) {
-          setSyncUiState("idle");
+          syncControlHandle?.setState("error", { lastSyncedAt });
         }
       } finally {
-        if (activeManualGeneration === generation) {
-          activeManualGeneration = null;
-          manualRefreshInFlight = null;
+        if (manualSync?.generation === generation) {
+          manualSync = null;
         }
       }
     })();
 
     if (bypassCache) {
-      manualRefreshInFlight = request;
+      manualSync = { generation, promise };
     }
-    return request;
+    return promise;
   }
 
   triggerManualSync = () => {

@@ -68,6 +68,9 @@ export function getEvents(
   const payload = JSON.stringify(events);
   if (payload.length <= CACHE_MAX_CHARS) {
     cache.put(key, payload, CACHE_TTL_SECONDS);
+  } else if (bypassCache) {
+    // Evict any smaller stale entry so the next normal poll cannot revert to old events.
+    cache.remove(key);
   }
 
   return events;

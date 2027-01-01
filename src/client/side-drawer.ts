@@ -313,14 +313,18 @@ export function syncCalendarControl({
 
     labelEl.textContent = busy ? "Syncing…" : "Sync calendar";
 
+    let nextSubtitle: string;
     if (state === "error") {
-      subtitleEl.textContent = "Sync failed — tap to retry";
+      nextSubtitle = "Sync failed — tap to retry";
     } else if (lastSyncedAt !== null) {
-      subtitleEl.textContent = `Last synced ${formatSyncTime(lastSyncedAt, timeFormat)}`;
+      nextSubtitle = `Last synced ${formatSyncTime(lastSyncedAt, timeFormat)}`;
     } else if (busy) {
-      subtitleEl.textContent = "Fetching calendar…";
+      nextSubtitle = "Fetching calendar…";
     } else {
-      subtitleEl.textContent = "Fetch latest events";
+      nextSubtitle = "Fetch latest events";
+    }
+    if (subtitleEl.textContent !== nextSubtitle) {
+      subtitleEl.textContent = nextSubtitle;
     }
   }
 

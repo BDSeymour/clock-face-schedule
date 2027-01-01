@@ -2324,6 +2324,9 @@ describe("bootDisplay coordinator (#156)", () => {
       fixtures.display.querySelector('[data-testid="preview-apply-button"]') as HTMLButtonElement
     ).click();
     expect(calls).toHaveLength(6);
+    // Sync button unlocks immediately upon supersede, before the preview fetch settles.
+    expect(syncBtn.disabled).toBe(false);
+    expect(syncBtn.getAttribute("aria-busy")).toBe("false");
     calls[5].reject(new Error("preview failed"));
     await Promise.resolve();
     await Promise.resolve();
