@@ -92,7 +92,9 @@ import {
 import {
   type SideDrawerHandle,
   type SideDrawerPreferences,
+  type SyncCalendarControlHandle,
   sideDrawer,
+  syncCalendarControl,
 } from "./side-drawer";
 import { type TeacherBarHandle, type TeacherBarTimerView, teacherBar } from "./teacher-bar";
 import { getCompletionAudioContext, playCompletionCue } from "./timer-audio-cue";
@@ -973,7 +975,11 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
 
   let barHandle: TeacherBarHandle | null = null;
   let drawerHandle: SideDrawerHandle | null = null;
+  let syncControlHandle: SyncCalendarControlHandle | null = null;
+  let manualSync: { generation: number; promise: Promise<void> } | null = null;
   let previewControlsHandle: PreviewControlsHandle | null = null;
+  let lastSyncedAt: Date | null = null;
+  let triggerManualSync = (): void => undefined;
   let activeTimer: TimerState | null = null;
   let activeTimerSettings: ActiveTimerSettings = {
     style: preferences.get().timerStyle,
@@ -1808,6 +1814,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       if (previewDate !== null) {
         barHandle?.setPreviewLabel(formatPreviewPillLabel(previewDate, currentTimeFormat));
       }
+      syncControlHandle?.setTimeFormat(currentTimeFormat);
     }
 
     if (patch.showDigitalTimes !== undefined) {
@@ -1987,6 +1994,14 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         return trigger instanceof HTMLElement ? trigger : null;
       },
     });
+    if (!showingFixture) {
+      syncControlHandle = syncCalendarControl({
+        timeFormat: currentTimeFormat,
+        initialLastSyncedAt: lastSyncedAt,
+        onSync: () => triggerManualSync(),
+      });
+      drawerHandle.liveSlot.append(syncControlHandle.element);
+    }
     previewControlsHandle = previewControls({
       initialDate: previewDate,
       onApply: (nextDate) => enterPreviewMode(nextDate, { closeDrawer: true }),
@@ -1996,7 +2011,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       },
     });
     drawerHandle.liveSlot.append(previewControlsHandle.element);
-    drawerHandle.setHasLiveContent(true);
+    drawerHandle.setHasLiveContent();
     (displayRoot ?? document.body).append(drawerHandle.element);
 
     barHandle = teacherBar({
@@ -2081,6 +2096,11 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     closePopover();
     closeEventDetails();
     closeClearConfirmDialog();
+    manualSync = null;
+    if (syncControlHandle) {
+      syncControlHandle.destroy();
+      syncControlHandle = null;
+    }
     if (previewControlsHandle) {
       previewControlsHandle.destroy();
       previewControlsHandle = null;
@@ -2104,8 +2124,27 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     setStatusText(describeStatus(status, currentTimeFormat));
   }
 
-  function fetchWindow(): Promise<ClockEventInput[]> {
+  function resetPollInterval(): void {
+    if (pollIntervalId !== null) {
+      clearIntervalFn(pollIntervalId);
+      pollIntervalId = null;
+    }
+    if (!disposed) {
+      pollIntervalId = setIntervalFn(() => void refresh(), POLL_INTERVAL_MS);
+    }
+  }
+
+  function fetchWindow(bypassCache = false): Promise<ClockEventInput[]> {
     const { windowStart, windowEnd } = getFetchWindow(displayNow(), FETCH_MARGIN_HOURS);
+
+    if (bypassCache) {
+      return callServerFn<ClockEventInput[]>(
+        "getEvents",
+        windowStart.toISOString(),
+        windowEnd.toISOString(),
+        true
+      );
+    }
 
     return callServerFn<ClockEventInput[]>(
       "getEvents",
@@ -2114,31 +2153,71 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     );
   }
 
-  async function refresh(): Promise<void> {
-    const generation = ++fetchGeneration;
-    try {
-      const events = await fetchWindow();
-      if (disposed || generation !== fetchGeneration) return;
-      const displayAt = displayNow();
-      lastTickAt = displayAt;
-      lastAgendaMinute = Math.floor(displayAt.getTime() / 60_000);
-      status = nextStatus(status, { ok: true, at: realNow() });
-      showStatus();
-      applyEvents(events, displayAt);
-    } catch (error) {
-      if (disposed || generation !== fetchGeneration) return;
-      // Deliberately does not touch the dial: whatever it is showing stays up, marked old.
-      status = nextStatus(status, { ok: false, reason: (error as Error).message });
-      showStatus();
+  function refresh(options: { bypassCache?: boolean; supersede?: boolean } = {}): Promise<void> {
+    const bypassCache = options.bypassCache === true;
+    const supersede = options.supersede === true;
+
+    if (manualSync !== null && !supersede) {
+      return manualSync.promise;
     }
+
+    const generation = ++fetchGeneration;
+    if (bypassCache) {
+      syncControlHandle?.setState("syncing", { lastSyncedAt });
+    } else if (supersede && manualSync !== null) {
+      manualSync = null;
+      syncControlHandle?.setState("idle", { lastSyncedAt });
+    }
+
+    const promise = (async (): Promise<void> => {
+      try {
+        const events = await fetchWindow(bypassCache);
+        if (disposed || generation !== fetchGeneration) return;
+        const displayAt = displayNow();
+        const syncedAt = realNow();
+        lastTickAt = displayAt;
+        lastAgendaMinute = Math.floor(displayAt.getTime() / 60_000);
+        lastSyncedAt = syncedAt;
+        status = nextStatus(status, { ok: true, at: syncedAt });
+        showStatus();
+        applyEvents(events, displayAt);
+        if (bypassCache) {
+          resetPollInterval();
+        }
+        if (manualSync === null || manualSync.generation === generation) {
+          syncControlHandle?.setState("idle", { lastSyncedAt });
+        }
+      } catch (error) {
+        if (disposed || generation !== fetchGeneration) return;
+        // Deliberately does not touch the dial: whatever it is showing stays up, marked old.
+        status = nextStatus(status, { ok: false, reason: (error as Error).message });
+        showStatus();
+        if (bypassCache) {
+          syncControlHandle?.setState("error", { lastSyncedAt });
+        }
+      } finally {
+        if (manualSync?.generation === generation) {
+          manualSync = null;
+        }
+      }
+    })();
+
+    if (bypassCache) {
+      manualSync = { generation, promise };
+    }
+    return promise;
   }
 
+  triggerManualSync = () => {
+    void refresh({ bypassCache: true });
+  };
+
   triggerPreviewScheduleRefresh = () => {
-    void refresh();
+    void refresh({ supersede: true });
   };
 
   showStatus();
   void refresh();
-  pollIntervalId = setIntervalFn(() => void refresh(), POLL_INTERVAL_MS);
+  resetPollInterval();
   return { preferences, stop };
 }

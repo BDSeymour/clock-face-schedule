@@ -2141,4 +2141,202 @@ describe("bootDisplay coordinator (#156)", () => {
         dayFixtures.dial.querySelector('[data-testid="agenda-leader-n"]')
     ).not.toBeNull();
   });
+
+  it("omits the manual sync button in demo mode while keeping preview controls mounted (#291)", () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(2026, 11, 28, 9, 0, 0, 0),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>() => "" as unknown as T,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "?demo=1",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+    });
+
+    (fixtures.bar.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement).click();
+    expect(fixtures.display.querySelector('[data-testid="sync-calendar-button"]')).toBeNull();
+    expect(fixtures.display.querySelector('[data-testid="preview-controls"]')).not.toBeNull();
+    expect(
+      (
+        fixtures.display.querySelector('[data-testid="side-drawer-live-section"]') as HTMLElement
+      ).hasAttribute("hidden")
+    ).toBe(false);
+  });
+
+  it("handles manual sync bypassCache, deduplication, poll reset, active timer preservation, timeFormat updates, and error preservation (#291)", async () => {
+    const fixtures = createDomFixtures({ demo: false });
+    const timers = createManualTimers();
+    let currentTime = new Date(2026, 11, 28, 9, 0, 0, 0);
+    const fakeAudio = createFakeAudioContext();
+
+    const initialEvent: ClockEventInput = {
+      id: "ev-initial",
+      title: "Morning Block",
+      startDate: new Date(2026, 11, 28, 9, 0, 0, 0).toISOString(),
+      endDate: new Date(2026, 11, 28, 10, 0, 0, 0).toISOString(),
+      isAllDay: false,
+      fallbackColor: "#3b82f6",
+    };
+    const updatedEvent: ClockEventInput = {
+      id: "ev-updated",
+      title: "Updated Block",
+      startDate: new Date(2026, 11, 28, 9, 30, 0, 0).toISOString(),
+      endDate: new Date(2026, 11, 28, 10, 30, 0, 0).toISOString(),
+      isAllDay: false,
+      fallbackColor: "#22c55e",
+    };
+
+    const calls: {
+      args: unknown[];
+      resolve: (events: ClockEventInput[]) => void;
+      reject: (err: Error) => void;
+    }[] = [];
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentTime.getTime()),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: <T>(name: string, ...args: unknown[]): Promise<T> => {
+        if (name === "getEvents") {
+          return new Promise<ClockEventInput[]>((resolve, reject) => {
+            calls.push({ args, resolve, reject });
+          }) as Promise<T>;
+        }
+        return Promise.resolve("" as unknown as T);
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: "",
+      replaceUrl: () => undefined,
+      reducedMotion: () => true,
+      getAudioContext: () => fakeAudio.context,
+    });
+
+    // Initial load omits 3rd arg (2 args).
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toHaveLength(2);
+    calls[0].resolve([initialEvent]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-ev-initial"]')).not.toBeNull();
+
+    // Start an active class timer so we can confirm manual sync leaves it undisturbed.
+    (fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement).click();
+    (fixtures.display.querySelector('[data-testid="timer-popover-start"]') as HTMLButtonElement).click();
+    const timerBtn = fixtures.bar.querySelector('[data-testid="timer-bar-button"]') as HTMLButtonElement;
+    expect(timerBtn.dataset["timerState"]).toBe("running");
+
+    // Open drawer: sync button is mounted ABOVE preview controls and shows initial 12h sync time.
+    const menuBtn = fixtures.bar.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement;
+    menuBtn.click();
+    const liveSlot = fixtures.display.querySelector('[data-testid="side-drawer-live-slot"]') as HTMLElement;
+    expect(liveSlot.firstElementChild?.getAttribute("data-testid")).toBe("sync-calendar-control");
+    const syncBtn = fixtures.display.querySelector('[data-testid="sync-calendar-button"]') as HTMLButtonElement;
+    const syncSubtitle = fixtures.display.querySelector('[data-testid="sync-calendar-subtitle"]') as HTMLElement;
+    expect(syncSubtitle.textContent).toBe("Last synced 9:00 AM");
+
+    // Record active poll interval before manual sync.
+    const pollBefore = timers.intervals.find((i) => !i.cleared && i.ms === POLL_INTERVAL_MS);
+    expect(pollBefore).toBeDefined();
+
+    // Trigger manual sync at 09:04 -> passes `true` as 3rd arg, disables button, keeps drawer open.
+    currentTime = new Date(2026, 11, 28, 9, 4, 0, 0);
+    syncBtn.click();
+    expect(calls).toHaveLength(2);
+    expect(calls[1].args).toHaveLength(3);
+    expect(calls[1].args[2]).toBe(true);
+    expect(syncBtn.disabled).toBe(true);
+    expect(syncBtn.getAttribute("aria-busy")).toBe("true");
+    expect(
+      (fixtures.display.querySelector('[data-testid="side-drawer-backdrop"]') as HTMLElement).hasAttribute(
+        "hidden"
+      )
+    ).toBe(false);
+
+    // Concurrent click and scheduled poll while manual sync is in flight do NOT stack calls.
+    syncBtn.click();
+    timers.fireInterval(POLL_INTERVAL_MS);
+    expect(calls).toHaveLength(2);
+
+    // Complete manual sync -> updates dial/agenda, resets 5-min poll interval, updates subtitle,
+    // keeps timer running and drawer open.
+    calls[1].resolve([updatedEvent]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-ev-updated"]')).not.toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-ev-initial"]')).toBeNull();
+    expect(syncBtn.disabled).toBe(false);
+    expect(syncBtn.getAttribute("aria-busy")).toBe("false");
+    expect(syncSubtitle.textContent).toBe("Last synced 9:04 AM");
+    expect(pollBefore?.cleared).toBe(true);
+    expect(timers.intervals.filter((i) => !i.cleared && i.ms === POLL_INTERVAL_MS)).toHaveLength(1);
+    expect(timerBtn.dataset["timerState"]).toBe("running");
+
+    // Switching timeFormat updates the subtitle immediately.
+    (fixtures.display.querySelector('[data-testid="pref-time-format-24h"]') as HTMLInputElement).click();
+    expect(syncSubtitle.textContent).toBe("Last synced 09:04");
+
+    // Failed manual sync preserves last-good dial and surfaces retryable error state.
+    currentTime = new Date(2026, 11, 28, 9, 6, 0, 0);
+    syncBtn.click();
+    expect(calls).toHaveLength(3);
+    expect(calls[2].args[2]).toBe(true);
+    calls[2].reject(new Error("network down"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-ev-updated"]')).not.toBeNull();
+    expect(syncBtn.disabled).toBe(false);
+    expect(syncBtn.dataset["syncState"]).toBe("error");
+    expect(syncSubtitle.textContent).toBe("Sync failed — tap to retry");
+    expect(fixtures.status.textContent).toBe("Schedule last updated 09:04");
+
+    // A failing background poll does NOT wipe out the manual sync error state.
+    timers.fireInterval(POLL_INTERVAL_MS);
+    expect(calls).toHaveLength(4);
+    expect(calls[3].args).toHaveLength(2);
+    calls[3].reject(new Error("still offline"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(syncBtn.dataset["syncState"]).toBe("error");
+    expect(syncSubtitle.textContent).toBe("Sync failed — tap to retry");
+
+    // Preview change superseding an in-flight manual sync leaves the sync button unlocked.
+    syncBtn.click();
+    expect(calls).toHaveLength(5);
+    expect(syncBtn.disabled).toBe(true);
+    const previewInput = fixtures.display.querySelector(
+      '[data-testid="preview-datetime-input"]'
+    ) as HTMLInputElement;
+    previewInput.value = "2026-12-28T09:35";
+    (
+      fixtures.display.querySelector('[data-testid="preview-apply-button"]') as HTMLButtonElement
+    ).click();
+    expect(calls).toHaveLength(6);
+    // Sync button unlocks immediately upon supersede, before the preview fetch settles.
+    expect(syncBtn.disabled).toBe(false);
+    expect(syncBtn.getAttribute("aria-busy")).toBe("false");
+    calls[5].reject(new Error("preview failed"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(syncBtn.disabled).toBe(false);
+    expect(syncBtn.getAttribute("aria-busy")).toBe("false");
+    // Late superseded manual sync settles without altering state.
+    calls[4].resolve([initialEvent]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-ev-updated"]')).not.toBeNull();
+    expect(fixtures.dial.querySelector('[data-testid="event-arc-ev-initial"]')).toBeNull();
+  });
 });
