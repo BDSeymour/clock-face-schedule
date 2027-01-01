@@ -39,15 +39,21 @@ function fieldsOf(event: GoogleAppsScript.Calendar.CalendarEvent): CalendarEvent
  * period (ADR 0005); deriving it server-side would use the script's timezone instead of the
  * display's, and the two disagreeing is a silent failure that looks like missing events.
  */
-export function getEvents(timeMinIso: string, timeMaxIso: string): ClockEventInput[] {
+export function getEvents(
+  timeMinIso: string,
+  timeMaxIso: string,
+  bypassCache = false
+): ClockEventInput[] {
   // Per-user because the script executes as the visitor. Were that ever changed to execute as
   // the deployer, this would become one shared cache — but every visitor would then be reading
   // the deployer's single calendar anyway, so it still could not cross-contaminate.
   const cache = CacheService.getUserCache();
   const key = `events:${timeMinIso}:${timeMaxIso}`;
 
-  const cached = cache.get(key);
-  if (cached) return JSON.parse(cached) as ClockEventInput[];
+  if (!bypassCache) {
+    const cached = cache.get(key);
+    if (cached) return JSON.parse(cached) as ClockEventInput[];
+  }
 
   const calendar = CalendarApp.getDefaultCalendar();
   if (!calendar) {

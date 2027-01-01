@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type SideDrawerPreferences, sideDrawer } from "./side-drawer";
+import { type SideDrawerPreferences, sideDrawer, syncCalendarControl } from "./side-drawer";
 
 const DEFAULTS: SideDrawerPreferences = {
   showSeconds: true,
@@ -333,6 +333,126 @@ describe("sideDrawer (#275)", () => {
     ).toBe(true);
     expect(onChange).not.toHaveBeenCalled();
 
+    drawer.destroy();
+  });
+});
+
+describe("syncCalendarControl (#291)", () => {
+  beforeEach(() => {
+    document.body.textContent = "";
+  });
+
+  it("renders kebab-case SVG icon, transitions idle -> syncing -> idle/error, and respects timeFormat", () => {
+    const onSync = vi.fn();
+    const control = syncCalendarControl({
+      timeFormat: "12h",
+      initialLastSyncedAt: null,
+      onSync,
+    });
+    document.body.append(control.element);
+
+    const button = control.button;
+    const label = control.element.querySelector('[data-testid="sync-calendar-label"]') as HTMLElement;
+    const subtitle = control.element.querySelector(
+      '[data-testid="sync-calendar-subtitle"]'
+    ) as HTMLElement;
+    const iconSvg = control.element.querySelector("svg") as SVGSVGElement;
+
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-busy")).toBe("false");
+    expect(button.dataset["syncState"]).toBe("idle");
+    expect(label.textContent).toBe("Sync calendar");
+    expect(subtitle.textContent).toBe("Fetch latest events");
+    expect(subtitle.getAttribute("aria-live")).toBe("polite");
+
+    // Kebab-case SVG attributes (no JSX camelCase).
+    expect(iconSvg.getAttribute("stroke")).toBe("currentColor");
+    expect(iconSvg.getAttribute("stroke-width")).toBe("2.25");
+    expect(iconSvg.getAttribute("stroke-linecap")).toBe("round");
+    expect(iconSvg.getAttribute("stroke-linejoin")).toBe("round");
+    expect(iconSvg.getAttribute("strokeWidth")).toBeNull();
+    expect(iconSvg.getAttribute("strokeLinecap")).toBeNull();
+    expect(iconSvg.getAttribute("strokeLinejoin")).toBeNull();
+
+    // Clicking idle button fires onSync.
+    button.click();
+    expect(onSync).toHaveBeenCalledTimes(1);
+
+    // Syncing state disables button and sets aria-busy="true".
+    const firstSync = new Date(2027, 0, 1, 9, 5, 0, 0);
+    control.setState("syncing", { lastSyncedAt: firstSync });
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.dataset["syncState"]).toBe("syncing");
+    expect(label.textContent).toBe("Syncing…");
+    expect(subtitle.textContent).toBe("Last synced 9:05 AM");
+
+    // Disabled button ignores clicks.
+    button.click();
+    expect(onSync).toHaveBeenCalledTimes(1);
+
+    // Switching timeFormat updates subtitle in place.
+    control.setTimeFormat("24h");
+    expect(subtitle.textContent).toBe("Last synced 09:05");
+
+    // Completion returns to idle with updated timestamp.
+    const secondSync = new Date(2027, 0, 1, 14, 7, 0, 0);
+    control.setState("idle", { lastSyncedAt: secondSync });
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-busy")).toBe("false");
+    expect(button.dataset["syncState"]).toBe("idle");
+    expect(label.textContent).toBe("Sync calendar");
+    expect(subtitle.textContent).toBe("Last synced 14:07");
+
+    control.setTimeFormat("12h");
+    expect(subtitle.textContent).toBe("Last synced 2:07 PM");
+
+    // Error state keeps button enabled and shows retry subtitle.
+    control.setState("error");
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-busy")).toBe("false");
+    expect(button.dataset["syncState"]).toBe("error");
+    expect(label.textContent).toBe("Sync calendar");
+    expect(subtitle.textContent).toBe("Sync failed — tap to retry");
+
+    // Retry click works.
+    button.click();
+    expect(onSync).toHaveBeenCalledTimes(2);
+
+    control.destroy();
+    expect(control.element.isConnected).toBe(false);
+  });
+
+  it("shows Live interaction and keeps the drawer open when mounted in liveSlot", () => {
+    const { drawer } = setup();
+    const onSync = vi.fn();
+    const control = syncCalendarControl({ timeFormat: "12h", onSync });
+
+    drawer.liveSlot.append(control.element);
+    drawer.setHasLiveContent();
+    drawer.open();
+
+    const liveSection = drawer.element.querySelector(
+      '[data-testid="side-drawer-live-section"]'
+    ) as HTMLElement;
+    expect(liveSection.hasAttribute("hidden")).toBe(false);
+
+    control.button.focus();
+    expect(document.activeElement).toBe(control.button);
+    control.button.click();
+    expect(onSync).toHaveBeenCalledTimes(1);
+    expect(drawer.isOpen()).toBe(true);
+
+    // Tabbing from close button reaches sync button inside liveSlot.
+    const closeBtn = drawer.element.querySelector(
+      '[data-testid="side-drawer-close"]'
+    ) as HTMLButtonElement;
+    closeBtn.focus();
+    const shiftTab = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true });
+    document.dispatchEvent(shiftTab);
+    expect(document.activeElement).not.toBe(closeBtn);
+
+    control.destroy();
     drawer.destroy();
   });
 });

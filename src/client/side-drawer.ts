@@ -8,7 +8,7 @@
  *
  * Pure HTML DOM builder (strictly `document.createElement` and `textContent`, zero `innerHTML`).
  */
-import type { AgendaSide, TimeFormat } from "../shared/clock";
+import { type AgendaSide, type TimeFormat, formatClockTime } from "../shared/clock";
 import { svg } from "./svg";
 
 export interface SideDrawerPreferences {
@@ -208,6 +208,148 @@ function buildSegmentedRow<T extends string>(params: {
       for (const input of inputs) {
         input.disabled = disabled;
       }
+    },
+  };
+}
+
+export type SyncCalendarState = "idle" | "syncing" | "error";
+
+export interface SyncCalendarControlParams {
+  timeFormat: TimeFormat;
+  initialLastSyncedAt?: Date | null;
+  onSync(): void;
+}
+
+export interface SyncCalendarControlHandle {
+  element: HTMLElement;
+  button: HTMLButtonElement;
+  setState(state: SyncCalendarState, options?: { lastSyncedAt?: Date | null }): void;
+  setTimeFormat(timeFormat: TimeFormat): void;
+  destroy(): void;
+}
+
+function formatSyncTime(date: Date, timeFormat: TimeFormat): string {
+  if (timeFormat === "24h") return formatClockTime(date, "24h");
+  const hours = date.getHours();
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  const period = hours < 12 ? "AM" : "PM";
+  return `${hour12}:${minutes} ${period}`;
+}
+
+/**
+ * Manual calendar sync action mounted in `sideDrawer.liveSlot` (#291).
+ *
+ * Kept out of demo/preview mode by the caller (`boot-coordinator.ts`) because `?demo=1` has no
+ * live Google Calendar backend. Pure DOM with kebab-case SVG attributes via `svg()`.
+ */
+export function syncCalendarControl({
+  timeFormat: initialTimeFormat,
+  initialLastSyncedAt = null,
+  onSync,
+}: SyncCalendarControlParams): SyncCalendarControlHandle {
+  let state: SyncCalendarState = "idle";
+  let timeFormat: TimeFormat = initialTimeFormat;
+  let lastSyncedAt: Date | null =
+    initialLastSyncedAt !== null ? new Date(initialLastSyncedAt.getTime()) : null;
+
+  const element = document.createElement("div");
+  element.className = "sync-calendar";
+  element.dataset["testid"] = "sync-calendar-control";
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "sync-calendar-button";
+  button.dataset["testid"] = "sync-calendar-button";
+
+  const iconWrap = document.createElement("span");
+  iconWrap.className = "sync-calendar-icon-wrap";
+  iconWrap.setAttribute("aria-hidden", "true");
+  iconWrap.append(
+    svg(
+      "svg",
+      {
+        class: "sync-calendar-icon",
+        width: 20,
+        height: 20,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": 2.25,
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": "true",
+      },
+      [
+        svg("path", { d: "M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }),
+        svg("path", { d: "M3 3v5h5" }),
+        svg("path", { d: "M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" }),
+        svg("path", { d: "M16 16h5v5" }),
+      ]
+    )
+  );
+
+  const textWrap = document.createElement("span");
+  textWrap.className = "sync-calendar-text";
+
+  const labelEl = document.createElement("span");
+  labelEl.className = "sync-calendar-label";
+  labelEl.dataset["testid"] = "sync-calendar-label";
+
+  const subtitleEl = document.createElement("span");
+  subtitleEl.className = "sync-calendar-subtitle";
+  subtitleEl.dataset["testid"] = "sync-calendar-subtitle";
+  subtitleEl.setAttribute("aria-live", "polite");
+
+  textWrap.append(labelEl, subtitleEl);
+  button.append(iconWrap, textWrap);
+  element.append(button);
+
+  function render(): void {
+    const busy = state === "syncing";
+    button.disabled = busy;
+    button.setAttribute("aria-busy", String(busy));
+    button.dataset["syncState"] = state;
+
+    labelEl.textContent = busy ? "Syncing…" : "Sync calendar";
+
+    if (state === "error") {
+      subtitleEl.textContent = "Sync failed — tap to retry";
+    } else if (lastSyncedAt !== null) {
+      subtitleEl.textContent = `Last synced ${formatSyncTime(lastSyncedAt, timeFormat)}`;
+    } else if (busy) {
+      subtitleEl.textContent = "Fetching calendar…";
+    } else {
+      subtitleEl.textContent = "Fetch latest events";
+    }
+  }
+
+  button.addEventListener("click", () => {
+    if (button.disabled) return;
+    onSync();
+  });
+
+  render();
+
+  return {
+    element,
+    button,
+    setState(nextState: SyncCalendarState, options?: { lastSyncedAt?: Date | null }): void {
+      state = nextState;
+      if (options && "lastSyncedAt" in options) {
+        lastSyncedAt =
+          options.lastSyncedAt !== null && options.lastSyncedAt !== undefined
+            ? new Date(options.lastSyncedAt.getTime())
+            : null;
+      }
+      render();
+    },
+    setTimeFormat(nextFormat: TimeFormat): void {
+      timeFormat = nextFormat;
+      render();
+    },
+    destroy(): void {
+      element.remove();
     },
   };
 }
