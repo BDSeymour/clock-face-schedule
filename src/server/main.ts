@@ -71,6 +71,7 @@ export function doGet(event?: GoogleAppsScript.Events.DoGet): GoogleAppsScript.H
   template["timesParam"] = event?.parameter?.["times"] ?? "";
   template["timeFormatParam"] = event?.parameter?.["timeFormat"] ?? "";
   template["langParam"] = event?.parameter?.["lang"] ?? "";
+  template["showDateParam"] = event?.parameter?.["showDate"] ?? "";
   template["agendaSideParam"] = event?.parameter?.["agendaSide"] ?? "";
   template["agendaModeParam"] = event?.parameter?.["agendaMode"] ?? "";
   template["panelParam"] = event?.parameter?.["panel"] ?? "";

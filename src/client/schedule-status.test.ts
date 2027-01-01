@@ -68,7 +68,7 @@ describe("describeStatus", () => {
   it("states when stale data was last good, not merely that it is stale", () => {
     // "Stale" alone gives a viewer no way to judge whether to trust what they see.
     expect(describeStatus({ kind: "stale", since: FIRST })).toBe(
-      `Schedule last updated ${FIRST.toLocaleTimeString()}`
+      "Schedule last updated 9:00 AM"
     );
   });
 
@@ -85,7 +85,10 @@ describe("describeStatus", () => {
     const status: ScheduleStatus = { kind: "stale", since: FIRST };
 
     expect(describeStatus(status, "12h")).toBe(describeStatus(status));
-    expect(describeStatus(status, "12h")).toBe(`Schedule last updated ${FIRST.toLocaleTimeString()}`);
+    expect(describeStatus(status, "12h")).toBe("Schedule last updated 9:00 AM");
+    expect(describeStatus(status, "12h", "es")).toBe("Schedule last updated 9:00 a. m.");
+    expect(describeStatus(status, "12h", "zhHans")).toBe("Schedule last updated 上午9:00");
+    expect(describeStatus(status, "24h", "zhHans")).toBe("Schedule last updated 09:00");
   });
 
   it("leaves the time-free states identical in either format", () => {

@@ -14,8 +14,11 @@ import {
   type TimeFormat,
   formatClockTimeRangeSegments,
   formatEventDuration,
+  formatFullDate,
+  formatHeaderDate,
   formatRemainingDuration,
   formatTimerReadout,
+  isSameCalendarDay,
   parseEventTitle,
 } from "../shared/clock";
 import { arcOutlineColor } from "./render/event-arc";
@@ -24,6 +27,12 @@ import { TIMER_MAX_DURATION_SECONDS } from "./timer-popover";
 export interface EventDetailsCardParams {
   event: ClockEventInput;
   now: Date;
+  /**
+   * Real-world calendar day used to decide when to show a localized date line (#283). When viewing
+   * a non-today event or any Preview date whose calendar day differs from `today`, the localized
+   * date appears above the time range. Defaults to `now` when omitted.
+   */
+  today?: Date;
   timeFormat: TimeFormat;
   /** Display locale for digital time range and durations (#282). Defaults to `"en"`. */
   locale?: DisplayLocale;
@@ -95,6 +104,7 @@ function appendTimeRange(
 export function eventDetailsCard({
   event,
   now,
+  today = now,
   timeFormat,
   locale = "en",
   onStartTimerUntilEnd,
@@ -177,6 +187,26 @@ export function eventDetailsCard({
 
   const meta = document.createElement("div");
   meta.className = "event-details-meta";
+
+  const dateEl = document.createElement("p");
+  dateEl.className = "event-details-date";
+  dateEl.dataset["testid"] = "event-details-date";
+  const showEventDate =
+    Number.isFinite(startMs) && !isSameCalendarDay(start, today);
+  function renderEventDate(): void {
+    if (!showEventDate) {
+      dateEl.textContent = "";
+      dateEl.toggleAttribute("hidden", true);
+      return;
+    }
+    dateEl.textContent =
+      start.getFullYear() !== today.getFullYear()
+        ? formatFullDate(start, currentLocale)
+        : formatHeaderDate(start, currentLocale);
+    dateEl.toggleAttribute("hidden", false);
+  }
+  renderEventDate();
+  meta.append(dateEl);
 
   const timeEl = document.createElement("p");
   timeEl.className = "event-details-time";
@@ -312,6 +342,7 @@ export function eventDetailsCard({
       currentTimeFormat = nextFormat;
       currentLocale = nextLocale;
       totalDurationText = !event.isAllDay ? formatEventDuration(totalMinutes, currentLocale) : "";
+      renderEventDate();
       if (!event.isAllDay && validRange) {
         appendTimeRange(timeEl, start, end, currentTimeFormat, currentLocale);
       }

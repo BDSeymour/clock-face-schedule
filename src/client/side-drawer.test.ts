@@ -6,6 +6,7 @@ const DEFAULTS: SideDrawerPreferences = {
   showEventDurations: true,
   timeFormat: "12h",
   locale: "en",
+  showDate: true,
   showAgendaPanel: true,
   showDigitalTimes: true,
   agendaSide: "auto",
@@ -130,6 +131,14 @@ describe("sideDrawer (#275)", () => {
     expect(localeLabels).toEqual(["English", "Español", "中文 (简体)"]);
     localeZh.click();
     expect(onChange).toHaveBeenLastCalledWith({ locale: "zhHans" });
+
+    const showDate = drawer.element.querySelector(
+      '[data-testid="pref-show-date"]'
+    ) as HTMLButtonElement;
+    expect(showDate.getAttribute("aria-checked")).toBe("true");
+    showDate.click();
+    expect(showDate.getAttribute("aria-checked")).toBe("false");
+    expect(onChange).toHaveBeenLastCalledWith({ showDate: false });
 
     agendaSideLeft.click();
     expect(onChange).toHaveBeenLastCalledWith({ agendaSide: "left" });
@@ -314,6 +323,7 @@ describe("sideDrawer (#275)", () => {
       showEventDurations: false,
       timeFormat: "24h",
       locale: "es",
+      showDate: false,
       showAgendaPanel: false,
       showDigitalTimes: false,
       agendaSide: "right",
@@ -322,6 +332,9 @@ describe("sideDrawer (#275)", () => {
     expect(
       (drawer.element.querySelector('[data-testid="pref-locale-es"]') as HTMLInputElement).checked
     ).toBe(true);
+    expect(
+      drawer.element.querySelector('[data-testid="pref-show-date"]')?.getAttribute("aria-checked")
+    ).toBe("false");
 
     expect(
       drawer.element.querySelector('[data-testid="pref-show-seconds"]')?.getAttribute("aria-checked")
@@ -423,6 +436,13 @@ describe("syncCalendarControl (#291)", () => {
 
     control.setTimeFormat("12h");
     expect(subtitle.textContent).toBe("Last synced 2:07 PM");
+
+    control.setLocale("es");
+    expect(subtitle.textContent).toBe("Last synced 2:07 p. m.");
+    control.setLocale("zhHans");
+    expect(subtitle.textContent).toBe("Last synced 下午2:07");
+    control.setTimeFormat("24h");
+    expect(subtitle.textContent).toBe("Last synced 14:07");
 
     // Error state keeps button enabled and shows retry subtitle.
     control.setState("error");

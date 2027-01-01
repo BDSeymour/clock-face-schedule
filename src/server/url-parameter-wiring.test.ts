@@ -51,6 +51,7 @@ const PARAMETERS: { name: string; attribute: string; templateVar: string }[] = [
   { name: "times", attribute: "times", templateVar: "timesParam" },
   { name: "timeFormat", attribute: "time-format", templateVar: "timeFormatParam" },
   { name: "lang", attribute: "lang", templateVar: "langParam" },
+  { name: "showDate", attribute: "show-date", templateVar: "showDateParam" },
   { name: "agendaSide", attribute: "agenda-side", templateVar: "agendaSideParam" },
   { name: "agendaMode", attribute: "agenda-mode", templateVar: "agendaModeParam" },
   { name: "panel", attribute: "panel", templateVar: "panelParam" },

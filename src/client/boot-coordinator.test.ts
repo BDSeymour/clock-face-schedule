@@ -1772,7 +1772,11 @@ describe("bootDisplay coordinator (#156)", () => {
       fixtures.dial.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
     ).toBe("true");
     expect(fixtures.dial.querySelector('[data-testid="clock-preview-exit"]')).not.toBeNull();
-    const pill = fixtures.bar.querySelector('[data-testid="preview-bar-pill"]') as HTMLButtonElement;
+    // #298: Preview pill moved out of #bar into #dial's shared above-dial header slot.
+    expect(fixtures.bar.querySelector('[data-testid="preview-bar-pill"]')).toBeNull();
+    const header = fixtures.dial.querySelector('[data-testid="dial-header"]') as HTMLElement;
+    expect(header.dataset["mode"]).toBe("preview");
+    const pill = header.querySelector('[data-testid="preview-bar-pill"]') as HTMLButtonElement;
     expect(pill.hasAttribute("hidden")).toBe(false);
     expect(pill.querySelector(".preview-bar-pill-label")?.textContent).toContain("2:15 PM");
 
@@ -1936,8 +1940,9 @@ describe("bootDisplay coordinator (#156)", () => {
       uiFixtures.dial.querySelector('[data-testid="clock-face"]')?.getAttribute("data-preview-mode")
     ).toBe("true");
     expect(uiFixtures.dial.querySelector('[data-testid="clock-preview-exit"]')).not.toBeNull();
+    expect(uiFixtures.bar.querySelector('[data-testid="preview-bar-pill"]')).toBeNull();
     expect(
-      (uiFixtures.bar.querySelector('[data-testid="preview-bar-pill"]') as HTMLElement).hasAttribute(
+      (uiFixtures.dial.querySelector('[data-testid="preview-bar-pill"]') as HTMLElement).hasAttribute(
         "hidden"
       )
     ).toBe(false);
@@ -1949,7 +1954,7 @@ describe("bootDisplay coordinator (#156)", () => {
       uiFixtures.dial.querySelector('[data-testid="clock-face"]')?.hasAttribute("data-preview-mode")
     ).toBe(false);
     expect(
-      (uiFixtures.bar.querySelector('[data-testid="preview-bar-pill"]') as HTMLElement).hasAttribute(
+      (uiFixtures.dial.querySelector('[data-testid="preview-bar-pill"]') as HTMLElement).hasAttribute(
         "hidden"
       )
     ).toBe(true);
@@ -2417,5 +2422,80 @@ describe("bootDisplay coordinator (#156)", () => {
     expect(resetCalls.length).toBeGreaterThan(0);
     expect(resetCalls[0]).toContain("locale");
     expect(replacedUrls.length).toBeGreaterThan(0);
+  });
+
+  it("mounts the shared above-dial header slot, wires ?showDate=, rolls over at midnight, and keeps DT3-A echo live (#283, #298)", async () => {
+    const fixtures = createDomFixtures({ demo: true });
+    const timers = createManualTimers();
+    const savedCalls: string[] = [];
+    let currentSearch = "?demo=1&lang=es&showDate=1";
+    let currentClock = new Date(2026, 8, 15, 23, 59, 59, 0);
+
+    bootWithCleanup(activeHandles, {
+      mounts: fixtures,
+      now: () => new Date(currentClock.getTime()),
+      clockPin: null,
+      panelPermitted: true,
+      callServer: async <T>(name: string, wire?: unknown): Promise<T> => {
+        if (name === "savePreferences" && typeof wire === "string") savedCalls.push(wire);
+        return "" as unknown as T;
+      },
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+      observeResize: () => () => undefined,
+      locationSearch: () => currentSearch,
+      replaceUrl: (next) => {
+        currentSearch = next;
+      },
+      reducedMotion: () => true,
+    });
+
+    const header = fixtures.dial.querySelector('[data-testid="dial-header"]') as HTMLElement;
+    const liveDate = header.querySelector('[data-testid="live-date-readout"]') as HTMLElement;
+    expect(header.dataset["mode"]).toBe("live");
+    expect(liveDate.textContent).toBe("martes, 15 de septiembre");
+    expect(fixtures.bar.querySelector('[data-testid="preview-bar-pill"]')).toBeNull();
+
+    // Midnight rollover updates header date automatically on the tick loop.
+    currentClock = new Date(2026, 8, 16, 0, 0, 0, 0);
+    timers.fireInterval(TICK_INTERVAL_MS);
+    expect(liveDate.textContent).toBe("miércoles, 16 de septiembre");
+
+    // Open drawer -> verify DT3-A live echo matches target locale & time format.
+    (fixtures.bar.querySelector('[data-testid="menu-bar-button"]') as HTMLButtonElement).click();
+    const drawer = fixtures.display.querySelector('[data-testid="side-drawer-backdrop"]') as HTMLElement;
+    const echo = drawer.querySelector('[data-testid="preview-locale-echo"]') as HTMLElement;
+    expect(echo.textContent).toBe("miércoles, 16 de septiembre de 2026 · 12:00 a. m.");
+
+    // Switch locale live to zhHans -> both header date and drawer echo update immediately.
+    (drawer.querySelector('[data-testid="pref-locale-zhHans"]') as HTMLInputElement).click();
+    expect(liveDate.textContent).toBe("9月16日 星期三");
+    expect(echo.textContent).toBe("2026年9月16日 星期三 · 上午12:00");
+
+    // Toggle Date header off -> hides header slot, persists showDate=0, clears ?showDate=.
+    (drawer.querySelector('[data-testid="pref-show-date"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(header.hasAttribute("hidden")).toBe(true);
+    expect(savedCalls).toContain("showDate=0");
+    expect(currentSearch).not.toContain("showDate=");
+
+    // Enter preview mode while showDate=false -> F4 pill appears in #dial-header (NOT #bar).
+    const input = drawer.querySelector('[data-testid="preview-datetime-input"]') as HTMLInputElement;
+    input.value = "2026-09-15T09:15";
+    (drawer.querySelector('[data-testid="preview-apply-button"]') as HTMLButtonElement).click();
+    expect(header.hasAttribute("hidden")).toBe(false);
+    expect(header.dataset["mode"]).toBe("preview");
+    expect(fixtures.bar.querySelector('[data-testid="preview-bar-pill"]')).toBeNull();
+    expect(
+      header.querySelector(".preview-bar-pill-label")?.textContent
+    ).toBe("Preview: 9月15日 星期二 · 上午9:15");
+    expect(liveDate.hasAttribute("hidden")).toBe(true);
+
+    // Exit preview -> returns to hidden because showDate=false.
+    (header.querySelector('[data-testid="preview-bar-pill"]') as HTMLButtonElement).click();
+    expect(header.hasAttribute("hidden")).toBe(true);
   });
 });

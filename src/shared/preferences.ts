@@ -241,7 +241,13 @@ export const PREFERENCES = {
    * Strictly alphanumeric wire IDs (`en`, `es`, `zhHans`), orthogonal to `timeFormat`, and
    * overridable via `?lang=`.
    */
-  locale: oneOf<DisplayLocale>("en", DISPLAY_LOCALES_LOCAL)
+  locale: oneOf<DisplayLocale>("en", DISPLAY_LOCALES_LOCAL),
+
+  /**
+   * Whether today's localized classroom date is shown in the centered above-dial header slot
+   * when Preview mode is inactive (#283, #298 DT1-A). Overridable via `?showDate=1|0`.
+   */
+  showDate: flag(true)
 };
 
 /**

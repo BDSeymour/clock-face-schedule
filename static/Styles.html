@@ -198,22 +198,59 @@
     outline-offset: 2px;
   }
 
-  .bar-controls[data-preview-active="true"] .menu-bar-button {
-    margin-right: 0;
+  /*
+   * Shared centered above-dial header slot (#283, #298 DT1-A).
+   *
+   * Positioned absolutely inside #dial's upper vertical --label-frame margin (0.0 px dial height
+   * loss) so #bar stays clear for the menu trigger and future lock button (#293).
+   */
+  .dial-header {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--label-frame);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 0.5rem;
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  .dial-header[hidden] {
+    display: none;
+  }
+
+  .live-date-readout {
+    color: var(--card-foreground); /* 17.54:1 AAA on --page (#0c0e12) */
+    background: rgba(12, 14, 18, 0.85);
+    padding: 0.15rem 1rem;
+    border-radius: 999px;
+    font-size: clamp(1.05rem, 2.5vmin, 1.85rem);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+
+  .live-date-readout[hidden] {
+    display: none;
   }
 
   .preview-bar-pill {
-    margin-right: auto;
+    pointer-events: auto;
     display: inline-flex;
     align-items: center;
     gap: 0.55rem;
-    min-height: 2.75rem;
+    min-height: 2.65rem;
+    max-width: 100%;
     padding: 0 0.45rem 0 0.9rem;
     border-radius: 999px;
     background: var(--preview-pill-bg);
-    border: 1px solid var(--preview-border);
+    border: 1.5px solid var(--preview-border);
     color: var(--preview-fg);
-    font-size: clamp(0.88rem, 1.75vmin, 1.15rem);
+    font-size: clamp(0.86rem, 1.7vmin, 1.12rem);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -228,6 +265,8 @@
   .preview-bar-pill-icon {
     flex: 0 0 auto;
     display: block;
+    width: 18px;
+    height: 14px;
   }
 
   .preview-bar-pill-chip {
@@ -448,6 +487,7 @@
    * A zero basis makes this exactly "what is left", with `min-width: 0` so it may be less than 600.
    */
   #dial {
+    position: relative;
     flex: 1 1 0;
     min-width: 0;
     height: 100%;
@@ -741,7 +781,7 @@
    * no say here: both axes of the box are definite, so nothing resolves against them — which is the
    * property that has to hold, since resolving against them is what #115 was.
    */
-  #dial svg {
+  #dial > svg {
     display: block;
     width: 100%;
     height: 100%;
@@ -1338,6 +1378,23 @@
     outline-offset: 2px;
   }
 
+  .preview-locale-echo {
+    margin: 0;
+    padding: 0.45rem 0.65rem;
+    border-radius: 0.5rem;
+    background: var(--preview-pill-bg);
+    border: 1px solid rgba(217, 70, 239, 0.4);
+    color: var(--preview-fg);
+    font-size: 0.86rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+  }
+
+  .preview-locale-echo[hidden] {
+    display: none;
+  }
+
   .preview-controls-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1687,6 +1744,17 @@
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+  }
+
+  .event-details-date {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 600;
+    color: var(--muted-foreground);
+  }
+
+  .event-details-date[hidden] {
+    display: none;
   }
 
   .event-details-time {

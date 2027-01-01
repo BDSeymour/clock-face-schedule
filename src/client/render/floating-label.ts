@@ -15,10 +15,12 @@ import {
   type TextWidthMeasurer,
   SWATCH_RESERVE,
   adjustCompositeForContrast,
+  clampCardBelowHeader,
   clampLabelPosition,
   durationFontSize,
   faceClearanceLimit,
   fitLabelToClearedWidth,
+  headerClearanceLimit,
   labelCardHeight,
   labelWidthLimit,
   polarToCartesian,
@@ -158,6 +160,12 @@ export interface FloatingLabelParams {
   measureWidth?: TextWidthMeasurer;
   /** Opt-in interactive hit target for opening the Event Details Card (#231). */
   interactive?: boolean;
+  /**
+   * Optional centered above-dial header exclusion rect (#283, #298). When supplied, overflowing
+   * cards near 12 o'clock narrow horizontally (`sides` mode) or shift below the header band
+   * (`ring` mode) so they never brush the live date readout or F4 Preview pill.
+   */
+  headerClearZone?: Rect | null;
 }
 
 /** Everything about where a card lands, without building any of it. */
@@ -205,6 +213,7 @@ export function floatingLabelGeometry({
   duration,
   verticalNudge = 0,
   measureWidth = measureCardTextWidth,
+  headerClearZone = null,
 }: FloatingLabelParams): FloatingLabelGeometry {
   // Where the label wants to be, before any clamping — and therefore how much width is available
   // there. Sizing the card to that room is what keeps the clamp from having to pull a too-wide
@@ -213,19 +222,19 @@ export function floatingLabelGeometry({
   const natural = polarToCartesian(cx, cy, labelRadius, cardAngle ?? anchorAngle);
   const frameLimit = labelWidthLimit(natural.x, clockBox);
   const durFontSize = duration !== undefined ? durationFontSize(fontSize) : undefined;
-  const faceLimitFor = (lineCount: number): number =>
-    faceClearanceLimit(
-      natural,
-      cx,
-      cy,
-      faceRadius,
-      labelCardHeight(
-        lineCount,
-        fontSize,
-        RECT_PADDING_Y,
-        durFontSize !== undefined && lineCount >= 2 ? durFontSize : undefined
-      )
+  const lineHeightFor = (lineCount: number): number =>
+    labelCardHeight(
+      lineCount,
+      fontSize,
+      RECT_PADDING_Y,
+      durFontSize !== undefined && lineCount >= 2 ? durFontSize : undefined
     );
+  const faceLimitFor = (lineCount: number): number =>
+    faceClearanceLimit(natural, cx, cy, faceRadius, lineHeightFor(lineCount));
+  const headerLimitFor = (lineCount: number): number =>
+    headerClearZone
+      ? headerClearanceLimit(natural, lineHeightFor(lineCount), headerClearZone)
+      : Number.POSITIVE_INFINITY;
 
   // The swatch's room comes out of the text budget and goes back into the card's width, so the
   // card's *total* width is bounded by the same number as before (#118) for every card that carries
@@ -250,19 +259,26 @@ export function floatingLabelGeometry({
     fontSize,
     MAX_LINES,
     { x: RECT_PADDING_X, y: RECT_PADDING_Y },
-    (lineCount) => Math.max(0, Math.min(frameLimit, faceLimitFor(lineCount)) - SWATCH_RESERVE),
+    (lineCount) =>
+      Math.max(
+        0,
+        Math.min(frameLimit, faceLimitFor(lineCount), headerLimitFor(lineCount)) - SWATCH_RESERVE
+      ),
     duration,
     durFontSize,
     measureWidth
   );
   const cardWidth = width + SWATCH_RESERVE;
 
-  const centre = clampLabelPosition(natural, clockBox, cardWidth / 2);
+  const clamped = clampLabelPosition(natural, clockBox, cardWidth / 2);
+  const centreY = headerClearZone
+    ? clampCardBelowHeader(clamped.x, clamped.y, cardWidth / 2, height / 2, headerClearZone)
+    : clamped.y;
 
   return {
     rect: {
-      x: centre.x - cardWidth / 2,
-      y: centre.y + verticalNudge - height / 2,
+      x: clamped.x - cardWidth / 2,
+      y: centreY + verticalNudge - height / 2,
       width: cardWidth,
       height,
     },

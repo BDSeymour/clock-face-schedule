@@ -246,7 +246,8 @@ describe("the store", () => {
       timerStyle: "bands",
       timerDirection: "empties",
       timerShowDigital: true,
-      locale: "en"
+      locale: "en",
+      showDate: true
     });
 
     await flush();
@@ -1238,7 +1239,8 @@ describe("resetting, against the write in flight", () => {
       timerStyle: "bands",
       timerDirection: "empties",
       timerShowDigital: true,
-      locale: "en"
+      locale: "en",
+      showDate: true
     });
     expect(sent).toEqual([
       "timerStyle=pie;timerDirection=fills;timerShowDigital=0",
@@ -1255,7 +1257,7 @@ describe("resetting, against the write in flight", () => {
     store.reset(PREFERENCE_KEYS);
 
     expect(sent).toEqual([
-      "showSeconds;timerMuted;timerDurationSeconds;showEventDurations;dialScale;timeFormat;agendaSide;showAgendaPanel;showDigitalTimes;timerStyle;timerDirection;timerShowDigital;locale"
+      "showSeconds;timerMuted;timerDurationSeconds;showEventDurations;dialScale;timeFormat;agendaSide;showAgendaPanel;showDigitalTimes;timerStyle;timerDirection;timerShowDigital;locale;showDate"
     ]);
   });
 });

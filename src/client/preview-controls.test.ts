@@ -27,17 +27,31 @@ describe("preview-controls helpers (#277)", () => {
     expect(parseDatetimeLocalValue("2026-13-01T09:00")).toBeNull();
   });
 
-  it("formats preview pill labels in both 12h and 24h time formats", () => {
+  it("formats preview pill labels in en, es, and zhHans for 12h and 24h time formats", () => {
     const morning = new Date(2024, 0, 4, 9, 15, 0, 0);
     const evening = new Date(2024, 0, 4, 21, 5, 0, 0);
     const midnight = new Date(2024, 0, 4, 0, 0, 0, 0);
+    const tuesday = new Date(2026, 8, 15, 9, 15, 0, 0);
 
-    expect(formatPreviewPillLabel(morning, "12h")).toMatch(/^Preview: .+ · 9:15 AM$/);
-    expect(formatPreviewPillLabel(morning, "24h")).toMatch(/^Preview: .+ · 09:15$/);
-    expect(formatPreviewPillLabel(evening, "12h")).toMatch(/^Preview: .+ · 9:05 PM$/);
-    expect(formatPreviewPillLabel(evening, "24h")).toMatch(/^Preview: .+ · 21:05$/);
-    expect(formatPreviewPillLabel(midnight, "12h")).toMatch(/^Preview: .+ · 12:00 AM$/);
-    expect(formatPreviewPillLabel(midnight, "24h")).toMatch(/^Preview: .+ · 00:00$/);
+    expect(formatPreviewPillLabel(morning, "12h")).toBe("Preview: Thu, Jan 4 · 9:15 AM");
+    expect(formatPreviewPillLabel(morning, "24h")).toBe("Preview: Thu, Jan 4 · 09:15");
+    expect(formatPreviewPillLabel(evening, "12h")).toBe("Preview: Thu, Jan 4 · 9:05 PM");
+    expect(formatPreviewPillLabel(evening, "24h")).toBe("Preview: Thu, Jan 4 · 21:05");
+    expect(formatPreviewPillLabel(midnight, "12h")).toBe("Preview: Thu, Jan 4 · 12:00 AM");
+    expect(formatPreviewPillLabel(midnight, "24h")).toBe("Preview: Thu, Jan 4 · 00:00");
+
+    expect(formatPreviewPillLabel(tuesday, "12h", "es")).toBe(
+      "Preview: mar, 15 de sept · 9:15 a. m."
+    );
+    expect(formatPreviewPillLabel(tuesday, "24h", "es")).toBe(
+      "Preview: mar, 15 de sept · 09:15"
+    );
+    expect(formatPreviewPillLabel(tuesday, "12h", "zhHans")).toBe(
+      "Preview: 9月15日 星期二 · 上午9:15"
+    );
+    expect(formatPreviewPillLabel(tuesday, "24h", "zhHans")).toBe(
+      "Preview: 9月15日 星期二 · 09:15"
+    );
   });
 });
 
@@ -116,5 +130,48 @@ describe("previewControls (#277)", () => {
 
     controls.destroy();
     expect(controls.element.isConnected).toBe(false);
+  });
+
+  it("shows a live target-locale echo beneath datetime-local updating on input, setLocale, and setTimeFormat (DT3-A)", () => {
+    const controls = previewControls({
+      initialDate: new Date(2026, 8, 15, 9, 15, 0, 0),
+      timeFormat: "12h",
+      locale: "en",
+      onApply: vi.fn(),
+      onExit: vi.fn(),
+    });
+    document.body.append(controls.element);
+
+    const input = controls.element.querySelector(
+      '[data-testid="preview-datetime-input"]'
+    ) as HTMLInputElement;
+    const echo = controls.element.querySelector(
+      '[data-testid="preview-locale-echo"]'
+    ) as HTMLElement;
+
+    expect(input.nextElementSibling).toBe(echo);
+    expect(echo.hasAttribute("hidden")).toBe(false);
+    expect(echo.textContent).toBe("Tuesday, September 15, 2026 · 9:15 AM");
+
+    controls.setLocale("es");
+    expect(echo.textContent).toBe("martes, 15 de septiembre de 2026 · 9:15 a. m.");
+
+    controls.setLocale("zhHans");
+    expect(echo.textContent).toBe("2026年9月15日 星期二 · 上午9:15");
+
+    controls.setTimeFormat("24h");
+    expect(echo.textContent).toBe("2026年9月15日 星期二 · 09:15");
+
+    // Input change updates echo live.
+    input.value = "2026-09-16T14:30";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(echo.textContent).toBe("2026年9月16日 星期三 · 14:30");
+
+    // Invalid/empty input hides the echo cleanly.
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(echo.hasAttribute("hidden")).toBe(true);
+
+    controls.destroy();
   });
 });

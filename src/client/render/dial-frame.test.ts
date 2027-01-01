@@ -301,8 +301,8 @@ describe("the display's sizing rule", () => {
     expect(block("#dial")).toMatch(/height:\s*100%/);
     expect(block("#dial")).toMatch(/flex:\s*1\s+1\s+0(?![.\d]*[1-9])/);
     expect(block("#dial")).toMatch(/min-width:\s*0/);
-    expect(block("#dial svg")).toMatch(/width:\s*100%/);
-    expect(block("#dial svg")).toMatch(/height:\s*100%/);
+    expect(block("#dial > svg")).toMatch(/width:\s*100%/);
+    expect(block("#dial > svg")).toMatch(/height:\s*100%/);
   });
 
   /**

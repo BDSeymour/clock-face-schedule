@@ -11,6 +11,8 @@
 
 const OVERFLOW_RATIO = 0.1;
 
+import type { Rect } from './rect-edge';
+
 /**
  * Horizontal breathing room reserved between a floating label card's painted outer edge (including
  * half its stroke width) and the clock-facing edge of a visible side agenda panel (#294).
@@ -18,6 +20,67 @@ const OVERFLOW_RATIO = 0.1;
  * At `1920×1080` (`1.3896 px/u`), `14 u` is `19.45 px`; at `1920×1200` (`1.5440 px/u`), `21.62 px`.
  */
 export const PANEL_LABEL_GUTTER_UNITS = 14;
+
+/**
+ * Default exclusion zone for the centered above-dial header slot (#283 / #298) in viewBox units.
+ *
+ * Spans `±210 u` around `cx = 300` (`584 px` wide on `1920×1080`, `648 px` on `1920×1200`) across
+ * the upper `--label-frame` band (`y ∈ [-56.74, 0]`) so neither the live localized date nor the
+ * Bright Fuchsia F4 Preview pill is ever brushed by an overflowing 12:00 floating label card.
+ */
+export const HEADER_CLEAR_HALF_WIDTH_UNITS = 210;
+export const HEADER_CLEAR_BAND_HEIGHT_UNITS = 56.74;
+
+export function defaultHeaderClearZone(cx: number, topOfViewBox = 0): Rect {
+  return {
+    x: cx - HEADER_CLEAR_HALF_WIDTH_UNITS,
+    y: topOfViewBox - HEADER_CLEAR_BAND_HEIGHT_UNITS,
+    width: HEADER_CLEAR_HALF_WIDTH_UNITS * 2,
+    height: HEADER_CLEAR_BAND_HEIGHT_UNITS
+  };
+}
+
+/**
+ * Widest card centred at `centre` that stays horizontally clear of `headerZone` whenever the
+ * card's vertical span reaches up into the header band. Returns `Infinity` when the card sits
+ * completely below `headerZone` or is horizontally centred inside it (ring-mode cards at 12:00
+ * are pushed down instead by `clampCardBelowHeader`).
+ */
+export function headerClearanceLimit(
+  centre: { x: number; y: number },
+  maxHeight: number,
+  headerZone: Rect
+): number {
+  const headerBottom = headerZone.y + headerZone.height;
+  if (centre.y - maxHeight / 2 >= headerBottom) return Number.POSITIVE_INFINITY;
+
+  const left = headerZone.x;
+  const right = headerZone.x + headerZone.width;
+  if (centre.x >= right) return (centre.x - right) * 2;
+  if (centre.x <= left) return (left - centre.x) * 2;
+  return Number.POSITIVE_INFINITY;
+}
+
+/**
+ * When a card's centre lies horizontally inside `headerZone` (e.g. `?labels=ring` near 12:00)
+ * and its top edge enters the header band, return the minimum `y` centre that places its top
+ * edge cleanly at `headerZone.y + headerZone.height`. Otherwise returns `centreY` unchanged.
+ */
+export function clampCardBelowHeader(
+  centreX: number,
+  centreY: number,
+  halfWidth: number,
+  halfHeight: number,
+  headerZone: Rect
+): number {
+  const headerBottom = headerZone.y + headerZone.height;
+  const overlapsX =
+    centreX + halfWidth > headerZone.x && centreX - halfWidth < headerZone.x + headerZone.width;
+  if (!overlapsX) return centreY;
+  const top = centreY - halfHeight;
+  if (top >= headerBottom) return centreY;
+  return headerBottom + halfHeight;
+}
 
 export interface ClockBox {
   /** SVG y of the top edge of the dial, including the arc band. */
