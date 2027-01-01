@@ -419,6 +419,76 @@ describe('the card geometry against ADR 0009', () => {
     expect(charBudget(concurrentTextAreaWidth, PANEL_CARD_FONT_SIZE)).toBe(12);
     expect(widthUnits).toBeLessThanOrEqual(concurrentTextAreaWidth);
   });
+
+  it('keeps cross-noon 12h time lines on narrow 183u concurrent cards for es and zhHans with Option E bounded auto-scale (#282)', () => {
+    const start = new Date(2026, 7, 22, 11, 30, 0);
+    const end = new Date(2026, 7, 22, 12, 15, 0);
+    const makePair = (locale: 'en' | 'es' | 'zhHans') =>
+      agendaEntries(
+        [
+          {
+            id: 'a',
+            title: 'Morning',
+            startDate: start.toISOString(),
+            endDate: end.toISOString(),
+            isAllDay: false,
+            fallbackColor: '#3b82f6'
+          },
+          {
+            id: 'b',
+            title: 'Overlap',
+            startDate: new Date(2026, 7, 22, 11, 45, 0).toISOString(),
+            endDate: new Date(2026, 7, 22, 12, 30, 0).toISOString(),
+            isAllDay: false,
+            fallbackColor: '#22c55e'
+          }
+        ],
+        new Date(2026, 7, 22, 9, 0, 0),
+        true,
+        '12h',
+        'scrolling',
+        true,
+        locale
+      );
+
+    for (const [locale, expectedPlain, expectScaled] of [
+      ['en', '11:30ᴬ–12:15ᴾ', false],
+      ['es', '11:30ᵃ–12:15ᵖ', false],
+      ['zhHans', '上午11:30–下午12:15', true]
+    ] as const) {
+      const plan = planAgendaCards(makePair(locale), {
+        width: PANEL_NARROW_WIDTH_UNITS,
+        height: PANEL_HEIGHT,
+        sharedTrailingLine: false
+      });
+      expect(plan.cards).toHaveLength(2);
+      expect(plan.cards[0].width).toBeCloseTo(
+        PANEL_NARROW_WIDTH_UNITS - PANEL_CARD_STROKE - PANEL_SPINE_GUTTER,
+        4
+      );
+      const timeIdx = plan.cards[0].lines.indexOf(expectedPlain);
+      expect(timeIdx).toBeGreaterThanOrEqual(0);
+      const timeLine = plan.cards[0].styledLines[timeIdx];
+      if (expectScaled) {
+        expect(timeLine.fontSize).toBeLessThan(PANEL_CARD_FONT_SIZE);
+        expect(timeLine.fontSize).toBeGreaterThanOrEqual(PANEL_CARD_FONT_SIZE * 0.85 - 1e-3);
+        const prefixRun = timeLine.runs.find((r) => r.text === '上午');
+        expect(prefixRun?.fontSize).toBeCloseTo(timeLine.fontSize * 0.65, 3);
+      } else {
+        expect(timeLine.fontSize).toBe(PANEL_CARD_FONT_SIZE);
+      }
+    }
+
+    // Wide 252u concurrent cards keep zhHans cross-noon at full 1.0x PANEL_CARD_FONT_SIZE.
+    const widePlan = planAgendaCards(makePair('zhHans'), {
+      width: PANEL_WIDE_WIDTH_UNITS,
+      height: PANEL_HEIGHT,
+      sharedTrailingLine: true
+    });
+    const wideTimeLine = widePlan.cards[0].styledLines[1];
+    expect(wideTimeLine.fontSize).toBe(PANEL_CARD_FONT_SIZE);
+    expect(widePlan.cards[0].lines[1]).toContain('上午11:30–下午12:15');
+  });
 });
 
 describe('agendaEntries', () => {

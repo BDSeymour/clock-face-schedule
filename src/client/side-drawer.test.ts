@@ -5,6 +5,7 @@ const DEFAULTS: SideDrawerPreferences = {
   showSeconds: true,
   showEventDurations: true,
   timeFormat: "12h",
+  locale: "en",
   showAgendaPanel: true,
   showDigitalTimes: true,
   agendaSide: "auto",
@@ -95,6 +96,9 @@ describe("sideDrawer (#275)", () => {
     const time24 = drawer.element.querySelector(
       '[data-testid="pref-time-format-24h"]'
     ) as HTMLInputElement;
+    const localeZh = drawer.element.querySelector(
+      '[data-testid="pref-locale-zhHans"]'
+    ) as HTMLInputElement;
     const agendaPanel = drawer.element.querySelector(
       '[data-testid="pref-show-agenda-panel"]'
     ) as HTMLButtonElement;
@@ -118,6 +122,14 @@ describe("sideDrawer (#275)", () => {
 
     time24.click();
     expect(onChange).toHaveBeenLastCalledWith({ timeFormat: "24h" });
+
+    // Language picker exposes native endonyms (Decision #10 S1-A) and emits locale patch.
+    const localeLabels = Array.from(
+      drawer.element.querySelectorAll('[data-testid="pref-locale"] .drawer-segmented-text')
+    ).map((el) => el.textContent);
+    expect(localeLabels).toEqual(["English", "Español", "中文 (简体)"]);
+    localeZh.click();
+    expect(onChange).toHaveBeenLastCalledWith({ locale: "zhHans" });
 
     agendaSideLeft.click();
     expect(onChange).toHaveBeenLastCalledWith({ agendaSide: "left" });
@@ -301,10 +313,15 @@ describe("sideDrawer (#275)", () => {
       showSeconds: false,
       showEventDurations: false,
       timeFormat: "24h",
+      locale: "es",
       showAgendaPanel: false,
       showDigitalTimes: false,
       agendaSide: "right",
     });
+
+    expect(
+      (drawer.element.querySelector('[data-testid="pref-locale-es"]') as HTMLInputElement).checked
+    ).toBe(true);
 
     expect(
       drawer.element.querySelector('[data-testid="pref-show-seconds"]')?.getAttribute("aria-checked")

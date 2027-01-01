@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  PERIOD_PREFIX_SCALE,
   SUPERSCRIPT_SCALE,
   TIME_FORMATS,
   formatClockTime,
@@ -177,5 +178,59 @@ describe("invalid dates", () => {
     expect(formatClockTimeRangeSegments(localTime(9, 0), invalid, "24h")).toEqual([]);
     expect(formatClockTimeRange(invalid, invalid, "12h")).toBe("");
     expect(timeSegmentsVisualWidth([])).toBe(0);
+  });
+});
+
+describe("localized 12h formatting (#282 L3-A)", () => {
+  it("formats Spanish 12h single, same-half, and cross-half ranges with lowercase superscripts", () => {
+    expect(formatClockTimeSegments(localTime(9, 0), "12h", "es")).toEqual([
+      { text: "9:00" },
+      { text: "a", superscript: true }
+    ]);
+    expect(formatClockTime(localTime(9, 0), "12h", "es")).toBe("9:00ᵃ");
+    expect(formatClockTime(localTime(14, 15), "12h", "es")).toBe("2:15ᵖ");
+
+    expect(formatClockTimeRangeSegments(localTime(9, 0), localTime(9, 45), "12h", "es")).toEqual([
+      { text: "9:00–9:45" },
+      { text: "a", superscript: true }
+    ]);
+    expect(formatClockTimeRange(localTime(11, 30), localTime(12, 15), "12h", "es")).toBe(
+      "11:30ᵃ–12:15ᵖ"
+    );
+    expect(formatClockTimeRange(localTime(14, 30), localTime(15, 15), "24h", "es")).toBe(
+      "14:30–15:15"
+    );
+  });
+
+  it("formats Mandarin 12h single, same-half, and cross-half ranges with 0.65x baseline-aligned prefixes", () => {
+    expect(PERIOD_PREFIX_SCALE).toBe(0.65);
+
+    expect(formatClockTimeSegments(localTime(9, 0), "12h", "zhHans")).toEqual([
+      { text: "上午", scale: 0.65, fontWeight: 600 },
+      { text: "9:00" }
+    ]);
+    expect(formatClockTime(localTime(9, 0), "12h", "zhHans")).toBe("上午9:00");
+    expect(formatClockTime(localTime(14, 15), "12h", "zhHans")).toBe("下午2:15");
+
+    expect(formatClockTimeRangeSegments(localTime(9, 0), localTime(10, 15), "12h", "zhHans")).toEqual([
+      { text: "上午", scale: 0.65, fontWeight: 600 },
+      { text: "9:00–10:15" }
+    ]);
+    expect(formatClockTimeRange(localTime(9, 0), localTime(10, 15), "12h", "zhHans")).toBe(
+      "上午9:00–10:15"
+    );
+
+    expect(formatClockTimeRangeSegments(localTime(11, 30), localTime(12, 15), "12h", "zhHans")).toEqual([
+      { text: "上午", scale: 0.65, fontWeight: 600 },
+      { text: "11:30–" },
+      { text: "下午", scale: 0.65, fontWeight: 600 },
+      { text: "12:15" }
+    ]);
+    expect(formatClockTimeRange(localTime(11, 30), localTime(12, 15), "12h", "zhHans")).toBe(
+      "上午11:30–下午12:15"
+    );
+    expect(formatClockTimeRange(localTime(14, 30), localTime(15, 15), "24h", "zhHans")).toBe(
+      "14:30–15:15"
+    );
   });
 });

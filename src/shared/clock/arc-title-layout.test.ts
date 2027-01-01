@@ -676,5 +676,32 @@ describe('fitDurationLine', () => {
       expect(layout.fit.didOverflow).toBe(false);
       expect(layout.fit.lines).toEqual(['🎂 音乐美术', '《春天》']);
     });
+
+    it('formats localized durations in fitDurationLine and fitInlineDuration (#282 L5-A)', () => {
+      expect(
+        fitDurationLine({ ...loneArc, durationMinutes: 90, arcSpan: 60, locale: 'es' })
+      ).toBe('1 h 30');
+      expect(
+        fitDurationLine({ ...loneArc, durationMinutes: 45, arcSpan: 60, locale: 'zhHans' })
+      ).toBe('45分钟');
+      expect(
+        fitInlineDuration({
+          ...loneArc,
+          lineText: 'Lesson',
+          durationMinutes: 60,
+          arcSpan: 60,
+          locale: 'es'
+        })
+      ).toBe('1 h');
+      expect(
+        fitInlineDuration({
+          ...loneArc,
+          lineText: '阅读',
+          durationMinutes: 45,
+          arcSpan: 60,
+          locale: 'zhHans'
+        })
+      ).toBe('45分钟');
+    });
   });
 });

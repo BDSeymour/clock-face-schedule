@@ -141,6 +141,13 @@ describe("the page template", () => {
     expect(TEMPLATE).not.toContain("<?!= timeFormatParam");
   });
 
+  it("templates the lang parameter onto the mount element (#282)", () => {
+    expect(TEMPLATE).toContain('data-lang="<?= langParam ?>"');
+    expect(withoutGuardedRegions(TEMPLATE)).toContain("data-lang=");
+    expect(TEMPLATE.replace(SCRIPTLET, "")).toContain('data-lang=""');
+    expect(TEMPLATE).not.toContain("<?!= langParam");
+  });
+
   it("templates the agendaSide parameter onto the mount element", () => {
     expect(TEMPLATE).toContain('data-agenda-side="<?= agendaSideParam ?>"');
     expect(withoutGuardedRegions(TEMPLATE)).toContain("data-agenda-side=");

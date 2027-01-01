@@ -45,6 +45,7 @@ import {
   packLines,
   textWidth
 } from './pack-lines';
+import type { DisplayLocale } from './locale';
 import {
   SUPERSCRIPT_SCALE,
   type TimeFormat,
@@ -138,6 +139,9 @@ export interface PanelModeConfig {
  * why the type lever was rendered and looked at before it landed rather than adopted from the table.
  */
 export const PANEL_CARD_FONT_SIZE = 21.2576;
+
+/** Floor scale when shrinking an overflowing agenda card time line (e.g. narrow `zhHans` cross-noon, #282). */
+export const MIN_TIME_LINE_SCALE = 0.85;
 
 /**
  * Gap between cards — the largest whole number that keeps the tall-card count, floored.
@@ -410,7 +414,8 @@ export function agendaEntries(
   showDurations = true,
   timeFormat: TimeFormat = '12h',
   mode: AgendaMode = 'scrolling',
-  showDigitalTimes = true
+  showDigitalTimes = true,
+  locale: DisplayLocale = 'en'
 ): AgendaEntry[] {
   const nowMs = now.getTime();
   if (!Number.isFinite(nowMs)) return [];
@@ -458,14 +463,16 @@ export function agendaEntries(
     const duration = !showDurations
       ? undefined
       : isActive
-        ? formatRemainingDuration(progress.remainingMs) || undefined
-        : formatEventDuration(minutes) || undefined;
+        ? formatRemainingDuration(progress.remainingMs, locale) || undefined
+        : formatEventDuration(minutes, locale) || undefined;
 
     return {
       id: event.id,
       title: combineTitleWithEmoji(parsed.cleanTitle, parsed.eventEmoji),
       color: parsed.color,
-      timeSegments: showDigitalTimes ? formatClockTimeRangeSegments(start, end, timeFormat) : [],
+      timeSegments: showDigitalTimes
+        ? formatClockTimeRangeSegments(start, end, timeFormat, locale)
+        : [],
       duration,
       startMs,
       endMs,
@@ -480,8 +487,12 @@ export function agendaEntries(
  * Build the calm neutral `"Now · Free"` gap card entry when `findCurrentEventGap(events, now)`
  * detects free time before the next upcoming timed event (#40).
  */
-export function eventGapEntry(events: ClockEventInput[], now: Date): AgendaEntry | null {
-  const gap = findCurrentEventGap(events, now);
+export function eventGapEntry(
+  events: ClockEventInput[],
+  now: Date,
+  locale: DisplayLocale = 'en'
+): AgendaEntry | null {
+  const gap = findCurrentEventGap(events, now, locale);
   if (!gap) return null;
 
   return {
@@ -532,16 +543,26 @@ export interface AgendaCardPlan {
 
 function timeRunsForSegments(segments: readonly TimeSegment[], fontSize: number): CardTextRun[] {
   const supSize = roundCoord(fontSize * SUPERSCRIPT_SCALE);
-  return segments.map((segment) =>
-    segment.superscript
-      ? {
-          text: segment.text,
-          fontSize: supSize,
-          fontWeight: 600,
-          superscript: true
-        }
-      : { text: segment.text }
-  );
+  return segments.map((segment) => {
+    if (segment.superscript) {
+      return {
+        text: segment.text,
+        fontSize: supSize,
+        fontWeight: segment.fontWeight ?? 600,
+        superscript: true
+      };
+    }
+    if (segment.scale !== undefined) {
+      return {
+        text: segment.text,
+        fontSize: roundCoord(fontSize * segment.scale),
+        ...(segment.fontWeight !== undefined ? { fontWeight: segment.fontWeight } : {})
+      };
+    }
+    return segment.fontWeight !== undefined
+      ? { text: segment.text, fontWeight: segment.fontWeight }
+      : { text: segment.text };
+  });
 }
 
 function measureTimeSegmentsWidth(
@@ -552,9 +573,14 @@ function measureTimeSegmentsWidth(
   const supSize = roundCoord(fontSize * SUPERSCRIPT_SCALE);
   let total = 0;
   for (const segment of segments) {
-    total += segment.superscript
-      ? textWidth(segment.text, supSize, measureWidth, 600)
-      : textWidth(segment.text, fontSize, measureWidth);
+    if (segment.superscript) {
+      total += textWidth(segment.text, supSize, measureWidth, segment.fontWeight ?? 600);
+    } else if (segment.scale !== undefined) {
+      const scaledSize = roundCoord(fontSize * segment.scale);
+      total += textWidth(segment.text, scaledSize, measureWidth, segment.fontWeight);
+    } else {
+      total += textWidth(segment.text, fontSize, measureWidth, segment.fontWeight);
+    }
   }
   return total;
 }
@@ -587,16 +613,41 @@ function layoutEntryLines(
   }));
 
   const hasTime = entry.timeSegments.length > 0;
-  const timeWidth = hasTime
+  let timeFontSize = fontSize;
+  let timeWidth = hasTime
     ? measureTimeSegmentsWidth(entry.timeSegments, fontSize, measureWidth)
     : 0;
-  const timeFits = hasTime && timeWidth <= textAreaWidth + WIDTH_EPSILON;
+  let timeFits = hasTime && timeWidth <= textAreaWidth + WIDTH_EPSILON;
+
+  // Bounded auto-scale for overflowing time lines (Option E, #282): keeps authentic `上午`/`下午`
+  // at `0.65×` on narrow `183u` cross-noon cards without widening the column or abbreviating markers.
+  if (hasTime && !timeFits && timeWidth > 0 && textAreaWidth > 0) {
+    const minTimeFontSize = roundCoord(fontSize * MIN_TIME_LINE_SCALE);
+    let candidateSize = Math.floor(fontSize * (textAreaWidth / timeWidth) * 10_000) / 10_000;
+    if (candidateSize >= minTimeFontSize - 1e-4) {
+      let candidateWidth = measureTimeSegmentsWidth(entry.timeSegments, candidateSize, measureWidth);
+      if (candidateWidth > textAreaWidth + WIDTH_EPSILON && candidateWidth > 0) {
+        candidateSize = Math.floor(candidateSize * (textAreaWidth / candidateWidth) * 10_000) / 10_000;
+        candidateWidth = measureTimeSegmentsWidth(entry.timeSegments, candidateSize, measureWidth);
+      }
+      if (
+        candidateSize >= minTimeFontSize - 1e-4 &&
+        candidateWidth <= textAreaWidth + WIDTH_EPSILON
+      ) {
+        timeFontSize = candidateSize;
+        timeWidth = candidateWidth;
+        timeFits = true;
+      }
+    }
+  }
+
   const dur = entry.duration && entry.duration.length > 0 ? entry.duration : undefined;
   const durFitsAlone =
     dur !== undefined && textWidth(dur, durFontSize, measureWidth) <= textAreaWidth + WIDTH_EPSILON;
   const inlineDuration = sharedTrailingLine && dur !== undefined ? ` ${dur}` : undefined;
   const sharedFits =
     timeFits &&
+    timeFontSize === fontSize &&
     inlineDuration !== undefined &&
     timeWidth + textWidth(inlineDuration, durFontSize, measureWidth) <= textAreaWidth + WIDTH_EPSILON;
 
@@ -612,7 +663,10 @@ function layoutEntryLines(
   } else {
     if (timeFits) {
       lines.push(segmentsToPlainText(entry.timeSegments));
-      styledLines.push({ runs: timeRunsForSegments(entry.timeSegments, fontSize), fontSize });
+      styledLines.push({
+        runs: timeRunsForSegments(entry.timeSegments, timeFontSize),
+        fontSize: timeFontSize
+      });
     }
     if (dur !== undefined && durFitsAlone) {
       lines.push(dur);

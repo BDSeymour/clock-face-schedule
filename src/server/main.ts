@@ -39,7 +39,7 @@ export { resetPreferences, savePreferences } from "./preferences";
  * line, and characters a line is a claim about a classroom rather than about a screenshot. They are
  * deliberately **not** preferences — a spike is a question and a preference is a decision.
  *
- * `now`, `scale`, `durations`, `times`, `timeFormat`, `agendaSide`, `panel`, `labels` and `locus` are passed
+ * `now`, `scale`, `durations`, `times`, `timeFormat`, `lang`, `agendaSide`, `panel`, `labels` and `locus` are passed
  * through **as authored**:
  * the browser is authoritative for time (ADR 0005) and the client owns the geometry (ADR 0003), so
  * the server decides neither what "04:15" means nor what "1h" means. Templated with `<?= ?>` rather
@@ -70,6 +70,7 @@ export function doGet(event?: GoogleAppsScript.Events.DoGet): GoogleAppsScript.H
   template["durationsParam"] = event?.parameter?.["durations"] ?? "";
   template["timesParam"] = event?.parameter?.["times"] ?? "";
   template["timeFormatParam"] = event?.parameter?.["timeFormat"] ?? "";
+  template["langParam"] = event?.parameter?.["lang"] ?? "";
   template["agendaSideParam"] = event?.parameter?.["agendaSide"] ?? "";
   template["agendaModeParam"] = event?.parameter?.["agendaMode"] ?? "";
   template["panelParam"] = event?.parameter?.["panel"] ?? "";

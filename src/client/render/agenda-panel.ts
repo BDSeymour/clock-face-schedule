@@ -21,6 +21,7 @@ import {
   type AgendaMode,
   type AllDayBandPlan,
   type ClockEventInput,
+  type DisplayLocale,
   type PanelMode,
   type Rect,
   type ResolvedAgendaSide,
@@ -90,6 +91,8 @@ export interface AgendaPanelParams {
   showDigitalTimes?: boolean;
   /** Clock time display format (`"12h"` with superscript `A`/`P`, or `"24h"` zero-padded) (#169). */
   timeFormat?: TimeFormat;
+  /** Display locale for digital times and durations (`"en"`, `"es"`, `"zhHans"`, #282). */
+  locale?: DisplayLocale;
   /** Adaptive layout mode (`"wide"` `252u`, `"narrow"` `183u`, or `"bottom"` horizontal strip). */
   mode?: PanelMode;
   /** Optional viewBox width override when `mode === "bottom"` (computed from container aspect). */
@@ -136,6 +139,8 @@ export interface AgendaPanelHandle {
   setShowDigitalTimes(show: boolean): void;
   /** Switch between `"12h"` and `"24h"` clock time formatting in place (#275). */
   setTimeFormat(format: TimeFormat): void;
+  /** Switch display locale (`"en"`, `"es"`, `"zhHans"`) for times and durations in place (#282). */
+  setLocale(locale: DisplayLocale): void;
   /**
    * The event ids the column is currently naming (#172), excluding synthetic gap cards.
    * In measurable side modes, gated to cards whose vertical midpoint is inside the scrollport.
@@ -162,7 +167,8 @@ function cardKey(
   width: number,
   height: number,
   agendaMode: AgendaMode,
-  agendaSide: ResolvedAgendaSide
+  agendaSide: ResolvedAgendaSide,
+  locale: DisplayLocale
 ): string {
   const allDayPart = `${band.overflowCount}:${band.pills
     .map((pill) => `${pill.id}:${pill.text}:${pill.width}:${pill.y}`)
@@ -187,7 +193,7 @@ function cardKey(
       ].join(":");
     })
     .join("\n");
-  return `${mode}:${width}x${height}:${agendaMode}:${agendaSide}\n${allDayPart}\n---\n${cardsPart}`;
+  return `${mode}:${width}x${height}:${agendaMode}:${agendaSide}:${locale}\n${allDayPart}\n---\n${cardsPart}`;
 }
 
 function concurrencySpinePath(
@@ -220,6 +226,7 @@ export function agendaPanel({
   showDurations = true,
   showDigitalTimes = true,
   timeFormat = "12h",
+  locale = "en",
   mode = "narrow",
   bottomWidth,
   agendaSide = "right",
@@ -234,6 +241,7 @@ export function agendaPanel({
   let currentShowDurations = showDurations;
   let currentShowDigitalTimes = showDigitalTimes;
   let currentTimeFormat: TimeFormat = timeFormat;
+  let currentLocale: DisplayLocale = locale;
   let currentWidth =
     currentMode === "bottom"
       ? bottomWidth && Number.isFinite(bottomWidth) && bottomWidth > 0
@@ -479,10 +487,13 @@ export function agendaPanel({
       currentShowDurations,
       currentTimeFormat,
       currentAgendaMode,
-      currentShowDigitalTimes
+      currentShowDigitalTimes,
+      currentLocale
     );
     const gapEntry =
-      currentAgendaMode === "scrolling" ? eventGapEntry(currentEvents, currentTime) : null;
+      currentAgendaMode === "scrolling"
+        ? eventGapEntry(currentEvents, currentTime, currentLocale)
+        : null;
     const entries = gapEntry ? [gapEntry, ...baseEntries] : baseEntries;
 
     const { cards } = isBottom
@@ -554,7 +565,8 @@ export function agendaPanel({
       svgWidth,
       svgHeight,
       currentAgendaMode,
-      currentAgendaSide
+      currentAgendaSide,
+      currentLocale
     );
     if (key === renderedKey) return;
     renderedKey = key;
@@ -833,6 +845,11 @@ export function agendaPanel({
     setTimeFormat(next: TimeFormat): void {
       if (next === currentTimeFormat) return;
       currentTimeFormat = next;
+      invalidateAndRender();
+    },
+    setLocale(next: DisplayLocale): void {
+      if (next === currentLocale) return;
+      currentLocale = next;
       invalidateAndRender();
     },
     namedIds(): Set<string> {

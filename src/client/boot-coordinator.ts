@@ -11,6 +11,7 @@ import {
   type ClockEventInput,
   type ClockPin,
   type DialScaleId,
+  type DisplayLocale,
   type PanelModeConfig,
   type ResolvedAgendaSide,
   type TimeFormat,
@@ -31,6 +32,7 @@ import {
   getFetchWindow,
   LABEL_MARGIN_KNEE_UNITS,
   labelMarginUnits,
+  localeToBcp47,
   noticeFreeDialBox,
   PANEL_BOTTOM_HEIGHT_UNITS,
   PANEL_RESERVE_UNITS,
@@ -139,6 +141,7 @@ export interface OverrideLayers {
   durations: [string | undefined, string | null];
   times: [string | undefined, string | null];
   timeFormat: [string | undefined, string | null];
+  lang: [string | undefined, string | null];
   agendaSide: [string | undefined, string | null];
   agendaMode: [string | undefined, string | null];
   panel: [string | undefined, string | null];
@@ -157,6 +160,7 @@ export function readOverrideLayers(
     durations: [el?.dataset["durations"], query.get("durations")],
     times: [el?.dataset["times"], query.get("times")],
     timeFormat: [el?.dataset["timeFormat"], query.get("timeFormat")],
+    lang: [el?.dataset["lang"], query.get("lang")],
     agendaSide: [el?.dataset["agendaSide"], query.get("agendaSide")],
     agendaMode: [el?.dataset["agendaMode"], query.get("agendaMode")],
     panel: [el?.dataset["panel"], query.get("panel")],
@@ -326,6 +330,18 @@ export function chosenTimeFormat(
   const query = new URLSearchParams(search).get("timeFormat");
 
   return resolveOverride(PREFERENCES.timeFormat, [templated, query], stored);
+}
+
+/** Resolves `locale` (#282) over `?lang=`, templated attribute ahead of query. */
+export function chosenLocale(
+  mount: Element | null,
+  stored: DisplayLocale,
+  search = window.location.search
+): DisplayLocale {
+  const templated = mount instanceof HTMLElement ? mount.dataset["lang"] : undefined;
+  const query = new URLSearchParams(search).get("lang");
+
+  return resolveOverride(PREFERENCES.locale, [templated, query], stored);
 }
 
 /**
@@ -830,6 +846,10 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     overrides.timeFormat,
     stored.timeFormat
   );
+  let currentLocale = resolveOverride(PREFERENCES.locale, overrides.lang, stored.locale);
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.lang = localeToBcp47(currentLocale);
+  }
   let currentPanelPermitted =
     deps.panelPermitted ??
     resolveOverride(PREFERENCES.showAgendaPanel, overrides.panel, stored.showAgendaPanel);
@@ -865,6 +885,8 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     time: loadedAt,
     scale: currentScale,
     showDurations: currentShowDurations,
+    timeFormat: currentTimeFormat,
+    locale: currentLocale,
     panelAnchors,
     agendaSide: currentAgendaSide,
     panelEdgeX: null,
@@ -900,6 +922,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         showDurations: currentShowDurations,
         showDigitalTimes: currentShowDigitalTimes,
         timeFormat: currentTimeFormat,
+        locale: currentLocale,
         agendaSide: currentAgendaSide,
         agendaMode: currentAgendaMode,
         interactive: true,
@@ -1254,6 +1277,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       direction: activeTimerSettings.direction,
       showDigital: activeTimerSettings.showDigital,
       accentColor: activeTimerSettings.accentColor,
+      locale: currentLocale,
     };
     if (!timerFaceHandle) {
       timerFaceHandle = timerFace({
@@ -1520,6 +1544,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       event,
       now: displayNow(),
       timeFormat: currentTimeFormat,
+      locale: currentLocale,
       isTopmost: () => clearDialogHandle === null && popoverHandle === null,
       onStartTimerUntilEnd: (remainingSec) => {
         if (activeTimer && activeTimer.status !== "finished") {
@@ -1780,6 +1805,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       showSeconds: currentShowSeconds,
       showEventDurations: currentShowDurations,
       timeFormat: currentTimeFormat,
+      locale: currentLocale,
       showAgendaPanel: currentPanelPermitted,
       showDigitalTimes: currentShowDigitalTimes,
       agendaSide: currentAgendaSidePreference,
@@ -1809,12 +1835,27 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
 
     if (patch.timeFormat !== undefined) {
       currentTimeFormat = patch.timeFormat;
+      clock.setTimeFormat(currentTimeFormat);
       panel?.setTimeFormat(currentTimeFormat);
       refreshTimeFormatNotices();
       if (previewDate !== null) {
         barHandle?.setPreviewLabel(formatPreviewPillLabel(previewDate, currentTimeFormat));
       }
       syncControlHandle?.setTimeFormat(currentTimeFormat);
+      detailsHandle?.setFormat(currentTimeFormat, currentLocale, lastTickAt);
+    }
+
+    if (patch.locale !== undefined) {
+      currentLocale = patch.locale;
+      if (typeof document !== "undefined" && document.documentElement) {
+        document.documentElement.lang = localeToBcp47(currentLocale);
+      }
+      clock.setLocale(currentLocale);
+      panel?.setLocale(currentLocale);
+      detailsHandle?.setFormat(currentTimeFormat, currentLocale, lastTickAt);
+      if (activeTimer) {
+        updateTimerFace(realNow());
+      }
     }
 
     if (patch.showDigitalTimes !== undefined) {
@@ -1845,6 +1886,9 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
     if (patch.timeFormat !== undefined) {
       paramsToClear.push({ datasetKey: "timeFormat", param: "timeFormat" });
     }
+    if (patch.locale !== undefined) {
+      paramsToClear.push({ datasetKey: "lang", param: "lang" });
+    }
     if (patch.showDigitalTimes !== undefined) {
       paramsToClear.push({ datasetKey: "times", param: "times" });
     }
@@ -1873,6 +1917,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
         { datasetKey: "durations", param: "durations" },
         { datasetKey: "times", param: "times" },
         { datasetKey: "timeFormat", param: "timeFormat" },
+        { datasetKey: "lang", param: "lang" },
         { datasetKey: "panel", param: "panel" },
         { datasetKey: "agendaSide", param: "agendaSide" },
       ],
@@ -1885,6 +1930,7 @@ export function bootDisplay(deps: BootDependencies = {}): BootHandle | null {
       showSeconds: defaults.showSeconds,
       showEventDurations: defaults.showEventDurations,
       timeFormat: defaults.timeFormat,
+      locale: defaults.locale,
       showAgendaPanel: defaults.showAgendaPanel,
       showDigitalTimes: defaults.showDigitalTimes,
       agendaSide: defaults.agendaSide,

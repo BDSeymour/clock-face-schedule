@@ -12,6 +12,7 @@ import {
   type ArcFeathers,
   type ArcTitleLayout,
   type ClockEvent,
+  type DisplayLocale,
   type FeatherSpan,
   type OccludedSpan,
   adjustCompositeForContrast,
@@ -432,6 +433,8 @@ export interface EventArcParams {
    * Defaults `false` so standalone renders stay read-only (`role="img"`, no tab stop).
    */
   interactive?: boolean;
+  /** Display locale for on-arc and aria-label duration formatting (#282). Defaults to `'en'`. */
+  locale?: DisplayLocale;
 }
 
 export function eventArc({
@@ -448,6 +451,7 @@ export function eventArc({
   showDuration = true,
   deepClusterEmoji = false,
   interactive = false,
+  locale = "en",
 }: EventArcParams): SVGGElement {
   const { id, cleanTitle, color, eventEmoji, startAngle, endAngle } = event;
   const displayTitle = combineTitleWithEmoji(cleanTitle, eventEmoji);
@@ -471,7 +475,7 @@ export function eventArc({
 
   // Announced whatever the radial budget allows, unlike the drawn line below: a listener has no
   // angular extent to read duration off in the first place, so this is the only channel they have.
-  const spokenDuration = formatEventDuration(event.durationMinutes);
+  const spokenDuration = formatEventDuration(event.durationMinutes, locale);
 
   const group = svg("g", {
     "data-testid": `event-arc-group-${id}`,
@@ -768,6 +772,7 @@ export function eventArc({
             outerRadius,
             bandThickness: band,
             edgeStrokeWidth,
+            locale,
           })
         : undefined;
 
@@ -783,6 +788,7 @@ export function eventArc({
             outerRadius,
             bandThickness: band,
             edgeStrokeWidth,
+            locale,
           })
         : undefined;
 

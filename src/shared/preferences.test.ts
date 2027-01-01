@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGENDA_SIDES,
   DIAL_SCALES,
+  DISPLAY_LOCALES,
   TIMER_DIRECTIONS,
   TIMER_STYLES,
   TIME_FORMATS,
@@ -38,7 +39,8 @@ const DEFAULTS: Preferences = {
   showDigitalTimes: true,
   timerStyle: "bands",
   timerDirection: "empties",
-  timerShowDigital: true
+  timerShowDigital: true,
+  locale: "en"
 };
 
 describe("defaults", () => {
@@ -157,7 +159,7 @@ describe("layering sources", () => {
 describe("encoding", () => {
   it("writes every key in registry order", () => {
     expect(encodePreferences(DEFAULTS)).toBe(
-      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1"
+      "showSeconds=1;timerMuted=0;timerDurationSeconds=300;showEventDurations=1;dialScale=12h;timeFormat=12h;agendaSide=auto;showAgendaPanel=1;showDigitalTimes=1;timerStyle=bands;timerDirection=empties;timerShowDigital=1;locale=en"
     );
   });
 
@@ -193,7 +195,8 @@ describe("encoding", () => {
     showDigitalTimes: [true, false],
     timerStyle: ["bands", "pie"],
     timerDirection: ["empties", "fills"],
-    timerShowDigital: [true, false]
+    timerShowDigital: [true, false],
+    locale: ["en", "es", "zhHans"]
   };
 
   it.each(PREFERENCE_KEYS)("keeps %s in an attribute-safe alphabet, for every value", (key) => {
@@ -231,7 +234,8 @@ describe("encoding", () => {
         showDigitalTimes: false,
         timerStyle: "pie" as const,
         timerDirection: "fills" as const,
-        timerShowDigital: false
+        timerShowDigital: false,
+        locale: "zhHans" as const
       }
     ],
     [
@@ -248,7 +252,8 @@ describe("encoding", () => {
         showDigitalTimes: true,
         timerStyle: "bands" as const,
         timerDirection: "empties" as const,
-        timerShowDigital: true
+        timerShowDigital: true,
+        locale: "es" as const
       }
     ]
   ])("round-trips %s through a wire string", (_case, values) => {
@@ -585,5 +590,29 @@ describe("the timer display preferences (#46, #48)", () => {
       timerDirection: "fills",
       timerShowDigital: false
     });
+  });
+});
+
+describe("the display locale (#282)", () => {
+  const locale = PREFERENCES.locale;
+
+  it("defaults to en when nothing is stored", () => {
+    expect(locale.default).toBe("en");
+  });
+
+  it("accepts exactly the locales DISPLAY_LOCALES defines and rejects invalid spellings", () => {
+    const accepted = DISPLAY_LOCALES.filter((id) => locale.parse(id) !== undefined);
+    expect(accepted).toEqual([...DISPLAY_LOCALES]);
+    expect(locale.parse("zh-Hans")).toBeUndefined();
+    expect(locale.parse("ZH")).toBeUndefined();
+    expect(locale.parse("fr")).toBeUndefined();
+  });
+
+  it("keeps wire encoding strictly alphanumeric and round-trips through resolveOverride", () => {
+    expect(encodePreferences({ locale: "zhHans" })).toBe("locale=zhHans");
+    expect(decodePreferences("locale=zhHans").locale).toBe("zhHans");
+    expect(resolveOverride(locale, ["es", "zhHans"], "en")).toBe("es");
+    expect(resolveOverride(locale, ["", "zhHans"], "en")).toBe("zhHans");
+    expect(resolveOverride(locale, ["fr", ""], "es")).toBe("es");
   });
 });

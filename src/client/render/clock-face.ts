@@ -5,7 +5,13 @@
  * Returns a handle rather than a bare element so the per-second tick can re-point the hands
  * without rebuilding anything, and without the caller having to query the tree for them.
  */
-import { type DialScaleId, polarToCartesian, roundCoord } from "../../shared/clock";
+import {
+  type DialScaleId,
+  type DisplayLocale,
+  type TimeFormat,
+  polarToCartesian,
+  roundCoord,
+} from "../../shared/clock";
 import { svg } from "../svg";
 
 const FONT_STACK = "system-ui, -apple-system, sans-serif";
@@ -211,6 +217,10 @@ export interface ClockFaceParams {
    * ring, and which hand is the quiet one.
    */
   scale?: DialScaleId;
+  /** Clock time display format (`"12h"` shows center period indicator; `"24h"` hides it, #282 L4-A). */
+  timeFormat?: TimeFormat;
+  /** Display locale for the center period indicator (`"en"`, `"es"`, `"zhHans"`, #282 L4-A). */
+  locale?: DisplayLocale;
   /**
    * UI-initiated frozen preview mode (#277). Tints the clock face with Bright Fuchsia F4 tokens
    * and mounts the clickable `⏩` return-to-live button above the centre dot when `onExitPreview`
@@ -224,8 +234,20 @@ export interface ClockFaceParams {
 export interface ClockFaceHandle {
   /** The group to mount. */
   element: SVGGElement;
-  /** Re-point the hands and the AM/PM indicator. Mutates transforms; rebuilds nothing. */
+  /** Re-point the hands and the localized period indicator. Mutates transforms; rebuilds nothing. */
   setTime(time: Date): void;
+  /** Update `"12h"` / `"24h"` center period indicator visibility live in place (#282 L4-A). */
+  setTimeFormat(timeFormat: TimeFormat): void;
+  /** Update the center period indicator locale text live in place (#282 L4-A). */
+  setLocale(locale: DisplayLocale): void;
+}
+
+/** Localized 12-hour center period indicator (`AM`/`PM`, `a. m.`/`p. m.`, `上午`/`下午`, #282 L4-A). */
+export function formatPeriodIndicator(at: Date, locale: DisplayLocale = "en"): string {
+  const isPm = at.getHours() >= 12;
+  if (locale === "es") return isPm ? "p. m." : "a. m.";
+  if (locale === "zhHans") return isPm ? "下午" : "上午";
+  return isPm ? "PM" : "AM";
 }
 
 function handAngles(time: Date) {
@@ -245,9 +267,14 @@ export function clockFace({
   time,
   showSeconds = false,
   scale = "12h",
+  timeFormat = "12h",
+  locale = "en",
   previewMode = false,
   onExitPreview,
 }: ClockFaceParams): ClockFaceHandle {
+  let currentTime = time;
+  let currentTimeFormat: TimeFormat = timeFormat;
+  let currentLocale: DisplayLocale = locale;
   const rotateAbout = (angle: number) => `rotate(${roundCoord(angle)}, ${cx}, ${cy})`;
   const stroke = (ratio: number) => roundCoord(faceRadius * ratio);
 
@@ -378,7 +405,7 @@ export function clockFace({
     }
   }
 
-  const periodText = (at: Date) => (at.getHours() >= 12 ? "PM" : "AM");
+  const periodText = (at: Date) => formatPeriodIndicator(at, currentLocale);
 
   /**
    * The blur behind `periodIndicatorHalo`.
@@ -583,6 +610,23 @@ export function clockFace({
   // timer eventually draws inside this radius (#48).
   element.append(periodHaloBlur, periodIndicatorHalo, periodIndicator);
 
+  function syncPeriodIndicator(): void {
+    const label = periodText(currentTime);
+    // Both copies, or the halo keeps yesterday's word and stops fitting the one on top of it.
+    periodIndicatorHalo.textContent = label;
+    periodIndicator.textContent = label;
+    if (currentTimeFormat === "24h") {
+      periodIndicatorHalo.setAttribute("display", "none");
+      periodIndicator.setAttribute("display", "none");
+      periodIndicator.setAttribute("aria-hidden", "true");
+    } else {
+      periodIndicatorHalo.removeAttribute("display");
+      periodIndicator.removeAttribute("display");
+      periodIndicator.removeAttribute("aria-hidden");
+    }
+  }
+  syncPeriodIndicator();
+
   // Clickable fast-forward return-to-live button, mounted last in preview mode at the exact
   // vertical mirror of AM/PM so hands near 12 o'clock never erase it (#277).
   if (previewMode && onExitPreview) {
@@ -666,6 +710,7 @@ export function clockFace({
   return {
     element,
     setTime(next: Date): void {
+      currentTime = next;
       const updated = handAngles(next);
       hourHalo.setAttribute("transform", rotateAbout(updated.hour));
       hourHand.setAttribute("transform", rotateAbout(updated.hour));
@@ -673,9 +718,17 @@ export function clockFace({
       minuteHand.setAttribute("transform", rotateAbout(updated.minute));
       secondHalo?.setAttribute("transform", rotateAbout(updated.second));
       secondHand?.setAttribute("transform", rotateAbout(updated.second));
-      // Both copies, or the halo keeps yesterday's word and stops fitting the one on top of it.
-      periodIndicatorHalo.textContent = periodText(next);
-      periodIndicator.textContent = periodText(next);
+      syncPeriodIndicator();
+    },
+    setTimeFormat(next: TimeFormat): void {
+      if (next === currentTimeFormat) return;
+      currentTimeFormat = next;
+      syncPeriodIndicator();
+    },
+    setLocale(next: DisplayLocale): void {
+      if (next === currentLocale) return;
+      currentLocale = next;
+      syncPeriodIndicator();
     },
   };
 }

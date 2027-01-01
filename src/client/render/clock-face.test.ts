@@ -962,4 +962,51 @@ describe("clockFace in UI preview mode (#277)", () => {
     expect(ignored.defaultPrevented).toBe(false);
     expect(exits).toBe(3);
   });
+
+  it("localizes the center period indicator and hides it + its halo in 24h mode (#282 L4-A)", () => {
+    const face = clockFace({
+      faceRadius: FACE_RADIUS,
+      cx: CX,
+      cy: CY,
+      time: at(9, 15),
+      timeFormat: "12h",
+      locale: "es",
+    });
+    const indicator = find(face.element, "period-indicator")!;
+    const halo = find(face.element, "period-indicator-halo")!;
+
+    expect(indicator.textContent).toBe("a. m.");
+    expect(halo.textContent).toBe("a. m.");
+    expect(indicator.getAttribute("display")).toBeNull();
+    expect(halo.getAttribute("display")).toBeNull();
+
+    face.setTime(at(14, 15));
+    expect(indicator.textContent).toBe("p. m.");
+    expect(halo.textContent).toBe("p. m.");
+
+    face.setLocale("zhHans");
+    expect(indicator.textContent).toBe("下午");
+    expect(halo.textContent).toBe("下午");
+
+    face.setTime(at(8, 30));
+    expect(indicator.textContent).toBe("上午");
+    expect(halo.textContent).toBe("上午");
+
+    // 24h hides both indicator and halo across all locales.
+    face.setTimeFormat("24h");
+    expect(indicator.getAttribute("display")).toBe("none");
+    expect(halo.getAttribute("display")).toBe("none");
+    expect(indicator.getAttribute("aria-hidden")).toBe("true");
+
+    face.setLocale("en");
+    expect(indicator.getAttribute("display")).toBe("none");
+    expect(halo.getAttribute("display")).toBe("none");
+
+    face.setTimeFormat("12h");
+    expect(indicator.getAttribute("display")).toBeNull();
+    expect(halo.getAttribute("display")).toBeNull();
+    expect(indicator.getAttribute("aria-hidden")).toBeNull();
+    expect(indicator.textContent).toBe("AM");
+    expect(halo.textContent).toBe("AM");
+  });
 });

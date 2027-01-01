@@ -6,8 +6,10 @@ import {
   type ClockBox,
   type ClockEventInput,
   type DialScaleId,
+  type DisplayLocale,
   type Point,
   type ResolvedAgendaSide,
+  type TimeFormat,
   ARC_BAND_RATIO,
   DIAL_VIEWBOX_SIZE,
   EDGE_MARGIN,
@@ -251,6 +253,10 @@ export interface AnalogClockParams {
   previewMode?: boolean;
   /** Called when the user activates the preview exit button (`⏩`) on the clock face. */
   onExitPreview?: () => void;
+  /** Clock time display format controlling center period indicator visibility (#282 L4-A). */
+  timeFormat?: TimeFormat;
+  /** Display locale for center period indicator and arc/label durations (#282). */
+  locale?: DisplayLocale;
 }
 
 /** #138's fork, as something a render can be asked for. */
@@ -311,6 +317,10 @@ export interface AnalogClockHandle {
   setShowElapsedFloatingLabels(show: boolean): void;
   /** Toggle UI-initiated Bright Fuchsia F4 preview mode in place (#277). */
   setPreviewMode(active: boolean, onExitPreview?: () => void): void;
+  /** Update the clock-face period indicator visibility for `"12h"` / `"24h"` in place (#282). */
+  setTimeFormat(format: TimeFormat): void;
+  /** Update center period indicator and arc/label durations for `locale` in place (#282). */
+  setLocale(locale: DisplayLocale): void;
 }
 
 export function analogClock({
@@ -332,6 +342,8 @@ export function analogClock({
   interactive = false,
   previewMode = false,
   onExitPreview,
+  timeFormat = "12h",
+  locale = "en",
 }: AnalogClockParams): AnalogClockHandle {
   /**
    * Both re-bound by `setScale`, so the parameter is the dial's opening scale rather than its
@@ -477,6 +489,8 @@ export function analogClock({
   let currentShowElapsedFloatingLabels = showElapsedFloatingLabels;
   let currentPreviewMode = previewMode;
   let currentOnExitPreview = onExitPreview;
+  let currentTimeFormat: TimeFormat = timeFormat;
+  let currentLocale: DisplayLocale = locale;
   let face = clockFace({
     faceRadius,
     cx,
@@ -484,6 +498,8 @@ export function analogClock({
     time,
     showSeconds: currentShowSeconds,
     scale: scaleId,
+    timeFormat: currentTimeFormat,
+    locale: currentLocale,
     previewMode: currentPreviewMode,
     onExitPreview: currentOnExitPreview,
   });
@@ -496,6 +512,8 @@ export function analogClock({
       time: currentTime,
       showSeconds: currentShowSeconds,
       scale: scaleId,
+      timeFormat: currentTimeFormat,
+      locale: currentLocale,
       previewMode: currentPreviewMode,
       onExitPreview: currentOnExitPreview,
     });
@@ -668,6 +686,7 @@ export function analogClock({
           showDuration: currentShowDurations,
           deepClusterEmoji: isDeepCluster,
           interactive,
+          locale: currentLocale,
         })
       );
 
@@ -690,7 +709,7 @@ export function analogClock({
             // whose width is zero — so pass undefined instead and leave the card at its title. The
             // same path the whole dial takes with durations switched off (#178).
             duration: currentShowDurations
-              ? formatEventDuration(event.durationMinutes) || undefined
+              ? formatEventDuration(event.durationMinutes, currentLocale) || undefined
               : undefined,
             interactive,
           },
@@ -967,6 +986,20 @@ export function analogClock({
       currentPreviewMode = active;
       currentOnExitPreview = nextOnExitPreview;
       rebuildFace();
+    },
+
+    setTimeFormat(next: TimeFormat): void {
+      if (next === currentTimeFormat) return;
+      currentTimeFormat = next;
+      face.setTimeFormat(next);
+    },
+
+    setLocale(next: DisplayLocale): void {
+      if (next === currentLocale) return;
+      currentLocale = next;
+      face.setLocale(next);
+      renderEvents();
+      describe();
     },
   };
 }
